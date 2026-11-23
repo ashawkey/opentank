@@ -1,0 +1,576 @@
+{
+  "sprites": {
+    "B_Normal": {
+      "index": 0,
+      "file": "B_Normal.png",
+      "width": 128,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "B_Repid": {
+      "index": 1,
+      "file": "B_Repid.png",
+      "width": 128,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "B_Fire": {
+      "index": 2,
+      "file": "B_Fire.png",
+      "width": 128,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "B_Armor": {
+      "index": 3,
+      "file": "B_Armor.png",
+      "width": 64,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 4,
+      "rows": 1,
+      "count": 4,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "B_Explose": {
+      "index": 4,
+      "file": "B_Explose.png",
+      "width": 64,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 4,
+      "rows": 1,
+      "count": 4,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "B_Mine": {
+      "index": 5,
+      "file": "B_Mine.png",
+      "width": 64,
+      "height": 80,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 4,
+      "rows": 5,
+      "count": 20,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "_B_16": {
+      "index": 6,
+      "file": "_B_16.png",
+      "width": 128,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    },
+    "_B_32A": {
+      "index": 7,
+      "file": "_B_32A.png",
+      "width": 256,
+      "height": 32,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    },
+    "_B_32B": {
+      "index": 8,
+      "file": "_B_32B.png",
+      "width": 256,
+      "height": 32,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    },
+    "_B_48": {
+      "index": 9,
+      "file": "_B_48.png",
+      "width": 384,
+      "height": 48,
+      "patternWidth": 48,
+      "patternHeight": 48,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    },
+    "_B_Explose": {
+      "index": 10,
+      "file": "_B_Explose.png",
+      "width": 48,
+      "height": 384,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 3,
+      "rows": 24,
+      "count": 72,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    },
+    "_B_Fire": {
+      "index": 11,
+      "file": "_B_Fire.png",
+      "width": 128,
+      "height": 48,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 3,
+      "count": 24,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        0
+      ]
+    },
+    "Tank Out": {
+      "index": 12,
+      "file": "Tank_Out.png",
+      "width": 192,
+      "height": 32,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 6,
+      "rows": 1,
+      "count": 6,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Tank_L": {
+      "index": 13,
+      "file": "Tank_L.png",
+      "width": 128,
+      "height": 128,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 4,
+      "rows": 4,
+      "count": 16,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Tank_T": {
+      "index": 15,
+      "file": "Tank_T.png",
+      "width": 384,
+      "height": 144,
+      "patternWidth": 48,
+      "patternHeight": 48,
+      "cols": 8,
+      "rows": 3,
+      "count": 24,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Tank": {
+      "index": 16,
+      "file": "Tank.png",
+      "width": 896,
+      "height": 256,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 28,
+      "rows": 8,
+      "count": 224,
+      "transparent": true,
+      "transparentColorRGB": [
+        4,
+        4,
+        252
+      ]
+    },
+    "Flag": {
+      "index": 17,
+      "file": "Flag.png",
+      "width": 256,
+      "height": 96,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 8,
+      "rows": 3,
+      "count": 24,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Back": {
+      "index": 18,
+      "file": "Back.png",
+      "width": 256,
+      "height": 64,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 16,
+      "rows": 4,
+      "count": 64,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Shadow": {
+      "index": 19,
+      "file": "Shadow.png",
+      "width": 256,
+      "height": 256,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 16,
+      "rows": 16,
+      "count": 256,
+      "transparent": true,
+      "transparentColorRGB": [
+        255,
+        255,
+        255
+      ]
+    },
+    "Cookie": {
+      "index": 20,
+      "file": "Cookie.png",
+      "width": 800,
+      "height": 32,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 25,
+      "rows": 1,
+      "count": 25,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Text": {
+      "index": 21,
+      "file": "Text.png",
+      "width": 192,
+      "height": 216,
+      "patternWidth": 12,
+      "patternHeight": 24,
+      "cols": 16,
+      "rows": 9,
+      "count": 144,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Text2": {
+      "index": 22,
+      "file": "Text2.png",
+      "width": 256,
+      "height": 64,
+      "patternWidth": 8,
+      "patternHeight": 16,
+      "cols": 32,
+      "rows": 4,
+      "count": 128,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "Text3": {
+      "index": 23,
+      "file": "Text3.png",
+      "width": 576,
+      "height": 144,
+      "patternWidth": 18,
+      "patternHeight": 36,
+      "cols": 32,
+      "rows": 4,
+      "count": 128,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "StageScore": {
+      "index": 25,
+      "file": "StageScore.png",
+      "width": 264,
+      "height": 307,
+      "patternWidth": 264,
+      "patternHeight": 307,
+      "cols": 1,
+      "rows": 1,
+      "count": 1,
+      "transparent": true,
+      "transparentColorRGB": [
+        0,
+        0,
+        255
+      ]
+    }
+  },
+  "audio": [
+    {
+      "index": 0,
+      "name": "S_Normal",
+      "file": "S_Normal.wav",
+      "size": 5742
+    },
+    {
+      "index": 1,
+      "name": "S_Rapid",
+      "file": "S_Rapid.wav",
+      "size": 1868
+    },
+    {
+      "index": 2,
+      "name": "S_Fire",
+      "file": "S_Fire.wav",
+      "size": 33132
+    },
+    {
+      "index": 3,
+      "name": "S_Armor",
+      "file": "S_Armor.wav",
+      "size": 24124
+    },
+    {
+      "index": 4,
+      "name": "S_Explose",
+      "file": "S_Explose.wav",
+      "size": 14438
+    },
+    {
+      "index": 5,
+      "name": "S_Mine",
+      "file": "S_Mine.wav",
+      "size": 10187
+    },
+    {
+      "index": 6,
+      "name": "ExploseShort1",
+      "file": "ExploseShort1.wav",
+      "size": 2390
+    },
+    {
+      "index": 7,
+      "name": "ExploseShort2",
+      "file": "ExploseShort2.wav",
+      "size": 2982
+    },
+    {
+      "index": 8,
+      "name": "ExploseMine1",
+      "file": "ExploseMine1.wav",
+      "size": 4736
+    },
+    {
+      "index": 9,
+      "name": "ExploseMine2",
+      "file": "ExploseMine2.wav",
+      "size": 5920
+    },
+    {
+      "index": 10,
+      "name": "HitTank",
+      "file": "HitTank.wav",
+      "size": 1400
+    },
+    {
+      "index": 11,
+      "name": "HitTank2",
+      "file": "HitTank2.wav",
+      "size": 2756
+    },
+    {
+      "index": 12,
+      "name": "HitWall",
+      "file": "HitWall.wav",
+      "size": 478
+    },
+    {
+      "index": 13,
+      "name": "HitWall2",
+      "file": "HitWall2.wav",
+      "size": 19142
+    },
+    {
+      "index": 14,
+      "name": "GetCookie",
+      "file": "GetCookie.wav",
+      "size": 8792
+    },
+    {
+      "index": 15,
+      "name": "UpRest",
+      "file": "UpRest.wav",
+      "size": 22180
+    },
+    {
+      "index": 16,
+      "name": "Reware",
+      "file": "Reware.wav",
+      "size": 44283
+    },
+    {
+      "index": 17,
+      "name": "Select",
+      "file": "Select.wav",
+      "size": 5123
+    },
+    {
+      "index": 18,
+      "name": "SignIn",
+      "file": "SignIn.wav",
+      "size": 13597
+    },
+    {
+      "index": -1,
+      "name": "StageLose",
+      "file": "StageLose.WAV"
+    },
+    {
+      "index": -1,
+      "name": "StageWin",
+      "file": "StageWin.WAV"
+    }
+  ],
+  "maps": {
+    "bg00.jpg": "BG00.jpg",
+    "bg01.jpg": "BG01.JPG",
+    "bg02.jpg": "BG02.JPG",
+    "bg03.jpg": "BG03.JPG",
+    "bg04.jpg": "BG04.JPG",
+    "bg05.jpg": "BG05.jpg",
+    "bg06.jpg": "BG06.jpg",
+    "bg07.jpg": "BG07.jpg",
+    "bg08.jpg": "BG08.jpg",
+    "bg09.jpg": "BG09.jpg",
+    "bg10.jpg": "BG10.jpg",
+    "bg11.jpg": "BG11.jpg",
+    "bg12.jpg": "BG12.jpg",
+    "bg13.jpg": "BG13.jpg",
+    "bg_blue_d.jpg": "BG_Blue_D.JPG",
+    "bg_blue_l.jpg": "BG_Blue_L.JPG",
+    "bg_green_d.jpg": "BG_Green_D.JPG",
+    "bg_green_l.jpg": "BG_Green_L.JPG",
+    "bg_yellow_d.jpg": "BG_Yellow_D.JPG",
+    "bg_yellow_l.jpg": "BG_Yellow_L.JPG",
+    "cookiehelp.jpg": "CookieHelp.jpg",
+    "hiscore.jpg": "Hiscore.jpg",
+    "screenhelp.jpg": "ScreenHelp.jpg",
+    "si00.jpg": "SI00.jpg",
+    "si01.jpg": "SI01.jpg",
+    "si02.jpg": "SI02.jpg",
+    "si03.jpg": "SI03.jpg",
+    "si04.jpg": "SI04.jpg",
+    "si05.jpg": "SI05.jpg",
+    "si06.jpg": "SI06.jpg",
+    "si07.jpg": "SI07.jpg",
+    "si08.jpg": "SI08.jpg",
+    "si09.jpg": "SI09.jpg",
+    "stagelose.bmp": "StageLose.png",
+    "stagewin.bmp": "StageWin.png",
+    "title.jpg": "Title.JPG"
+  }
+}

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>决战坦克 v1.2.2 — Web Remake</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">决战坦克</span>
+        <span class="brand-sub">v1.2.2 Web Remake</span>
+      </div>
+      <div class="toolbar">
+        <button id="btn-start-1p" title="1P Start">1P Start</button>
+        <button id="btn-start-2p" title="2P Co-op Start">2P Co-op</button>
+        <button id="btn-pause" title="Pause (P)">Pause</button>
+        <button id="btn-stage-select" title="Jump to Stage">Stage</button>
+        <button id="btn-options" title="Options (F9)">Options (F9)</button>
+        <button id="btn-help" title="Help (F1)">Help (F1)</button>
+        <button id="btn-saveload" title="Save / Load Game">Save/Load</button>
+        <button id="btn-load-dat" title="Load Custom Stage.dat">Load Stage.dat</button>
+        <input id="file-stage-dat" type="file" accept=".dat" hidden />
+        <button id="btn-mute" title="Mute / Unmute Audio">SFX: ON</button>
+        <button id="btn-fullscreen" title="Fullscreen (F4)">Fullscreen</button>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <div id="canvas-frame" class="canvas-frame">
+        <canvas id="game-canvas" width="640" height="480" tabindex="0"></canvas>
+        <div id="loading-overlay" class="loading-overlay">
+          <div class="loading-box">
+            <div class="loading-title">决战坦克 v1.2.2</div>
+            <div id="loading-status" class="loading-status">Loading sprites, audio &amp; stages...</div>
+            <div class="loading-bar-bg"><div id="loading-bar" class="loading-bar"></div></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="controls-bar">
+      <span><strong>P1:</strong> WASD Move · U (or J/Space) Normal Fire · I (or K) Special Fire</span>
+      <span><strong>P2:</strong> Arrows Move · Num4 (or Num1/Enter) Normal Fire · Num5 (or Num2) Special Fire</span>
+      <span><strong>System:</strong> P Pause · F1 Help · F4 Fullscreen · F5 FPS · F9 Options · Esc Title</span>
+    </footer>
+  </div>
+
+  <!-- Options Modal -->
+  <div id="modal-options" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Game Options (F9)</h2>
+        <button class="modal-close" data-close="modal-options">&times;</button>
+      </div>
+      <div class="modal-body options-grid">
+        <label>
+          <span>Difficulty</span>
+          <select id="opt-difficulty">
+            <option value="0">0 - Very Easy</option>
+            <option value="1">1 - Easy</option>
+            <option value="2" selected>2 - Normal</option>
+            <option value="3">3 - Hard</option>
+            <option value="4">4 - Evil</option>
+            <option value="5">5 - Hell</option>
+          </select>
+        </label>
+        <label>
+          <span>Credits (Continues)</span>
+          <select id="opt-credits">
+            <option value="0">0 (No Continue)</option>
+            <option value="1">1</option>
+            <option value="3">3</option>
+            <option value="5" selected>5</option>
+            <option value="9">9</option>
+            <option value="99">99 (Free Play)</option>
+          </select>
+        </label>
+        <label>
+          <span>Game Speed</span>
+          <select id="opt-speed">
+            <option value="0">Slow (83)</option>
+            <option value="1" selected>Normal (100)</option>
+            <option value="2">Fast (117)</option>
+            <option value="3">Very Fast (133)</option>
+            <option value="4">Turbo (150)</option>
+          </select>
+        </label>
+        <label>
+          <span>Start Stage (1–52)</span>
+          <input id="opt-start-stage" type="number" min="1" max="52" value="1" />
+        </label>
+        <label>
+          <span>P1 Name <small>(Try Leonardo or River!)</small></span>
+          <input id="opt-p1-name" type="text" maxlength="15" value="Player 1" />
+        </label>
+        <label>
+          <span>P2 Name</span>
+          <input id="opt-p2-name" type="text" maxlength="15" value="Player 2" />
+        </label>
+        <label>
+          <span>Shadow Opacity (<span id="opt-shadow-val">50%</span>)</span>
+          <input id="opt-shadow" type="range" min="0" max="255" value="128" />
+        </label>
+        <label>
+          <span>Audio Volume (<span id="opt-vol-val">80%</span>)</span>
+          <input id="opt-volume" type="range" min="0" max="100" value="80" />
+        </label>
+        <label class="checkbox-row">
+          <input id="opt-friendly-fire" type="checkbox" />
+          <span>Friendly Fire (P1/P2 hurt each other)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="opt-show-fps" type="checkbox" />
+          <span>Show FPS Counter (F5)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="opt-random-stages" type="checkbox" />
+          <span>Random Stage Mode (Procedural Maps)</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="opt-crt-filter" type="checkbox" />
+          <span>Crisp Integer Scaling</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-reset-hiscore" class="btn-danger">Reset High Scores</button>
+        <div class="spacer"></div>
+        <button class="btn-secondary" data-close="modal-options">Cancel</button>
+        <button id="btn-save-options" class="btn-primary">Apply &amp; Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Help Modal -->
+  <div id="modal-help" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Game Guide &amp; Items (F1)</h2>
+        <button class="modal-close" data-close="modal-help">&times;</button>
+      </div>
+      <div class="help-tabs">
+        <button class="tab-btn active" data-help-tab="cookies">Items / Cookies</button>
+        <button class="tab-btn" data-help-tab="screen">HUD &amp; Screen</button>
+        <button class="tab-btn" data-help-tab="controls">Controls &amp; Tips</button>
+      </div>
+      <div class="modal-body help-body">
+        <div id="help-tab-cookies" class="help-pane active">
+          <img id="img-cookie-help" src="/assets/map/CookieHelp.jpg" alt="Cookie Help" class="help-img" />
+        </div>
+        <div id="help-tab-screen" class="help-pane">
+          <img id="img-screen-help" src="/assets/map/ScreenHelp.jpg" alt="Screen Help" class="help-img" />
+        </div>
+        <div id="help-tab-controls" class="help-pane">
+          <div class="tips-grid">
+            <div>
+              <h3>Player 1 Controls</h3>
+              <ul>
+                <li><strong>Move:</strong> W / A / S / D</li>
+                <li><strong>Normal Attack:</strong> U (original) or J / Space</li>
+                <li><strong>Special Attack:</strong> I (original) or K</li>
+              </ul>
+              <h3>Player 2 Controls</h3>
+              <ul>
+                <li><strong>Move:</strong> Arrow Keys</li>
+                <li><strong>Normal Attack:</strong> Numpad 4 (original) or Numpad 1 / Enter</li>
+                <li><strong>Special Attack:</strong> Numpad 5 (original) or Numpad 2 / Right Shift</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Classic Mechanics (1:1 Faithful)</h3>
+              <ul>
+                <li><strong>Weapons:</strong> Normal, Rapid, Fire (burns grass &amp; melts ice), Armor-Piercing (accelerates &amp; breaks steel/shields), Explose (raycasted blast wave), Mine (LV0–LV3 stealth &amp; tank-launching!).</li>
+                <li><strong>Auxiliary Items:</strong> AmphiTank (cross water), AntiSkid (grip ice &amp; spot mines), Shield of Moon (frontal shield &amp; disarms LV0 mines), Memory of Sea (immune to mine launch &amp; grabs cookies).</li>
+                <li><strong>Enemy Pickups:</strong> Careful! Red/star enemies or enemies with Memory of Sea can grab items—enemy Bomb kills players, enemy Helmet shields all enemies!</li>
+                <li><strong>Secret Names:</strong> Name yourself <code>Leonardo</code> or <code>River</code> in Options for classic author Easter Egg loadouts!</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" data-close="modal-help">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save/Load Modal -->
+  <div id="modal-saveload" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Save / Load Progress</h2>
+        <button class="modal-close" data-close="modal-saveload">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Save your current stage, player stats, weapons, score, and credits to browser storage.</p>
+        <div id="save-slots" class="save-slots"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-primary" data-close="modal-saveload">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage Select Modal -->
+  <div id="modal-stage" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Select Stage (<span id="stage-pack-info">Official 52 Stages</span>)</h2>
+        <button class="modal-close" data-close="modal-stage">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div id="stage-grid" class="stage-grid"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-random-now" class="btn-secondary">Play Random Stage</button>
+        <div class="spacer"></div>
+        <button class="btn-primary" data-close="modal-stage">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
