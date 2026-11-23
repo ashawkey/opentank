@@ -15,7 +15,8 @@ import {
 } from '../../data/constants';
 import { parseStageDat } from '../../data/stageLoader';
 import { GameEngine } from '../gameEngine';
-import { createEnemyTank } from '../entities';
+import { createEnemyTank, createExplosion, getExplosionTileFrame } from '../entities';
+import { isFullBrick } from '../tileMap';
 import { emptyInput } from '../../input/inputManager';
 import {
   formatScoreHud,
@@ -69,7 +70,8 @@ describe('1:1 Fidelity — Dual-Button Controls (Normal vs Special Attack)', () 
     engine.bullets = [];
     sfxLog.length = 0;
 
-    // 2. Press fireSpecial -> fires Explose directly without any toggle, consumes 1 ammo
+    // 2. Press fireSpecial -> fires Explose directly on 25Hz control tick (2 ticks = 40ms), consumes 1 ammo
+    engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireSpecial: true }, emptyInput());
     engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireSpecial: true }, emptyInput());
     expect(engine.bullets.length).toBe(1);
     expect(engine.bullets[0].weapon).toBe(WeaponType.Explose);
@@ -83,6 +85,7 @@ describe('1:1 Fidelity — Dual-Button Controls (Normal vs Special Attack)', () 
     engine.bullets = [];
     sfxLog.length = 0;
 
+    engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireSpecial: true }, emptyInput());
     engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireSpecial: true }, emptyInput());
     expect(engine.bullets.length).toBe(1);
     expect(engine.bullets[0].weapon).toBe(WeaponType.Normal);
@@ -679,7 +682,7 @@ describe('1:1 Fidelity — Disassembly Audit Fixes (Fire Rate, Memory of Sea, AP
     expect(engine.tryFireWeapon(p1, WeaponType.Mine)).toBe(true);
     expect(p1.speed).toBe(200);
     expect(engine.mines[0].tileY).toBe(14); // 12 - (-2) = 14 (2 tiles behind!)
-    expect(engine.mines[0].armMs).toBe(300);
+    expect(engine.mines[0].armMs).toBe(250);
 
     // AntiSkid ignores LV2 mine completely
     p1.auxItem = AuxItem.AntiSkid;
@@ -765,7 +768,7 @@ describe('1:1 Fidelity — Disassembly Audit Fixes (Fire Rate, Memory of Sea, AP
 
     const enemyPicker = createEnemyTank(7, 200, 200, DIFFICULTIES[2], engine.rng);
     engine.applyCookieEffect(enemyPicker, CookieType.FlagGuard);
-    expect(engine.map.get1(19, 28)).toBe(24); // Restored saved brick (NOT stripped to -1!)
+    expect(isFullBrick(engine.map.get1(19, 28))).toBe(true); // Restored saved full brick 24..27 (NOT stripped to -1!)
   });
 
   it('matches exact shadow TL neighbor bitmask (32..33 and 38, not 34..35 and 39)', () => {
@@ -1005,5 +1008,665 @@ describe('1:1 Fidelity — Exact TEnemyTank AI & Special Attack Frequency (0x494
     engine.applyCookieEffect(redCollector, CookieType.MaxCaissonArmor);
     expect(redCollector.armor).toBe(8);
     expect(redCollector.specialAmmo).toBe(ammoBefore + WEAPONS[redCollector.specialWeapon].ammoBase);
+  });
+});
+
+describe('1:1 Fidelity — Deep Disassembly Parity Review Fixes', () => {
+  it('normalizes explosion tileGrid to 0..1000, respects wavefront active frames, destroys bullets, and blocks Shield of Moon from blast center', () => {
+    const { engine, p1 } = startPlaying(2, 101);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // 1. LV3 explosion center tileGrid is normalized <= 1000 (901), dealing 3 dmg (NOT 4 dmg from unnormalized sum!)
+    const exp = createExplosion(10 * TILE_SIZE + 8, 10 * TILE_SIZE + 8, 1, p1.id, 3, engine.map);
+    expect(exp.originTileX).toBe(7);
+    expect(exp.originTileY).toBe(7);
+    const centerI = exp.tileGrid[3 * 8 + 3];
+    expect(centerI).toBeGreaterThan(800);
+    expect(centerI).toBeLessThanOrEqual(1000);
+    expect(Math.round((centerI * exp.power) / 100000 + 0.25)).toBe(3);
+
+    // 2. Wavefront active-frame window: at ageMs=0, frame <= 0 (no damage yet); at ageMs=120ms, frame in 1..6 (active!)
+    expect(getExplosionTileFrame(exp, 3, 3)).toBeLessThanOrEqual(0);
+    exp.ageMs = 120;
+    const midFrame = getExplosionTileFrame(exp, 3, 3);
+    expect(midFrame).toBeGreaterThan(0);
+    expect(midFrame).toBeLessThan(7);
+
+    // 3. Shield of Moon blocks blast quadrants facing the explosion center (0x4974af..0x4974f0)
+    // Enemy positioned below explosion center (oy >= 4) facing Up MUST block the blast even if tank spans multiple tiles
+    const shielded = createEnemyTank(11, 10 * TILE_SIZE, 12 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    shielded.spawnAnimMs = 0;
+    shielded.invulnMs = 0;
+    shielded.armor = 5;
+    shielded.dir = Direction.Up;
+    shielded.auxItem = AuxItem.ShieldOfMoon;
+    engine.tanks.push(shielded);
+
+    // Enemy bullet caught inside blast radius MUST be destroyed (0x49746f)
+    engine.bullets.push({
+      id: 9991,
+      weapon: WeaponType.Normal,
+      dir: Direction.Down,
+      team: 0,
+      ownerId: shielded.id,
+      powerLvl: 0,
+      life: 1,
+      speed: 500,
+      accel: 0,
+      maxSpeed: 500,
+      lifetimeMs: 5000,
+      exploseDmgCooldownMs: 0,
+      slotCost: 8,
+      x: 10 * TILE_SIZE,
+      y: 10 * TILE_SIZE,
+      perpSpread: 0,
+      animFrame: 0,
+      dead: false,
+    });
+
+    exp.ageMs = 0;
+    engine.explosions.push(exp);
+    for (let i = 0; i < 16; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(shielded.armor).toBe(5); // Blocked by Shield of Moon facing blast center!
+    expect(engine.bullets.some((b) => b.id === 9991)).toBe(false); // Enemy bullet vaporized by blast!
+  });
+
+  it('lets Explose LV2+ rockets pierce 1-armor tanks and lets AP/Explose pierce invulnerable tanks/Flag (0x4951f0)', () => {
+    const { engine, p1 } = startPlaying(2, 202);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // 1. Explose LV2 rocket (life=2) hitting 1-armor tank kills it and keeps flying (life=1) without detonating!
+    const e1 = createEnemyTank(0, 10 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    e1.spawnAnimMs = 0;
+    e1.invulnMs = 0;
+    e1.armor = 1;
+    engine.tanks.push(e1);
+
+    p1.x = 10 * TILE_SIZE;
+    p1.y = 13 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.powerLvl = 2;
+    p1.specialWeapon = WeaponType.Explose;
+    p1.specialAmmo = 5;
+    p1.fireCooldownMs = 0;
+    engine.tryFireWeapon(p1, WeaponType.Explose);
+    const rocket = engine.bullets[engine.bullets.length - 1];
+    expect(rocket.life).toBe(2);
+
+    for (let i = 0; i < 15; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      if (e1.dead) break;
+    }
+    expect(e1.dead).toBe(true);
+    expect(rocket.dead).toBe(false);
+    expect(rocket.life).toBe(1);
+    expect(engine.explosions.length).toBe(0); // Did NOT explode on the 1-armor tank!
+
+    // 2. AP bullet (life=8) pierces an invulnerable 1-armor enemy AND triggers its counter-turn!
+    engine.bullets = [];
+    const invEnemy = createEnemyTank(11, 14 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    invEnemy.spawnAnimMs = 0;
+    invEnemy.invulnMs = 5000;
+    invEnemy.armor = 1;
+    invEnemy.dir = Direction.Up;
+    invEnemy.aiMoveDir = Direction.Up;
+    invEnemy.aiSpecialFirePeriod = 120;
+    engine.tanks.push(invEnemy);
+
+    p1.x = 14 * TILE_SIZE;
+    p1.y = 13 * TILE_SIZE;
+    p1.powerLvl = 0;
+    p1.specialWeapon = WeaponType.Armor;
+    p1.specialAmmo = 5;
+    p1.fireCooldownMs = 0;
+    p1.activeSlots = 0;
+    engine.tryFireWeapon(p1, WeaponType.Armor);
+    const ap = engine.bullets[engine.bullets.length - 1];
+    for (let i = 0; i < 15; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      if (ap.life < 8) break;
+    }
+    expect(invEnemy.armor).toBe(1); // Invulnerable -> no damage
+    expect(ap.dead).toBe(false);    // Pierced!
+    expect(ap.life).toBe(7);        // Lost min(1, 8) = 1 life
+    expect(invEnemy.aiMoveDir).toBe(Direction.Down); // Turned toward shooter!
+    expect(invEnemy.aiSpecialFirePeriod).toBe(6);    // Red counter-burst triggered!
+  });
+
+  it('matches exact Fire stacking formula, inner 2x2 50ms warmup, and diffusion water-skip/quarter-brick rules', () => {
+    const { engine, p1 } = startPlaying(2, 303);
+    engine.map.clear();
+    // Place water at (11, 10) and quarter-brick (36) at (9, 10)
+    engine.map.set0(11, 10, 4);
+    engine.map.set1(9, 10, 36, false);
+
+    // Direct Fire bullet death at (10*16, 10*16)
+    p1.x = 10 * TILE_SIZE;
+    p1.y = 12 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.powerLvl = 1;
+    p1.specialWeapon = WeaponType.Fire;
+    p1.specialAmmo = 5;
+    p1.fireCooldownMs = 0;
+    engine.tryFireWeapon(p1, WeaponType.Fire);
+    const fb = engine.bullets[engine.bullets.length - 1];
+    fb.x = 10 * TILE_SIZE;
+    fb.y = 10 * TILE_SIZE;
+    fb.speed = 0;
+    fb.lifetimeMs = 0; // expire on next tick (exact 0x493fc8: <= 0 triggers death)
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+
+    // Inner (10,10) had 50ms warmup (now 30ms); outer (10,9) had 100ms warmup (now 80ms)
+    const innerFire = engine.fires.find((f) => f.tileX === 10 && f.tileY === 10)!;
+    const outerFire = engine.fires.find((f) => f.tileX === 10 && f.tileY === 9)!;
+    expect(innerFire).toBeDefined();
+    expect(outerFire).toBeDefined();
+    expect(innerFire.activeDelayMs).toBeLessThan(outerFire.activeDelayMs);
+
+    // Stacking a second LV1 shot adds trunc(newLife * (1 + 3) / 9) (~44%), NOT 100%!
+    const lifeBefore = innerFire.lifeMs;
+    p1.fireCooldownMs = 0;
+    p1.activeSlots = 0;
+    engine.tryFireWeapon(p1, WeaponType.Fire);
+    const fb2 = engine.bullets[engine.bullets.length - 1];
+    fb2.x = 10 * TILE_SIZE;
+    fb2.y = 10 * TILE_SIZE;
+    fb2.speed = 0;
+    fb2.lifetimeMs = 0;
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    const added = innerFire.lifeMs - lifeBefore;
+    expect(added).toBeGreaterThan(1000);
+    expect(added).toBeLessThan(2200); // ~44% of ~3500ms, never +3500ms!
+
+    // Heat diffusion from (10,10): skips water (11,10) and spreads onto quarter-brick (9,10) symmetrically
+    engine.fires = engine.fires.filter((f) => f === innerFire);
+    innerFire.lifeMs = 10000;
+    innerFire.spreadCooldownMs = 1;
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.fires.some((f) => f.tileX === 11 && f.tileY === 10)).toBe(false); // water skipped
+    expect(engine.fires.some((f) => f.tileX === 9 && f.tileY === 10)).toBe(true);   // quarter-brick allowed!
+    const spreadQuarter = engine.fires.find((f) => f.tileX === 9 && f.tileY === 10)!;
+    const spreadNorth = engine.fires.find((f) => f.tileX === 10 && f.tileY === 9)!;
+    expect(spreadQuarter.lifeMs).toBe(spreadNorth.lifeMs); // Symmetric snapshot diffusion!
+  });
+
+  it('repairs destroyed Flag ring back to full bricks on Flag Guard expiration and grants 7000ms continue window after Flag destruction', () => {
+    const { engine, p1 } = startPlaying(2, 404);
+    engine.map.clear();
+    // Leave Flag ring tile (19, 28) completely destroyed (-1) and put junk inside Flag (20, 29)
+    engine.map.set1(19, 28, -1, false);
+    engine.map.set1(20, 29, 24, false);
+    engine.flag.invulnMs = 0;
+
+    engine.applyCookieEffect(p1, CookieType.FlagGuard);
+    expect(engine.map.get1(20, 29)).toBe(-1); // Inner 2x2 cleared
+    expect(engine.map.get1(19, 28)).toBeGreaterThanOrEqual(40); // Upgraded to concrete
+
+    // Enemy UnGuard expires ring -> destroyed (-1) tile is repaired to a full brick (24..27)!
+    const enemy = createEnemyTank(7, 200, 200, DIFFICULTIES[2], engine.rng);
+    engine.applyCookieEffect(enemy, CookieType.FlagGuard);
+    expect(isFullBrick(engine.map.get1(19, 28))).toBe(true);
+
+    // Destroy Flag with credits > 0 -> stays in 'playing' past 2000ms (up to 7000ms) so player can Continue!
+    engine.flag.invulnMs = 0;
+    engine.creditsLeft = 3;
+    engine.bullets.push({
+      id: 9992,
+      weapon: WeaponType.Normal,
+      dir: Direction.Down,
+      team: 0,
+      ownerId: enemy.id,
+      powerLvl: 0,
+      life: 1,
+      speed: 500,
+      accel: 0,
+      maxSpeed: 500,
+      lifetimeMs: 5000,
+      exploseDmgCooldownMs: 0,
+      slotCost: 8,
+      x: engine.flag.x + 8,
+      y: engine.flag.y + 8,
+      perpSpread: 0,
+      animFrame: 0,
+      dead: false,
+    });
+    for (let i = 0; i < 150; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput()); // 3000ms > 2000ms
+    expect(engine.flag.alive).toBe(false);
+    expect(engine.state).toBe('playing'); // Still within 7000ms continue window!
+
+    // Pressing Fire continues, revives Flag, and stays playing
+    engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    expect(engine.flag.alive).toBe(true);
+    expect(engine.creditsLeft).toBe(2);
+  });
+
+  it('enforces Mine 2x2 placement + AmphiTank water mines + enemy mine full invisibility + dead flying wrecks', () => {
+    const { engine, p1 } = startPlaying(2, 505);
+    engine.map.clear();
+    p1.x = 12 * TILE_SIZE;
+    p1.y = 12 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.specialWeapon = WeaponType.Mine;
+    p1.specialAmmo = 5;
+    p1.fireCooldownMs = 0;
+
+    // Place water in the 2x2 block behind tank (12..13, 14..15): blocked without AmphiTank, allowed WITH AmphiTank!
+    engine.map.set0(13, 15, 4);
+    p1.auxItem = AuxItem.None;
+    expect(engine.tryFireWeapon(p1, WeaponType.Mine)).toBe(true);
+    // Skipped (12,14) because (13,15) had water!
+    expect(engine.mines[0].tileX !== 12 || engine.mines[0].tileY !== 14).toBe(true);
+    // Mine is centered (+8, +8) in its 2x2 block
+    expect(engine.mines[0].x).toBe(engine.mines[0].tileX * TILE_SIZE + 8);
+    expect(engine.mines[0].y).toBe(engine.mines[0].tileY * TILE_SIZE + 8);
+
+    engine.mines = [];
+    p1.auxItem = AuxItem.AmphiTank;
+    p1.fireCooldownMs = 0;
+    expect(engine.tryFireWeapon(p1, WeaponType.Mine)).toBe(true);
+    expect(engine.mines[0].tileX).toBe(12);
+    expect(engine.mines[0].tileY).toBe(14); // AmphiTank laid mine right on water!
+
+    // Far-away enemy mine becomes completely invisible (alpha === 0, NOT 0.12!)
+    engine.mines = [{
+      id: 9993,
+      tileX: 35,
+      tileY: 5,
+      x: 35 * TILE_SIZE + 8,
+      y: 5 * TILE_SIZE + 8,
+      team: 0,
+      ownerId: 999,
+      level: 2,
+      life: 3,
+      armMs: 0,
+      alpha: 1,
+      animPhase: 0,
+      dead: false,
+    }];
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.mines[0].alpha).toBe(0);
+
+    // 1-armor tank stepping on LV2 mine dies to pre-launch damage AND still launches as a burning FlyingTank wreck!
+    const doomed = createEnemyTank(0, 20 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    doomed.spawnAnimMs = 0;
+    doomed.invulnMs = 0;
+    doomed.armor = 1;
+    engine.tanks.push(doomed);
+    engine.mines.push({
+      id: 9994,
+      tileX: 20,
+      tileY: 10,
+      x: 20 * TILE_SIZE + 8,
+      y: 10 * TILE_SIZE + 8,
+      team: 1,
+      ownerId: p1.id,
+      level: 2,
+      life: 3,
+      armMs: 0,
+      alpha: 1,
+      animPhase: 0,
+      dead: false,
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.flyingTanks.length).toBe(1);
+    expect(engine.flyingTanks[0].wasDead).toBe(true);
+  });
+
+  it('drops a random cookie on upgraded player death without Memory of Sea, extends cookie lifetime by +5s dim blink, and applies Continue after Easter Eggs', () => {
+    const { engine, p1 } = startPlaying(2, 606);
+    engine.map.clear();
+
+    // 1. Upgraded player (speed+power >= 3) dying without Memory of Sea drops a random 30s cookie (0x491e8b)
+    p1.auxItem = AuxItem.None;
+    p1.speedLvl = 2;
+    p1.powerLvl = 1;
+    p1.armor = 1;
+    engine.cookies = [];
+    const enemy = createEnemyTank(0, 100, 100, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    engine.tanks.push(enemy);
+    engine.applyCookieEffect(enemy, CookieType.Bomb);
+    expect(p1.dead).toBe(true);
+    expect(engine.cookies.length).toBe(1);
+
+    // 2. Cookie collectible lifetime includes full +5000ms dim-blink phase (5000ms hit drop -> 10000ms collectible!)
+    engine.cookies = [];
+    engine.spawnCookieAt(100, 100, CookieType.PowerUp, 5000);
+    const c = engine.cookies[0];
+    c.ageMs = 1500;
+    c.collectible = true;
+    for (let i = 0; i < 300; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput()); // 6000ms > 5000ms
+    expect(c.dead).toBe(false); // Still alive in dim-blink phase!
+    expect(c.lifeMs).toBeLessThan(0);
+    for (let i = 0; i < 210; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput()); // +4200ms -> >10s total
+    expect(c.dead).toBe(true);
+
+    // 3. Leonardo Easter Egg + Continue grants LV3/LV3 + 3x Explose ammo (0x4985ea)
+    const stages = loadOfficialStages();
+    const eng2 = new GameEngine(stages, {}, 707);
+    eng2.options.p1Name = 'Leonardo';
+    eng2.startNewGame(false, 1);
+    for (let i = 0; i < 25; i++) eng2.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    eng2.players[0].lives = 0;
+    eng2.tanks = [];
+    eng2.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput()); // triggers Continue
+    expect(eng2.players[0].speedLvl).toBe(3);
+    expect(eng2.players[0].powerLvl).toBe(3);
+    expect(eng2.players[0].specialAmmo).toBe(WEAPONS[WeaponType.Explose].ammoBase * 3);
+
+    // 4. Random Stage does NOT scale enemy counts by difficulty (0x4cafc5)
+    const engEasy = new GameEngine(stages, {}, 808);
+    engEasy.options.difficulty = 0;
+    engEasy.options.randomStages = true;
+    engEasy.startNewGame(false);
+    const engHell = new GameEngine(stages, {}, 808);
+    engHell.options.difficulty = 5;
+    engHell.options.randomStages = true;
+    engHell.startNewGame(false);
+    expect(engEasy.enemyAppearMax).toBe(engHell.enemyAppearMax);
+    expect(engEasy.enemyPool.length).toBe(engHell.enemyPool.length);
+
+    // 5. BFS pathfield discounts straight Flag shooting corridors (0x491029) & routes around stationary tanks (0x4911d8)
+    engine.map.clear();
+    engine.map.rebuildDistanceField(0);
+    const corridorDist = engine.map.distFields[0][15 * 42 + 20]; // directly above Flag (col 20)
+    const offColDist = engine.map.distFields[0][15 * 42 + 15];   // 5 tiles left of corridor
+    expect(corridorDist).toBeLessThan(offColDist);
+  });
+});
+
+describe('1:1 Fidelity — Disassembly Review Parity Fixes (Batch 2)', () => {
+  it('applies 250ms explosion cooldown to bullets and prevents explosions from detonating same-team or unarmed mines', () => {
+    const { engine, p1 } = startPlaying(2, 901);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // 1. High-life AP bullet (life=8) passing through a LV3 explosion loses only 3 life (one 250ms hit), NOT vaporized every 20ms!
+    const exp = createExplosion(10 * TILE_SIZE + 8, 10 * TILE_SIZE + 8, 0, 999, 3, engine.map);
+    engine.explosions.push(exp);
+    engine.bullets.push({
+      id: 9101,
+      weapon: WeaponType.Armor,
+      dir: Direction.Up,
+      team: 1,
+      ownerId: p1.id,
+      powerLvl: 0,
+      life: 8,
+      speed: 0, // hold stationary inside blast to test cooldown across all active wavefront frames
+      accel: 0,
+      maxSpeed: 0,
+      lifetimeMs: 5000,
+      exploseDmgCooldownMs: 0,
+      slotCost: 24,
+      x: 10 * TILE_SIZE,
+      y: 10 * TILE_SIZE,
+      perpSpread: 0,
+      animFrame: 0,
+      dead: false,
+    });
+
+    // 2. Same-team armed mine AND cross-team UNARMED mine must NOT chain-detonate; cross-team ARMED mine MUST!
+    engine.mines.push(
+      {
+        id: 9201, tileX: 10, tileY: 10, x: 10 * TILE_SIZE, y: 10 * TILE_SIZE,
+        team: 0, ownerId: 999, level: 0, life: 3, armMs: 0, alpha: 1, animPhase: 0, dead: false, // same team as exp
+      },
+      {
+        id: 9202, tileX: 10, tileY: 11, x: 10 * TILE_SIZE, y: 11 * TILE_SIZE,
+        team: 1, ownerId: p1.id, level: 0, life: 3, armMs: 250, alpha: 1, animPhase: 0, dead: false, // unarmed
+      },
+      {
+        id: 9203, tileX: 11, tileY: 10, x: 11 * TILE_SIZE, y: 10 * TILE_SIZE,
+        team: 1, ownerId: p1.id, level: 0, life: 3, armMs: 0, alpha: 1, animPhase: 0, dead: false, // armed cross-team
+      }
+    );
+
+    // Step 10 ticks (200ms < 250ms armMs & < 250ms cooldown)
+    for (let i = 0; i < 10; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+
+    const ap = engine.bullets.find((b) => b.id === 9101);
+    expect(ap).toBeDefined();
+    expect(ap!.life).toBe(5); // 8 - 3 = 5 (survived with 250ms cooldown!)
+    expect(engine.mines.some((m) => m.id === 9201 && !m.dead)).toBe(true); // same-team mine spared
+    expect(engine.mines.some((m) => m.id === 9202 && !m.dead)).toBe(true); // unarmed mine spared
+    expect(engine.mines.some((m) => m.id === 9203 && !m.dead)).toBe(false); // armed cross-team mine chain-detonated!
+  });
+
+  it('centers FlyingTank landing explosion on tank top-left (Trunc(ft.x/16 - 3)) and includes airborne tanks in Bomb/Helmet/StageEnd', () => {
+    const { engine, p1 } = startPlaying(2, 902);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // Launch an enemy tank from (12*16, 12*16) with zero horizontal velocity so it lands right back at (12*16, 12*16)
+    const e1 = createEnemyTank(0, 12 * TILE_SIZE, 12 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    e1.spawnAnimMs = 0; e1.invulnMs = 0; e1.armor = 5; e1.dead = true;
+    engine.flyingTanks.push({
+      id: 9301, tank: e1, x: 12 * TILE_SIZE, y: 12 * TILE_SIZE, z: 1,
+      vx: 0, vy: 0, vz: -100, angle256: 0, spin256PerSec: 0, spinAccel256PerSec2: 0,
+      angleDeg: 0, spinDegPerSec: 0, mineLevel: 2, attackerTeam: 1, attackerId: p1.id, wasDead: false, dead: false,
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.explosions.length).toBe(1);
+    expect(engine.explosions[0].originTileX).toBe(12 - 3); // 9 (NOT 10!)
+    expect(engine.explosions[0].originTileY).toBe(12 - 3); // 9 (NOT 10!)
+
+    // Airborne enemy MUST be killed by player Bomb cookie!
+    const e2 = createEnemyTank(1, 14 * TILE_SIZE, 12 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    e2.spawnAnimMs = 0; e2.invulnMs = 0; e2.armor = 5; e2.dead = true;
+    engine.flyingTanks.push({
+      id: 9302, tank: e2, x: 14 * TILE_SIZE, y: 12 * TILE_SIZE, z: 50,
+      vx: 0, vy: 0, vz: 60, angle256: 0, spin256PerSec: 0, spinAccel256PerSec2: 0,
+      angleDeg: 0, spinDegPerSec: 0, mineLevel: 2, attackerTeam: 1, attackerId: p1.id, wasDead: false, dead: false,
+    });
+    engine.applyCookieEffect(p1, CookieType.Bomb);
+    expect(engine.flyingTanks.find((ft) => ft.id === 9302)!.wasDead).toBe(true);
+  });
+
+  it('uses 2 leading-edge tiles so a tank losing AmphiTank on water can drive off water, and gives symmetric 2-pass explosion occlusion', () => {
+    const { engine, p1 } = startPlaying(2, 903);
+    engine.map.clear();
+    // Place water ONLY at (10, 10) and (11, 10), dry land at (10, 9) and (11, 9)
+    engine.map.set0(10, 10, 4);
+    engine.map.set0(11, 10, 4);
+    p1.x = 10 * TILE_SIZE;
+    p1.y = 10 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.auxItem = AuxItem.None; // Lost AmphiTank while sitting on water!
+    const startY = p1.y;
+
+    for (let i = 0; i < 6; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), up: true }, emptyInput());
+    }
+    expect(p1.y).toBeLessThan(startY); // Able to drive off water onto dry land!
+
+    // Explosion occlusion is perfectly X-symmetric and Y-symmetric across all 4 quadrants
+    engine.map.clear();
+    engine.map.set1(11, 11, 60, false); // crystal in BR
+    const expBR = createExplosion(10 * TILE_SIZE + 8, 10 * TILE_SIZE + 8, 1, p1.id, 3, engine.map);
+    engine.map.clear();
+    engine.map.set1(10, 11, 60, false); // mirrored crystal in BL (originTileX=7 -> txOff 4 mirrors to 3)
+    const expBL = createExplosion(10 * TILE_SIZE + 8, 10 * TILE_SIZE + 8, 1, p1.id, 3, engine.map);
+    for (let sy = 0; sy < 16; sy++) {
+      for (let sx = 0; sx < 16; sx++) {
+        expect(expBR.grid[sy * 16 + sx]).toBe(expBL.grid[sy * 16 + (15 - sx)]);
+      }
+    }
+  });
+
+  it('uses 4000ms initial enemy spawn delay, clamps Random Stage appearMax to 20, and resets dead player loadout on StageEnd', () => {
+    const stages = loadOfficialStages();
+    const eng = new GameEngine(stages, {}, 904);
+    eng.options.difficulty = 2;
+    eng.startNewGame(false);
+    expect(eng.enemySpawnTimerMs).toBe(4000); // Exact 0x4c99fc (4 seconds)
+
+    // Random Stage 60 would yield 8 + 20 = 28, must clamp to 20 (0x4cafe1 -> 0x4991b8)
+    const engRand = new GameEngine(stages, {}, 905);
+    engRand.options.randomStages = true;
+    engRand.startNewGame(false);
+    engRand.stageNumber = 60;
+    engRand.beginStage();
+    expect(engRand.enemyAppearMax).toBe(20);
+
+    // Player dying right before stage clear does NOT carry pre-death upgrades into next stage, and preserves active hits/combos on death
+    const { engine, p1 } = startPlaying(2, 906);
+    engine.map.clear();
+    p1.speedLvl = 3;
+    p1.powerLvl = 3;
+    p1.armor = 8;
+    p1.auxItem = AuxItem.ShieldOfMoon;
+    engine.players[0].hits = 5;
+    engine.players[0].hitTimerMs = 1000;
+    engine.players[0].combos = 3;
+    engine.players[0].comboTimerMs = 2000;
+
+    // Kill P1 via Enemy Bomb
+    const enemy = createEnemyTank(0, 100, 100, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    engine.tanks.push(enemy);
+    engine.applyCookieEffect(enemy, CookieType.Bomb);
+    expect(p1.dead).toBe(true);
+    // Hits and combos NOT prematurely wiped on death!
+    expect(engine.players[0].hits).toBe(5);
+    expect(engine.players[0].combos).toBe(3);
+
+    // Clear all enemies immediately while P1 is still dead/respawning (respawnTimerMs = 1500)
+    enemy.dead = true;
+    engine.enemyPool = [];
+    engine.enemiesRemainingToSpawn = 0;
+    engine.cookies = [];
+    // Advance into stage_out, then force P1 dead before stage_score
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('stage_out');
+    // Keep respawnTimerMs > 0 so P1 never respawns before stage_score
+    engine.players[0].respawnTimerMs = 99999;
+    for (let i = 0; i < 205; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('stage_score');
+    // Loadout MUST be reset to fresh defaults (NOT 3/3/8/ShieldOfMoon!)
+    expect(engine.players[0].speedLvl).toBe(0);
+    expect(engine.players[0].powerLvl).toBe(0);
+    expect(engine.players[0].auxItem).toBe(AuxItem.None);
+  });
+
+  it('preserves ShieldOfMoon while invulnerable, triggers enemy turn on shield block, preserves MemoryOfSea on Continue, and drops cookies on Flag destroy', () => {
+    const { engine, p1 } = startPlaying(2, 907);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // 1. Invulnerable enemy with ShieldOfMoon does NOT lose ShieldOfMoon to AP bullet!
+    const eInv = createEnemyTank(11, 10 * TILE_SIZE, 8 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    eInv.spawnAnimMs = 0;
+    eInv.invulnMs = 5000;
+    eInv.dir = Direction.Down;
+    eInv.auxItem = AuxItem.ShieldOfMoon;
+    engine.tanks.push(eInv);
+
+    p1.x = 10 * TILE_SIZE;
+    p1.y = 11 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.specialWeapon = WeaponType.Armor;
+    p1.specialAmmo = 5;
+    p1.fireCooldownMs = 0;
+    engine.tryFireWeapon(p1, WeaponType.Armor);
+    for (let i = 0; i < 25; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(eInv.auxItem).toBe(AuxItem.ShieldOfMoon);
+
+    // 2. Non-invulnerable Red enemy blocking Normal bullet with side edge of ShieldOfMoon turns toward shooter & sets aiSpecialFirePeriod=6!
+    eInv.invulnMs = 0;
+    eInv.dir = Direction.Right;
+    eInv.aiMoveDir = Direction.Right;
+    eInv.aiSpecialFirePeriod = 120;
+    p1.x = 11 * TILE_SIZE; // aligned with Right shield edge (x+24..x+40)
+    p1.y = 11 * TILE_SIZE;
+    p1.fireCooldownMs = 0;
+    p1.activeSlots = 0;
+    engine.tryFireWeapon(p1, WeaponType.Normal);
+    for (let i = 0; i < 25; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(eInv.aiMoveDir).toBe(Direction.Down);
+    expect(eInv.aiSpecialFirePeriod).toBe(6);
+
+    // 3. Flag destruction drops cookie for upgraded player & Continue preserves MemoryOfSea!
+    p1.speedLvl = 2;
+    p1.powerLvl = 2;
+    p1.specialWeapon = WeaponType.Explose;
+    p1.specialAmmo = 42;
+    p1.auxItem = AuxItem.MemoryOfSea;
+    engine.cookies = [];
+    engine.flag.invulnMs = 0;
+    engine.creditsLeft = 3;
+    engine.bullets.push({
+      id: 9401, weapon: WeaponType.Normal, dir: Direction.Down, team: 0, ownerId: eInv.id,
+      powerLvl: 0, life: 1, speed: 500, accel: 0, maxSpeed: 500, lifetimeMs: 5000, exploseDmgCooldownMs: 0,
+      slotCost: 8, x: engine.flag.x + 8, y: engine.flag.y + 8, perpSpread: 0, animFrame: 0, dead: false,
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.flag.alive).toBe(false);
+    expect(engine.cookies.some((c) => c.cookieType === CookieType.MemoryOfSea)).toBe(true);
+    expect(engine.players[0].savedMemory?.specialAmmo).toBe(42);
+
+    // Continue restores savedMemory!
+    engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    const contTank = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+    expect(contTank.specialWeapon).toBe(WeaponType.Explose);
+    expect(contTank.specialAmmo).toBe(42);
+  });
+
+  it('displays 100% base score x combo% in floating text (0x49290b), tracks airborne tank coords without dead-wreck mine reveal (0x49a950), and ripples water diagonally (0x490660)', () => {
+    const { engine, p1 } = startPlaying(2, 908);
+    engine.map.clear();
+    engine.holdEnemyMs = 10000;
+
+    // 1. Combo floating text displays basePts * 4 (100% base kill score) x pct%, while awarding basePts * (combos + 3)
+    const e1 = createEnemyTank(0, 10 * TILE_SIZE, 8 * TILE_SIZE, DIFFICULTIES[2], engine.rng); // spriteCol = 4 -> floor(4/2)=2
+    const e2 = createEnemyTank(0, 14 * TILE_SIZE, 8 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    e1.spawnAnimMs = 0; e1.invulnMs = 0; e1.armor = 1;
+    e2.spawnAnimMs = 0; e2.invulnMs = 0; e2.armor = 1;
+    engine.tanks.push(e1, e2);
+
+    // 1st kill (dmg=1, spriteCol=4 -> basePts = (1+2-1)*5 = 10 -> 40 pts, "+40")
+    engine.floatingTexts = [];
+    (engine as unknown as { damageTank: (t: unknown, d: number, a: number, id: number) => void }).damageTank(e1, 1, 1, p1.id);
+    expect(engine.players[0].combos).toBe(1);
+    expect(engine.players[0].score).toBe(40);
+    expect(engine.floatingTexts[engine.floatingTexts.length - 1].text).toBe('+40');
+
+    // 2nd kill (combos=2 -> awards 10 * 5 = 50 pts -> total 90, but displays "2 Combos\n+40 x125%", NOT "+50 x125%"!)
+    (engine as unknown as { damageTank: (t: unknown, d: number, a: number, id: number) => void }).damageTank(e2, 1, 1, p1.id);
+    expect(engine.players[0].combos).toBe(2);
+    expect(engine.players[0].score).toBe(90);
+    expect(engine.floatingTexts[engine.floatingTexts.length - 1].text).toBe('2 Combos\n+40 x125%');
+
+    // 2. Airborne TFlyingTank keeps passenger tank.x/y synced every frame, and dead burning wrecks do NOT reveal enemy mines
+    p1.x = 5 * TILE_SIZE;
+    p1.y = 5 * TILE_SIZE;
+    const deadPlayerTank = { ...p1, id: 9501, x: 30 * TILE_SIZE, y: 10 * TILE_SIZE, dead: true };
+    engine.flyingTanks.push({
+      id: 9502, tank: deadPlayerTank, x: 30 * TILE_SIZE, y: 10 * TILE_SIZE, z: 50,
+      vx: 100, vy: 50, vz: 60, angle256: 0, spin256PerSec: 0, spinAccel256PerSec2: 0,
+      angleDeg: 0, spinDegPerSec: 0, mineLevel: 2, attackerTeam: 0, attackerId: 999, wasDead: true, dead: false,
+    });
+    engine.mines = [{
+      id: 9503, tileX: 30, tileY: 10, x: 30 * TILE_SIZE + 8, y: 10 * TILE_SIZE + 8,
+      team: 0, ownerId: 999, level: 2, life: 3, armMs: 0, alpha: 1, animPhase: 0, dead: false,
+    }];
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(deadPlayerTank.x).toBeCloseTo(engine.flyingTanks[0].x, 5);
+    expect(deadPlayerTank.y).toBeCloseTo(engine.flyingTanks[0].y, 5);
+    expect(engine.mines[0].alpha).toBe(0); // Dead burning wreck did NOT reveal the enemy mine!
+
+    // 3. Diagonal water wave band animation ((tick & 7) === 3 && ((x + y) & 0x78) === (tick & 0x78))
+    engine.map.clear();
+    engine.map.set0(2, 2, 4); // (x+y)=4 -> band 0 ((4 & 0x78) === 0)
+    engine.map.set0(5, 5, 4); // (x+y)=10 -> band 8 ((10 & 0x78) === 8)
+    // Advance to tick 3 (band 0 steps, band 8 does NOT step yet)
+    for (let i = 0; i < 3; i++) engine.map.animateTiles();
+    expect(engine.map.get0(2, 2)).toBe(5);
+    expect(engine.map.get0(5, 5)).toBe(4);
+    // Advance 8 more ticks to tick 11 (band 8 steps, band 0 stays at 5)
+    for (let i = 0; i < 8; i++) engine.map.animateTiles();
+    expect(engine.map.get0(2, 2)).toBe(5);
+    expect(engine.map.get0(5, 5)).toBe(5);
   });
 });

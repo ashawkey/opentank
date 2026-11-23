@@ -63,14 +63,14 @@ export function isDestructibleWall(t: number): boolean {
 // Shadow jump table offset from 0x490c7b (indexed by t - 24 for t in 24..39)
 const SHADOW_SELF_ADD = [
   0x00, 0x00, 0x00, 0x00, // 24..27 (never reached, returns -1 early)
-  0xa0, 0xa0,             // 28..29 top-half brick
-  0x80, 0x80,             // 30..31 bottom-half brick
-  0x40, 0x40,             // 32..33 left-half brick
-  0x60, 0x60,             // 34..35 right-half brick
+  0xa0, 0xa0,             // 28..29 top-half brick (TL + TR shadow composite, covered by top-half brick)
+  0x80, 0x80,             // 30..31 right-half brick (TR shadow composite, covered by right-half brick)
+  0x40, 0x40,             // 32..33 bottom-half brick (BL shadow composite, covered by bottom-half brick)
+  0x60, 0x60,             // 34..35 left-half brick (TL + BL shadow composite, covered by left-half brick)
   0x20,                   // 36 TL quarter brick
-  0x80,                   // 37 BL quarter brick
-  0x00,                   // 38 TR quarter brick
-  0x40,                   // 39 BR quarter brick
+  0x80,                   // 37 TR quarter brick
+  0x00,                   // 38 BR quarter brick
+  0x40,                   // 39 BL quarter brick
 ] as const;
 
 export class TileMap {
@@ -97,6 +97,7 @@ export class TileMap {
   }
 
   clear(): void {
+    this.animTick = 0;
     this.layer0.fill(-1);
     this.layer1.fill(-1);
     this.shadow.fill(-1);
@@ -295,13 +296,17 @@ export class TileMap {
     }
   }
 
-  // Exact tile animation from 0x490660 (called once per 20ms tick)
+  // Exact tile animation from 0x490660..0x4907d6 (called once per 20ms tick)
   animateTiles(): void {
     this.animTick++;
-    // Water (4..7) animates every 8 ticks, Ice (0..3) shimmer every 12 ticks, Crystal (60..63) every 10 ticks
-    const stepWater = (this.animTick % 8) === 0;
-    const stepIce = (this.animTick % 12) === 0;
-    const stepCrystal = (this.animTick % 10) === 0;
+    const tick = this.animTick;
+    // 0x490674: Water (4..7) steps when (tick & 7) === 3 on diagonal wave band ((x + y) & 0x78) === (tick & 0x78)
+    // 0x4906f0: Ice (0..3) steps when (tick & 0xac) === 0
+    // 0x490760: Crystal (60..63) steps when (tick & 0x5f) === 0x0f
+    const stepWater = (tick & 7) === 3;
+    const waterBand = tick & 0x78;
+    const stepIce = (tick & 0xac) === 0;
+    const stepCrystal = (tick & 0x5f) === 0x0f;
     if (!stepWater && !stepIce && !stepCrystal) return;
 
     for (let y = 1; y < MAP_ROWS - 1; y++) {
@@ -309,7 +314,7 @@ export class TileMap {
       for (let x = 1; x < MAP_COLS - 1; x++) {
         const idx = rowOff + x;
         const t0 = this.layer0[idx];
-        if (stepWater && t0 >= 4 && t0 <= 7) {
+        if (stepWater && t0 >= 4 && t0 <= 7 && ((x + y) & 0x78) === waterBand) {
           this.layer0[idx] = 4 + ((t0 - 4 + 1) & 3);
         } else if (stepIce && t0 >= 0 && t0 <= 3) {
           this.layer0[idx] = (t0 + 1) & 3;
@@ -408,37 +413,137 @@ export class TileMap {
     this.set1(22, 30, wallTile, false);
   }
 
-  // Rebuilds one of the 3 BFS/Dijkstra distance fields toward the Flag (exact costs from 0x490db0..0x490eec)
+  // Rebuilds one of the 3 BFS distance fields toward the Flag (exact 4-queue propagation from 0x490db0..0x49163e)
   // mode: 0 = Normal, 1 = AmphiTank, 2 = AntiSkid
-  rebuildDistanceField(mode: 0 | 1 | 2): void {
+  rebuildDistanceField(
+    mode: 0 | 1 | 2,
+    slowTankTiles: readonly { tx: number; ty: number }[] = []
+  ): void {
     const field = this.distFields[mode];
     const INF = 100000;
-    field.fill(INF);
+    const blocked = new Uint8Array(MAP_COLS * MAP_ROWS);
 
-    const queueX: number[] = [];
-    const queueY: number[] = [];
+    const q0X: number[] = [];
+    const q0Y: number[] = [];
+    const q0D: number[] = [];
+    const q1X: number[] = [];
+    const q1Y: number[] = [];
+    const q1D: number[] = [];
+    const q2X: number[] = [];
+    const q2Y: number[] = [];
+    const q3X: number[] = [];
+    const q3Y: number[] = [];
 
-    const seed = (x: number, y: number) => {
-      const idx = y * MAP_COLS + x;
-      field[idx] = 0;
-      queueX.push(x);
-      queueY.push(y);
+    const pushQ0 = (x: number, y: number, d: number) => {
+      field[y * MAP_COLS + x] = d;
+      q0X.push(x);
+      q0Y.push(y);
+      q0D.push(d);
+    };
+    const pushQ1 = (x: number, y: number, d: number) => {
+      field[y * MAP_COLS + x] = d;
+      q1X.push(x);
+      q1Y.push(y);
+      q1D.push(d);
     };
 
-    seed(FLAG_TILE_X, FLAG_TILE_Y);
-    seed(FLAG_TILE_X + 1, FLAG_TILE_Y);
-    seed(FLAG_TILE_X, FLAG_TILE_Y + 1);
-    seed(FLAG_TILE_X + 1, FLAG_TILE_Y + 1);
+    // 1. Initialize blocked bitmap & initial field sentinels (-4 border, 0 flag, -1 flag ring, -2 interior)
+    for (let y = 0; y < MAP_ROWS; y++) {
+      for (let x = 0; x < MAP_COLS; x++) {
+        const idx = y * MAP_COLS + x;
+        const t1 = this.layer1[idx];
+        const t0 = this.layer0[idx];
+        blocked[idx] = (t1 >= 56 && t1 <= 64) || (mode !== 1 && isWater(t0)) ? 1 : 0;
 
-    // Exact tile step costs from 0x490db0..0x490e99
-    const tileCost = (x: number, y: number): number => {
-      if (x <= 0 || x >= MAP_COLS - 1 || y <= 0 || y >= MAP_ROWS - 1) return INF;
-      const t0 = this.layer0[y * MAP_COLS + x];
-      const t1 = this.layer1[y * MAP_COLS + x];
+        if (x === 0 || x === MAP_COLS - 1 || y === 0 || y === MAP_ROWS - 1) {
+          field[idx] = -4;
+        } else if (x >= FLAG_TILE_X && x <= FLAG_TILE_X + 1 && y >= FLAG_TILE_Y && y <= FLAG_TILE_Y + 1) {
+          pushQ0(x, y, 0);
+        } else if (x >= FLAG_TILE_X - 1 && x <= FLAG_TILE_X + 2 && y >= FLAG_TILE_Y - 1 && y <= FLAG_TILE_Y + 1) {
+          field[idx] = -1;
+        } else {
+          field[idx] = -2;
+        }
+      }
+    }
+
+    // 2. Mark straight-line Flag shooting corridors (-1) upward (cols 19..22), left & right (rows 28..30) (0x491029..0x4910da)
+    for (let x = FLAG_TILE_X - 1; x <= FLAG_TILE_X + 2; x++) {
+      for (let y = FLAG_TILE_Y - 2; y >= 1; y--) {
+        if (blocked[y * MAP_COLS + x]) break;
+        field[y * MAP_COLS + x] = -1;
+      }
+    }
+    for (let y = FLAG_TILE_Y - 1; y <= FLAG_TILE_Y + 1; y++) {
+      for (let x = FLAG_TILE_X - 2; x >= 1; x--) {
+        if (blocked[y * MAP_COLS + x]) break;
+        field[y * MAP_COLS + x] = -1;
+      }
+      for (let x = FLAG_TILE_X + 3; x <= MAP_COLS - 2; x++) {
+        if (blocked[y * MAP_COLS + x]) break;
+        field[y * MAP_COLS + x] = -1;
+      }
+    }
+
+    // 3. Detect 1-tile-wide impassable slits (-6, queued in q3) so 2x2 tanks don't jam (0x4910dc..0x4911d2)
+    // Exact 0x4d2998..0x4d29c8 direction ring: prev=table[i], cur=table[i+1], next=table[i+2]
+    const slitRing: readonly [number, number][] = [
+      [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0],
+    ];
+    const isBlockedAt = (x: number, y: number): boolean => {
+      if (x < 0 || x >= MAP_COLS || y < 0 || y >= MAP_ROWS) return true;
+      return blocked[y * MAP_COLS + x] !== 0;
+    };
+    for (let y = 0; y < MAP_ROWS - 2; y++) {
+      for (let x = 2; x < MAP_COLS - 2; x++) {
+        if (x >= FLAG_TILE_X - 1 && x <= FLAG_TILE_X + 2 && y >= FLAG_TILE_Y - 1 && y <= FLAG_TILE_Y + 1) continue;
+        if (!blocked[y * MAP_COLS + x]) continue;
+        for (let i = 0; i < 4; i++) {
+          const [pdx, pdy] = slitRing[i];
+          const [dx, dy] = slitRing[i + 1];
+          const [ndx, ndy] = slitRing[i + 2];
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx <= 0 || nx >= MAP_COLS - 1 || ny <= 0 || ny >= MAP_ROWS - 1) continue;
+          if (isBlockedAt(nx, ny)) continue;
+          if (
+            isBlockedAt(x + dx * 2, y + dy * 2) ||
+            isBlockedAt(nx + pdx, ny + pdy) ||
+            isBlockedAt(nx + ndx, ny + ndy)
+          ) {
+            field[ny * MAP_COLS + nx] = -6;
+            q3X.push(nx);
+            q3Y.push(ny);
+          }
+        }
+      }
+    }
+
+    // 4. Mark slow/stationary tanks (speed <= 100) as -5 obstacles queued in q2 (0x4911d8..0x491284)
+    for (const st of slowTankTiles) {
+      for (let dy = 0; dy <= 1; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          const tx = st.tx + dx;
+          const ty = st.ty + dy;
+          if (tx > 0 && tx < MAP_COLS - 1 && ty > 0 && ty < MAP_ROWS - 1) {
+            field[ty * MAP_COLS + tx] = -5;
+            q2X.push(tx);
+            q2Y.push(ty);
+          }
+        }
+      }
+    }
+
+    // Exact tile step cost from 0x490db0..0x490e99
+    // isNormalPass = 0 for corridor queue (q0), 1 for normal queue (q1)
+    const tileCost = (x: number, y: number, isNormalPass: 0 | 1): number => {
+      const idx = y * MAP_COLS + x;
+      const t0 = this.layer0[idx];
+      const t1 = this.layer1[idx];
 
       let cost: number;
       if (t1 >= 60) {
-        return INF; // Crystal (60..63) & Border (64) = 100000
+        return INF; // Crystal (60..63) & Border (64)
       } else if (t1 >= 56) {
         cost = 4096; // Iron (56..59)
       } else if (t1 >= 40 && t1 <= 43) {
@@ -451,46 +556,126 @@ export class TileMap {
         cost = 3; // Empty, Grass, or damaged Concrete (44..55)
       }
 
-      if (mode !== 1 && isWater(t0)) {
-        cost += 4096; // Water impassable unless AmphiTank
-      } else if (mode !== 2 && isIce(t0)) {
-        cost += 8; // Ice penalty unless AntiSkid
+      if (isNormalPass === 0) {
+        cost = Math.trunc((cost * 2) / 3); // 2/3 shooting-corridor discount (0x490e30)
       }
 
+      if (mode !== 1 && isWater(t0)) {
+        cost += 4096 + (isNormalPass << 11); // 4096 corridor, 6144 normal (0x490e63)
+      } else if (mode !== 2 && isIce(t0)) {
+        cost += 8 + (isNormalPass << 2); // 8 corridor, 12 normal (0x490e91)
+      }
       return cost;
     };
 
-    // SPFA / Bellman-Ford queue (fast on 42x32 grid: ~1300 cells)
-    const inQueue = new Uint8Array(MAP_COLS * MAP_ROWS);
-    let head = 0;
-    while (head < queueX.length) {
-      const cx = queueX[head];
-      const cy = queueY[head];
-      head++;
-      const cIdx = cy * MAP_COLS + cx;
-      inQueue[cIdx] = 0;
-      const curD = field[cIdx];
+    const dirs: readonly [number, number][] = [
+      [0, -1], [1, 0], [0, 1], [-1, 0],
+    ];
 
-      const neighbors = [
-        [cx, cy - 1],
-        [cx + 1, cy],
-        [cx, cy + 1],
-        [cx - 1, cy],
-      ];
-      for (const [nx, ny] of neighbors) {
-        if (nx <= 0 || nx >= MAP_COLS - 1 || ny <= 0 || ny >= MAP_ROWS - 1) continue;
-        const step = tileCost(nx, ny);
-        if (step >= INF) continue;
+    // 5. Queue 0: Priority propagation along Flag shooting corridors (0x491289..0x491374)
+    let h0 = 0;
+    while (h0 < q0X.length) {
+      const cx = q0X[h0];
+      const cy = q0Y[h0];
+      const cd = q0D[h0];
+      h0++;
+      if (field[cy * MAP_COLS + cx] !== cd) continue;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
         const nIdx = ny * MAP_COLS + nx;
-        const nd = curD + step;
-        if (nd < field[nIdx]) {
-          field[nIdx] = nd;
-          if (!inQueue[nIdx]) {
-            inQueue[nIdx] = 1;
-            queueX.push(nx);
-            queueY.push(ny);
+        const nv = field[nIdx];
+        if (nv < -2) continue;
+        const step = tileCost(nx, ny, 0);
+        const nd = cd + step;
+        if (nv < 0 || nv > nd) {
+          if (nv >= -1) {
+            pushQ0(nx, ny, nd);
+          } else {
+            pushQ1(nx, ny, nd);
           }
         }
+      }
+    }
+
+    // 6. Queue 1: Normal propagation across remaining cells (0x49137f..0x491443)
+    let h1 = 0;
+    while (h1 < q1X.length) {
+      const cx = q1X[h1];
+      const cy = q1Y[h1];
+      const cd = q1D[h1];
+      h1++;
+      if (cd !== -1 && field[cy * MAP_COLS + cx] !== cd) continue;
+      for (const [dx, dy] of dirs) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const nIdx = ny * MAP_COLS + nx;
+        const nv = field[nIdx];
+        if (nv < -2) continue;
+        const step = tileCost(nx, ny, 1);
+        const nd = cd + step;
+        if (nv < 0 || nv > nd) {
+          pushQ1(nx, ny, nd);
+        }
+      }
+    }
+
+    // 7. Fill outer border with INF (0x491449..0x49148c)
+    for (let x = 0; x < MAP_COLS; x++) {
+      field[0 * MAP_COLS + x] = INF;
+      field[(MAP_ROWS - 1) * MAP_COLS + x] = INF;
+    }
+    for (let y = 0; y < MAP_ROWS; y++) {
+      field[y * MAP_COLS + 0] = INF;
+      field[y * MAP_COLS + (MAP_COLS - 1)] = INF;
+    }
+
+    // 8. Queue 2: Stationary tank cells (-5) take max finite cardinal ray neighbor (0x491491..0x491558)
+    for (let i = 0; i < q2X.length; i++) {
+      const cx = q2X[i];
+      const cy = q2Y[i];
+      let best = 0;
+      for (const [dx, dy] of dirs) {
+        let rx = cx + dx;
+        let ry = cy + dy;
+        while (rx >= 0 && rx < MAP_COLS && ry >= 0 && ry < MAP_ROWS && field[ry * MAP_COLS + rx] < 0) {
+          rx += dx;
+          ry += dy;
+        }
+        if (rx >= 0 && rx < MAP_COLS && ry >= 0 && ry < MAP_ROWS) {
+          const v = field[ry * MAP_COLS + rx];
+          if (v > best && v < INF) best = v;
+        }
+      }
+      field[cy * MAP_COLS + cx] = best > 0 ? best : INF;
+    }
+
+    // 9. Queue 3: 1-tile slit cells (-6) take average of 4 cardinal ray neighbors (0x49155a..0x4915e6)
+    for (let i = 0; i < q3X.length; i++) {
+      const cx = q3X[i];
+      const cy = q3Y[i];
+      let sum = 0;
+      for (const [dx, dy] of dirs) {
+        let rx = cx + dx;
+        let ry = cy + dy;
+        while (rx >= 0 && rx < MAP_COLS && ry >= 0 && ry < MAP_ROWS && field[ry * MAP_COLS + rx] < 0) {
+          rx += dx;
+          ry += dy;
+        }
+        if (rx >= 0 && rx < MAP_COLS && ry >= 0 && ry < MAP_ROWS) {
+          sum += field[ry * MAP_COLS + rx];
+        } else {
+          sum += INF;
+        }
+      }
+      field[cy * MAP_COLS + cx] = Math.trunc(sum / 4);
+    }
+
+    // 10. Unreachable interior cells -> INF (0x4915e6..0x491618)
+    for (let y = 1; y < MAP_ROWS - 1; y++) {
+      for (let x = 1; x < MAP_COLS - 1; x++) {
+        const idx = y * MAP_COLS + x;
+        if (field[idx] < 0) field[idx] = INF;
       }
     }
   }

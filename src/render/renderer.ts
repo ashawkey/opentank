@@ -12,7 +12,7 @@ import {
   WeaponType,
 } from '../data/constants';
 import { GameEngine, PlayerProfile } from '../engine/gameEngine';
-import { TankEntity } from '../engine/entities';
+import { TankEntity, getExplosionTileFrame } from '../engine/entities';
 import { isGrass, isBurnedGrass } from '../engine/tileMap';
 import { AssetLoader } from './assetLoader';
 
@@ -373,7 +373,7 @@ export class Renderer {
     const OX = -TILE_SIZE;
     const OY = -TILE_SIZE;
 
-    // 2. Layer 0 (Ice 0..3, Water 4..7)
+    // 2. Layer 0 (Ice 0..3, Water 4..7) — Back0 SubLayer 0 (Z = -3)
     for (let ty = 1; ty < MAP_ROWS - 1; ty++) {
       const sy = (ty - 1) * TILE_SIZE;
       for (let tx = 1; tx < MAP_COLS - 1; tx++) {
@@ -384,7 +384,23 @@ export class Renderer {
       }
     }
 
-    // 3. Orange & Yellow Flames (below tanks: team >= 0)
+    // 3. Wall Drop Shadows (Shadow.png with shadowAlpha) — Back0 SubLayer 1 (Z = -3, underneath Layer 1 walls!)
+    if (engine.options.shadowAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = engine.options.shadowAlpha / 255;
+      for (let ty = 1; ty < MAP_ROWS - 1; ty++) {
+        const sy = (ty - 1) * TILE_SIZE;
+        for (let tx = 1; tx < MAP_COLS - 1; tx++) {
+          const sh = engine.map.shadow[ty * MAP_COLS + tx];
+          if (sh >= 0 && sh < 256) {
+            this.assets.drawSprite(ctx, 'Shadow', sh, (tx - 1) * TILE_SIZE, sy);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 4. Orange & Yellow Flames (below tanks: team >= 0)
     for (const fire of engine.fires) {
       if (fire.dead || fire.team < 0) continue;
       const row = fire.team === 0 ? 1 : 2; // 0=Red, 1=Orange, 2=Yellow
@@ -392,9 +408,9 @@ export class Renderer {
       this.assets.drawSprite(ctx, '_B_Fire', row * 8 + frame, fire.tileX * TILE_SIZE + OX, fire.tileY * TILE_SIZE + OY);
     }
 
-    // 4. Mines (with stealth alpha & LV3 ring anim)
+    // 5. Mines (with stealth alpha & LV3 ring anim; enemy mines with alpha <= 0 are completely invisible)
     for (const mine of engine.mines) {
-      if (mine.dead) continue;
+      if (mine.dead || mine.alpha <= 0) continue;
       let frame: number;
       if (mine.armMs > 0) {
         const step = Math.min(2, Math.floor((300 - mine.armMs) / 100));
@@ -410,14 +426,14 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 5. Flag
+    // 6. Flag
     {
       const row = !engine.flag.alive ? 1 : (engine.flag.invulnMs > 0 || engine.flag.guardTimerMs > 0) ? 2 : 0;
       const frame = Math.floor(engine.flag.animPhase / 100) & 7;
       this.assets.drawSprite(ctx, 'Flag', row * 8 + frame, engine.flag.x + OX, engine.flag.y + OY);
     }
 
-    // 6. Layer 1 Solid Walls (Brick, Concrete, Iron, Crystal: tiles >= 24)
+    // 7. Layer 1 Solid Walls (Brick, Concrete, Iron, Crystal: tiles >= 24) — Back1 (Z = +8, drawn OVER shadows!)
     for (let ty = 1; ty < MAP_ROWS - 1; ty++) {
       const sy = (ty - 1) * TILE_SIZE;
       for (let tx = 1; tx < MAP_COLS - 1; tx++) {
@@ -426,22 +442,6 @@ export class Renderer {
           this.assets.drawSprite(ctx, 'Back', t1, (tx - 1) * TILE_SIZE, sy);
         }
       }
-    }
-
-    // 7. Wall Drop Shadows (Shadow.png with shadowAlpha)
-    if (engine.options.shadowAlpha > 0) {
-      ctx.save();
-      ctx.globalAlpha = engine.options.shadowAlpha / 255;
-      for (let ty = 1; ty < MAP_ROWS - 1; ty++) {
-        const sy = (ty - 1) * TILE_SIZE;
-        for (let tx = 1; tx < MAP_COLS - 1; tx++) {
-          const sh = engine.map.shadow[ty * MAP_COLS + tx];
-          if (sh >= 0 && sh < 256) {
-            this.assets.drawSprite(ctx, 'Shadow', sh, (tx - 1) * TILE_SIZE, sy);
-          }
-        }
-      }
-      ctx.restore();
     }
 
     // 8. Tanks & Tank overlays (Tank_Out, Tank, Tank_L, Tank_T)
@@ -479,13 +479,15 @@ export class Renderer {
     }
 
     // 12. Raycasted Explosions (_B_Explose: 8 vertical 48x48 frames, each 3x3 = 9 shapes -> index = frame * 9 + shape)
+    // Exact 0x496fa2: per-tile expanding wavefront frame via getExplosionTileFrame
     for (const exp of engine.explosions) {
       if (exp.dead) continue;
-      const frame = Math.min(7, Math.floor((exp.ageMs / exp.durationMs) * 8));
       for (let tyOff = 0; tyOff < 8; tyOff++) {
         for (let txOff = 0; txOff < 8; txOff++) {
           const shape = exp.shapes[tyOff * 8 + txOff];
           if (shape < 0) continue;
+          const frame = getExplosionTileFrame(exp, txOff, tyOff);
+          if (frame < 0 || frame >= 8) continue;
           const idx = getExplosionSpriteIndex(frame, shape);
           const sx = (exp.originTileX + txOff) * TILE_SIZE + OX;
           const sy = (exp.originTileY + tyOff) * TILE_SIZE + OY;
@@ -515,17 +517,28 @@ export class Renderer {
       ctx.restore();
 
       const scale = 1 + Math.max(0, ft.z) / 90;
-      const sheet = this.assets.sheets.get('Tank');
-      if (sheet) {
-        const idx = ft.tank.dir * 28 + ft.tank.spriteCol;
-        const col = idx % 28;
-        const row = Math.floor(idx / 28);
+      if (ft.wasDead) {
+        // Exact 0x49a67a: destroyed tank launched by mine renders as spinning burning wreck (_B_32B)
+        const wreckFrame = 1 + (Math.floor(engine.tickCount / 2) % 5);
         ctx.save();
         ctx.translate(sx + 16, sy + 16 - ft.z * 0.65);
         ctx.rotate((ft.angleDeg * Math.PI) / 180);
         ctx.scale(scale, scale);
-        ctx.drawImage(sheet.img, col * 32, row * 32, 32, 32, -16, -16, 32, 32);
+        this.assets.drawSprite(ctx, '_B_32B', wreckFrame, -16, -16, 32, 32);
         ctx.restore();
+      } else {
+        const sheet = this.assets.sheets.get('Tank');
+        if (sheet) {
+          const idx = ft.tank.dir * 28 + ft.tank.spriteCol;
+          const col = idx % 28;
+          const row = Math.floor(idx / 28);
+          ctx.save();
+          ctx.translate(sx + 16, sy + 16 - ft.z * 0.65);
+          ctx.rotate((ft.angleDeg * Math.PI) / 180);
+          ctx.scale(scale, scale);
+          ctx.drawImage(sheet.img, col * 32, row * 32, 32, 32, -16, -16, 32, 32);
+          ctx.restore();
+        }
       }
     }
 

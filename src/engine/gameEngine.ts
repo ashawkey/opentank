@@ -57,7 +57,7 @@ import {
   createEnemyTank,
   createExplosion,
   createPlayerTank,
-  getExplosionTileIntensity,
+  getExplosionTileFrame,
   getShieldRect,
   getTankBodyRect,
   getTankHitbox,
@@ -362,16 +362,7 @@ export class GameEngine {
       p.specialAmmo = WEAPONS[WeaponType.Rapid].ammoBase;
     }
 
-    if (isContinue) {
-      p.speedLvl = Math.min(3, p.speedLvl + 1);
-      p.powerLvl = Math.min(3, p.powerLvl + 1);
-      p.specialAmmo = Math.min(
-        WEAPONS[p.specialWeapon].ammoBase * 5,
-        p.specialAmmo + WEAPONS[p.specialWeapon].ammoBase
-      );
-    }
-
-    // Exact author Easter Eggs from 0x49850c: case-sensitive 'Leonardo' / 'River', sets armor = 4 directly
+    // Exact author Easter Eggs from 0x49850c: applied BEFORE continue bonus (0x4985ea)
     const trimmed = p.name.trim();
     if (trimmed === 'Leonardo') {
       p.speedLvl = Math.max(p.speedLvl, 2);
@@ -387,6 +378,16 @@ export class GameEngine {
       p.specialWeapon = WeaponType.Fire;
       p.specialAmmo = WEAPONS[WeaponType.Fire].ammoBase * 3;
       p.auxItem = AuxItem.AmphiTank;
+    }
+
+    // Exact 0x4985ea..0x49861e: Continue bonus applies AFTER Easter Egg presets
+    if (isContinue) {
+      p.speedLvl = Math.min(3, p.speedLvl + 1);
+      p.powerLvl = Math.min(3, p.powerLvl + 1);
+      p.specialAmmo = Math.min(
+        WEAPONS[p.specialWeapon].ammoBase * 5,
+        p.specialAmmo + WEAPONS[p.specialWeapon].ammoBase
+      );
     }
   }
 
@@ -556,7 +557,8 @@ export class GameEngine {
     this.stageEndDelayMs = 0;
 
     let stage: StageData;
-    if (forceRandom || this.options.randomStages || this.stages.length === 0) {
+    const isRandomStage = forceRandom || this.options.randomStages || this.stages.length === 0;
+    if (isRandomStage) {
       stage = generateRandomStage(this.stageNumber, this.rng);
     } else {
       // Advance past difficulty-excluded stages (0x4caa01..0x4caa61)
@@ -584,9 +586,18 @@ export class GameEngine {
     // Reset flag (starts with 20,000ms invulnerability, exact 0x49835f)
     this.flag = this.createFreshFlag();
 
-    // Scale enemy counts for difficulty
-    const diffCfg = DIFFICULTIES[this.difficulty];
-    const { counts, appearMax } = scaleStageEnemies(stage, diffCfg, this.rng);
+    // Exact 0x4caba2 vs 0x4cafc5..0x4cafe1: Stage.dat scales by difficulty; Random uses raw counts & appearMax clamped to [4, 20]
+    let counts: number[];
+    let appearMax: number;
+    if (isRandomStage) {
+      counts = stage.enemyCounts.slice();
+      appearMax = Math.max(4, Math.min(20, stage.enemyAppearMax));
+    } else {
+      const diffCfg = DIFFICULTIES[this.difficulty];
+      const scaled = scaleStageEnemies(stage, diffCfg, this.rng);
+      counts = scaled.counts;
+      appearMax = scaled.appearMax;
+    }
     this.enemyPool = [];
     for (let id = 0; id < 24; id++) {
       for (let c = 0; c < counts[id]; c++) {
@@ -595,7 +606,7 @@ export class GameEngine {
     }
     this.enemiesRemainingToSpawn = this.enemyPool.length;
     this.enemyAppearMax = appearMax;
-    this.enemySpawnTimerMs = 2000; // initial wave delay
+    this.enemySpawnTimerMs = 4000; // Exact 0x4c99fc (0xfa0 = 4000ms initial enemy delay)
 
     // Reset per-stage player stats & spawn active players
     for (const p of this.players) {
@@ -764,15 +775,25 @@ export class GameEngine {
     if (this.holdEnemyMs > 0) this.holdEnemyMs = Math.max(0, this.holdEnemyMs - dt);
     if (this.holdPlayerMs > 0) this.holdPlayerMs = Math.max(0, this.holdPlayerMs - dt);
 
-    // 2. Tile animations & periodic BFS pathfield rebuild (every 60 ticks)
+    // 2. Tile animations & staggered BFS pathfield rebuild (exact 0x499dd0 & 0x4c7c0b: skipped during StageOut; includes spawning tanks)
     this.map.animateTiles();
-    this.pathRebuildTick--;
-    if (this.pathRebuildTick === 180) this.map.rebuildDistanceField(1);
-    else if (this.pathRebuildTick === 120) this.map.rebuildDistanceField(0);
-    else if (this.pathRebuildTick === 60) this.map.rebuildDistanceField(2);
-    else if (this.pathRebuildTick <= 0) {
-      this.map.rebuildDistanceField(0);
-      this.pathRebuildTick = 240;
+    if (!inStageOut) {
+      this.pathRebuildTick--;
+      if (this.pathRebuildTick === 180 || this.pathRebuildTick === 120 || this.pathRebuildTick === 60 || this.pathRebuildTick <= 0) {
+        const slowTanks: { tx: number; ty: number }[] = [];
+        for (const t of this.tanks) {
+          if (!t.dead && t.speed <= 100) {
+            slowTanks.push({ tx: Math.round(t.x / TILE_SIZE), ty: Math.round(t.y / TILE_SIZE) });
+          }
+        }
+        if (this.pathRebuildTick === 180) this.map.rebuildDistanceField(1, slowTanks);
+        else if (this.pathRebuildTick === 120) this.map.rebuildDistanceField(0, slowTanks);
+        else if (this.pathRebuildTick === 60) this.map.rebuildDistanceField(2, slowTanks);
+        else {
+          this.map.rebuildDistanceField(0, slowTanks);
+          this.pathRebuildTick = 240;
+        }
+      }
     }
 
     // 3. Flag invulnerability & per-cell Flag Guard timers (exact 0x49464e)
@@ -785,7 +806,7 @@ export class GameEngine {
       const p = this.players[i];
       const inp = inputs[i];
 
-      // Mid-game drop-in join / continue: triggered by dedicated join key OR either fire key when not active (exact 0x4ce344)
+      // Mid-game drop-in join / continue: exact 0x4ce344..0x4ce4a9 unified path (isContinue=true, AddFlag(true), preserves savedMemory)
       const anyFire = inp.fireNormal || inp.fireSpecial;
       const wantJoin = inp.join || ((!p.joined || p.lives <= 0) && anyFire);
       const joinEdge = wantJoin && !this.prevJoin[i];
@@ -795,8 +816,9 @@ export class GameEngine {
           this.creditsLeft--;
           p.joined = true;
           p.lives = 4; // Exact 0x4ce427: SetRest(player, 4)
-          p.savedMemory = null;
-          this.applyFreshSpawnLoadout(p, false);
+          this.applyFreshSpawnLoadout(p, true);
+          this.applySavedMemory(p);
+          this.reviveAndGuardFlag(); // Exact 0x4ce494: AddFlag(true)
           this.spawnPlayerTank(p);
           this.playSfx('SignIn');
         } else if (p.joined && p.lives <= 0 && this.creditsLeft > 0) {
@@ -804,34 +826,36 @@ export class GameEngine {
           p.lives = 4; // Exact 0x4ce427: SetRest(player, 4)
           p.score = 0;
           p.nextExtraLifeIdx = 0;
-          p.savedMemory = null;
           this.applyFreshSpawnLoadout(p, true);
+          this.applySavedMemory(p); // Exact 0x498f10: Memory of Sea persists across Continue!
           this.reviveAndGuardFlag(); // Exact 0x4ce494: AddFlag(true) on continue
           this.spawnPlayerTank(p);
           this.playSfx('SignIn');
         }
       }
 
-      // Combo & hit timers (50Hz in TGeneral.Move 0x498dac)
-      if (p.comboTimerMs > 0) {
-        p.comboTimerMs -= dt;
-        if (p.comboTimerMs <= 0) {
-          p.combos = 0;
-        }
-      }
-      if (p.hitTimerMs > 0) {
-        p.hitTimerMs -= dt;
-        if (p.hitTimerMs <= 0) {
-          // Exact 0x498e12: awards trunc(hits * (hits + 1) * 5 / 2) for ANY hits >= 1!
-          if (p.hits >= 1) {
-            const bonus = Math.trunc((p.hits * (p.hits + 1) * 5) / 2);
-            this.addScore(p, bonus);
-            const ptank = this.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
-            if (ptank && p.hits >= 2) {
-              this.spawnFloatingText(`${p.hits} Hits\n+${bonus}`, ptank.x, ptank.y - 12, 'Text2');
-            }
+      // Combo & hit timers (50Hz in TGeneral.Move 0x498dac; stopped during StageOut per 0x4c7c0b)
+      if (!inStageOut) {
+        if (p.comboTimerMs > 0) {
+          p.comboTimerMs -= dt;
+          if (p.comboTimerMs <= 0) {
+            p.combos = 0;
           }
-          p.hits = 0;
+        }
+        if (p.hitTimerMs > 0) {
+          p.hitTimerMs -= dt;
+          if (p.hitTimerMs <= 0) {
+            // Exact 0x498e12: awards trunc(hits * (hits + 1) * 5 / 2) for ANY hits >= 1!
+            if (p.hits >= 1) {
+              const bonus = Math.trunc((p.hits * (p.hits + 1) * 5) / 2);
+              this.addScore(p, bonus);
+              const ptank = this.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
+              if (ptank && p.hits >= 2) {
+                this.spawnFloatingText(`${p.hits} Hits\n+${bonus}`, ptank.x, ptank.y - 12, 'Text2');
+              }
+            }
+            p.hits = 0;
+          }
         }
       }
 
@@ -852,11 +876,15 @@ export class GameEngine {
     }
 
     // 6. Tank controllers (25Hz: every 2nd tick, exact 0x4c7bb7) & tank movement (50Hz)
+    // Exact 0x491d7c / 0x494950 / 0x494c38: spawnAnimMs (-33/25Hz) & fireCooldownMs (-60/25Hz) STILL tick during Hold,
+    // and DoMove (0x492244) is NOT skipped by Hold (only input/AI control is skipped!).
     const runController = (this.tickCount & 1) === 0;
     for (const tank of this.tanks) {
       if (tank.dead) continue;
       if (tank.spawnAnimMs > 0) {
-        tank.spawnAnimMs = Math.max(0, tank.spawnAnimMs - dt);
+        if (runController) {
+          tank.spawnAnimMs = Math.max(0, tank.spawnAnimMs - 33);
+        }
         continue;
       }
       if (tank.invulnMs > 0) tank.invulnMs = Math.max(0, tank.invulnMs - dt);
@@ -864,24 +892,22 @@ export class GameEngine {
       if (tank.exploseDmgCooldownMs > 0) tank.exploseDmgCooldownMs = Math.max(0, tank.exploseDmgCooldownMs - dt);
       if (tank.hitFlashMs > 0) tank.hitFlashMs = Math.max(0, tank.hitFlashMs - dt);
 
+      if (runController) {
+        tank.fireCooldownMs = Math.max(-180, tank.fireCooldownMs - 60);
+      }
+
       if (tank.isPlayer) {
-        if (this.holdPlayerMs <= 0) {
+        if (this.holdPlayerMs <= 0 && runController) {
           const inp = inputs[tank.playerNum - 1];
-          if (runController) {
-            tank.fireCooldownMs = Math.max(-180, tank.fireCooldownMs - 60);
-          }
-          this.controlPlayerTank(tank, inp, runController);
-          this.moveTank(tank, dt);
+          this.controlPlayerTank(tank, inp);
         }
+        this.moveTank(tank, dt);
         this.syncProfileFromTank(tank);
       } else {
-        if (this.holdEnemyMs <= 0) {
-          if (runController) {
-            tank.fireCooldownMs = Math.max(-180, tank.fireCooldownMs - 60);
-            this.controlEnemyTank(tank);
-          }
-          this.moveTank(tank, dt);
+        if (this.holdEnemyMs <= 0 && runController) {
+          this.controlEnemyTank(tank);
         }
+        this.moveTank(tank, dt);
       }
     }
 
@@ -911,31 +937,28 @@ export class GameEngine {
     }
   }
 
-  /** Exact Tank.exe player control from 0x494a24..0x494ab5 & 0x49180c (25Hz command rate) */
-  private controlPlayerTank(tank: TankEntity, inp: PlayerInputState, tick25: boolean): void {
-    // Direction & speed acceleration/deceleration run exclusively on 25Hz command ticks (0x49180c)
-    if (tick25) {
-      tank.onIce = checkTankOnIce(tank, this.map);
-      let desiredDir: Direction | null = null;
-      if (inp.up) desiredDir = Direction.Up;
-      else if (inp.down) desiredDir = Direction.Down;
-      else if (inp.left) desiredDir = Direction.Left;
-      else if (inp.right) desiredDir = Direction.Right;
+  /** Exact Tank.exe player control from 0x494a24..0x494ab5 & 0x49180c (25Hz command & fire rate) */
+  private controlPlayerTank(tank: TankEntity, inp: PlayerInputState): void {
+    tank.onIce = checkTankOnIce(tank, this.map);
+    let desiredDir: Direction | null = null;
+    if (inp.up) desiredDir = Direction.Up;
+    else if (inp.down) desiredDir = Direction.Down;
+    else if (inp.left) desiredDir = Direction.Left;
+    else if (inp.right) desiredDir = Direction.Right;
 
-      if (desiredDir !== null) {
-        if (desiredDir !== tank.dir) {
-          this.applyTurnCommand(tank, desiredDir);
-        } else {
-          tank.moving = true;
-          this.accelerateTank25Hz(tank);
-        }
+    if (desiredDir !== null) {
+      if (desiredDir !== tank.dir) {
+        this.applyTurnCommand(tank, desiredDir);
       } else {
-        tank.moving = false;
-        this.decelerateTank25Hz(tank);
+        tank.moving = true;
+        this.accelerateTank25Hz(tank);
       }
+    } else {
+      tank.moving = false;
+      this.decelerateTank25Hz(tank);
     }
 
-    // Exact dual-button attack priority from 0x494a89..0x494ab5:
+    // Exact dual-button attack priority from 0x494a89..0x494ab5 (polled at 25Hz inside TPlayerTank.Control):
     // Button 2 (fireSpecial: I / Num5) -> Command 6 (fires specialWeapon if ammo>0, else Normal)
     // Button 1 (fireNormal:  U / Num4) -> Command 5 (ALWAYS fires Normal)
     if (tank.fireCooldownMs <= 0) {
@@ -955,7 +978,8 @@ export class GameEngine {
     if (tank.speed < maxSpd) {
       tank.speed = Math.min(maxSpd, tank.speed + accel);
     } else if (tank.speed > maxSpd) {
-      tank.speed = Math.max(maxSpd, tank.speed - accel * 2);
+      // Exact 0x4918d6..0x4918e9: clamp immediately to maxSpd in 1 tick
+      tank.speed = maxSpd;
     }
   }
 
@@ -995,26 +1019,43 @@ export class GameEngine {
     tank.dir = newDir;
   }
 
+  /** Exact Flag bounds from TFlagSprite.GetBoundsRect (0x49471c..0x494796): 44x44 invulnerable, 26x26 vulnerable */
+  private getFlagHitbox(): Rect {
+    if (this.flag.invulnMs > 0) {
+      return { x: this.flag.x - 6, y: this.flag.y - 6, w: 44, h: 44 };
+    }
+    return { x: this.flag.x + 3, y: this.flag.y + 3, w: 26, h: 26 };
+  }
+
   /** 50Hz position integration only (acceleration/deceleration runs at 25Hz in TTankSprite.Command 0x49180c) */
   private moveTank(tank: TankEntity, dt: number): void {
     tank.onIce = checkTankOnIce(tank, this.map);
     if (tank.speed <= 0) return;
 
+    // Exact 0x492459..0x49248e: unconditionally snap perpendicular axis to 16px grid on every move tick
+    const isHoriz = tank.dir === Direction.Left || tank.dir === Direction.Right;
+    if (isHoriz) {
+      tank.y = Math.round(tank.y / TILE_SIZE) * TILE_SIZE;
+    } else {
+      tank.x = Math.round(tank.x / TILE_SIZE) * TILE_SIZE;
+    }
+
     const dist = (tank.speed * dt) / 10000;
     const nx = tank.x + DIR_DX[tank.dir] * dist;
     const ny = tank.y + DIR_DY[tank.dir] * dist;
-    const flagRect: Rect = { x: this.flag.x, y: this.flag.y, w: 32, h: 32 };
+    const flagRect = this.getFlagHitbox();
 
-    // Exact TEnemyTank.DoCollision (0x494ba8): enemy colliding with an invulnerable Flag is instantly destroyed!
+    // Exact TEnemyTank.DoCollision (0x494ba8): enemy colliding with an invulnerable Flag (using GetBoundsRect) is instantly destroyed!
     if (!tank.isPlayer && this.flag.alive && this.flag.invulnMs > 0) {
-      const nextBox: Rect = { x: nx + 2, y: ny + 2, w: 28, h: 28 };
-      if (rectsOverlap(nextBox, flagRect)) {
+      const curBox = getTankHitbox(tank);
+      const nextBox: Rect = { x: curBox.x + (nx - tank.x), y: curBox.y + (ny - tank.y), w: curBox.w, h: curBox.h };
+      if (rectsOverlap(curBox, flagRect) || rectsOverlap(nextBox, flagRect)) {
         this.killTankDirectly(tank);
         return;
       }
     }
 
-    if (canTankOccupy(tank, nx, ny, this.map, this.tanks, this.flag.alive, flagRect)) {
+    if (canTankOccupy(tank, nx, ny, this.map, this.tanks, this.flag.alive, flagRect, this.flag.x, this.flag.y)) {
       tank.x = nx;
       tank.y = ny;
       tank.trackPhase += dist;
@@ -1206,12 +1247,21 @@ export class GameEngine {
         const [ox, oy] = MINE_PLACE_OFFSETS[idx];
         const tx = baseTx - ox;
         const ty = baseTy - oy;
-        if (tx <= 0 || tx >= MAP_COLS - 1 || ty <= 0 || ty >= MAP_ROWS - 1) continue;
-        if (isSolidWall(this.map.get1(tx, ty))) continue;
-        if (isWater(this.map.get0(tx, ty))) continue;
+        if (tx <= 0 || tx >= MAP_COLS - 2 || ty <= 0 || ty >= MAP_ROWS - 2) continue;
+
+        // Exact 0x493256..0x49329e: check 2x2 footprint for walls, and water unless AmphiTank (aux === 1)
+        let terrainOk = true;
+        for (let dy = 0; dy <= 1 && terrainOk; dy++) {
+          for (let dx = 0; dx <= 1 && terrainOk; dx++) {
+            if (isSolidWall(this.map.get1(tx + dx, ty + dy))) terrainOk = false;
+            if (tank.auxItem !== AuxItem.AmphiTank && isWater(this.map.get0(tx + dx, ty + dy))) terrainOk = false;
+          }
+        }
+        if (!terrainOk) continue;
+
         if (this.mines.some((m) => !m.dead && m.tileX === tx && m.tileY === ty)) continue;
 
-        // Check no active tank center inside 48x48 box around tile (0x4932a0..0x493320)
+        // Check no active tank center inside 48x48 box around centered 2x2 block (0x4932a0..0x493320)
         const boxX = tx * TILE_SIZE - 8;
         const boxY = ty * TILE_SIZE - 8;
         let blockedByTank = false;
@@ -1238,13 +1288,13 @@ export class GameEngine {
         id: allocId(),
         tileX: placedTx,
         tileY: placedTy,
-        x: placedTx * TILE_SIZE,
-        y: placedTy * TILE_SIZE,
+        x: placedTx * TILE_SIZE + 8, // Exact 0x493380..0x4933b3: centered in 2x2 tile block
+        y: placedTy * TILE_SIZE + 8,
         team: tank.team,
         ownerId: tank.id,
         level: tank.powerLvl,
         life: spec.baseLife,
-        armMs: 300, // Exact AnimPos==3 at 0.01/ms
+        armMs: 250, // Exact 0x49a3f4: Round(AnimPos)==3 at 0.01/ms (250ms)
         alpha: tank.isPlayer ? 1 : 0.85,
         animPhase: 0,
         dead: false,
@@ -1311,6 +1361,7 @@ export class GameEngine {
       accel: spec.accelPerSec,
       maxSpeed: spec.maxSpeed,
       lifetimeMs: spec.lifetimeMs,
+      exploseDmgCooldownMs: 0,
       slotCost: spec.slotCost,
       x: bx,
       y: by,
@@ -1335,7 +1386,9 @@ export class GameEngine {
   }
 
   private releaseBulletSlot(b: BulletEntity): void {
-    const owner = this.tanks.find((t) => t.id === b.ownerId);
+    const owner =
+      this.tanks.find((t) => t.id === b.ownerId) ??
+      this.flyingTanks.find((ft) => !ft.dead && ft.tank.id === b.ownerId)?.tank;
     if (owner) {
       owner.activeSlots = Math.max(0, owner.activeSlots - b.slotCost);
     }
@@ -1356,13 +1409,14 @@ export class GameEngine {
     }
 
     if (b.weapon === WeaponType.Fire) {
-      // Exact 0x493b44..0x493d4c: 12-tile 4x4 diamond/octagon (-1..2 minus the 4 corners)
-      const tx = Math.floor(cx / TILE_SIZE);
-      const ty = Math.floor(cy / TILE_SIZE);
+      // Exact 0x493b44..0x493d4c: origin = Trunc(b.x/16), Trunc(b.y/16); 12-tile 4x4 diamond, inner 2x2 has 50ms warmup
+      const tx = Math.trunc(b.x / TILE_SIZE);
+      const ty = Math.trunc(b.y / TILE_SIZE);
       for (let dy = -1; dy <= 2; dy++) {
         for (let dx = -1; dx <= 2; dx++) {
           if ((dx === -1 || dx === 2) && (dy === -1 || dy === 2)) continue;
-          this.spawnFire(tx + dx, ty + dy, b.team, b.ownerId, b.powerLvl);
+          const inner = (dx === 0 || dx === 1) && (dy === 0 || dy === 1);
+          this.spawnFire(tx + dx, ty + dy, b.team, b.ownerId, b.powerLvl, undefined, inner ? 50 : 100);
         }
       }
     }
@@ -1376,19 +1430,12 @@ export class GameEngine {
   }
 
   private updateBullets(dt: number): void {
-    const flagRect: Rect = { x: this.flag.x + 2, y: this.flag.y + 2, w: 28, h: 28 };
+    const flagRect = this.getFlagHitbox();
 
     for (const b of this.bullets) {
       if (b.dead) continue;
 
-      b.lifetimeMs -= dt;
-      if (b.lifetimeMs <= 0) {
-        this.killBullet(b, true);
-        continue;
-      }
-
-      // Exact speed integration & Rapid LV2/LV3 angular spread (0x493d90..0x493e09)
-      b.speed = Math.min(b.maxSpeed, Math.max(500, b.speed + Math.trunc((b.accel * dt) / 1000)));
+      // 1. Move using current speed BEFORE accelerating (exact TArmsSprite.DoMove 0x493d6c..0x493e11)
       const movePx = (b.speed * dt) / 30000;
       const dx = DIR_DX[b.dir];
       const dy = DIR_DY[b.dir];
@@ -1397,22 +1444,119 @@ export class GameEngine {
       b.y += dy * movePx + dx * spreadPx;
       b.animFrame = (b.animFrame + 1) & 7;
 
-      // 1. Check wall collision (2 tiles across bullet front width)
-      const cx = b.x + 8;
-      const cy = b.y + 8;
+      // 2. Entity collisions FIRST (exact 0x493e14 Collision() BEFORE 0x493e19 HitMap!)
+      // Exact 0x494004..0x49403b: bullet bounds are (x+1, y+1, 14, 14)
+      const bRect: Rect = { x: b.x + 1, y: b.y + 1, w: 14, h: 14 };
+
+      // 2a. Check Flag hit (exact 0x4951f0: deducts min(flagLife=1, b.life) so AP/Explose LV2+ pierces invuln Flag!)
+      if (this.flag.alive && rectsOverlap(bRect, flagRect)) {
+        const dmg = Math.min(1, b.life);
+        if (this.flag.invulnMs <= 0) {
+          this.destroyFlag();
+        }
+        b.life -= dmg;
+        if (b.life <= 0) {
+          this.killBullet(b, true);
+          continue;
+        }
+      }
+
+      // 2b. Check Bullet vs Bullet (exact 0x493968..0x49398e: HitWall only if a bullet survives)
+      for (const other of this.bullets) {
+        if (other.id <= b.id || other.dead || other.team === b.team) continue;
+        // Player bullets don't cancel each other unless friendlyFire
+        if (b.team > 0 && other.team > 0 && !this.options.friendlyFire) continue;
+        const oRect: Rect = { x: other.x + 1, y: other.y + 1, w: 14, h: 14 };
+        if (rectsOverlap(bRect, oRect)) {
+          const minLife = Math.min(b.life, other.life);
+          b.life -= minLife;
+          other.life -= minLife;
+          if (b.life > 0 || other.life > 0) {
+            this.playSfx('HitWall');
+          }
+          if (b.life <= 0) this.killBullet(b, true);
+          if (other.life <= 0) this.killBullet(other, true);
+          break;
+        }
+      }
+      if (b.dead) continue;
+
+      // 2c. Check Bullet vs Tanks (including Shield of Moon!)
+      // Exact 0x4938de..0x4938fc: Shield of Moon tests against bullet's 16x16 rect (Trunc(b.x), Trunc(b.y))
+      const shieldBulletRect: Rect = { x: Math.trunc(b.x), y: Math.trunc(b.y), w: 16, h: 16 };
+      for (const tank of this.tanks) {
+        if (tank.dead || tank.spawnAnimMs > 0 || tank.id === b.ownerId) continue;
+        if (tank.team === b.team) continue;
+        if (tank.team > 0 && b.team > 0 && !this.options.friendlyFire) continue;
+
+        // Shield of Moon frontal check first (exact 0x4938cc..0x4939ea: inactive while invuln, ALWAYS plays HitTank2,
+        // and falls through to enemy counter-turn / Red counter-burst!)
+        const shieldRect = getShieldRect(tank);
+        if (shieldRect && rectsOverlap(shieldBulletRect, shieldRect)) {
+          if (b.weapon === WeaponType.Armor && b.life >= 6) {
+            tank.auxItem = AuxItem.None;
+            tank.invulnMs = Math.max(tank.invulnMs, 1500);
+          }
+          this.playSfx('HitTank2');
+          if (!tank.isPlayer && !tank.dead && tank.armor > 0) {
+            if (tank.auxItem === AuxItem.ShieldOfMoon || this.rng.random(2) === 0) {
+              tank.aiMoveDir = ((b.dir + 2) & 3) as Direction;
+              if (tank.isRed) {
+                tank.aiSpecialFirePeriod = 6;
+              }
+            }
+          }
+          this.killBullet(b, true);
+          break;
+        }
+
+        const tRect = getTankHitbox(tank);
+        if (rectsOverlap(bRect, tRect)) {
+          // Exact 0x4951f0: 1:1 damage & bullet life consumption = min(target.armor, bullet.life) for ALL weapons
+          // (so Explose LV2/LV3 with life=2 pierces 1-armor tanks, and AP/Explose pierces invulnerable tanks!)
+          const dmg = Math.max(1, Math.min(tank.armor, b.life));
+          if (tank.invulnMs <= 0) {
+            this.damageTank(tank, dmg, b.team, b.ownerId);
+          }
+
+          // Exact 0x493968..0x4939ea: ANY surviving enemy (including invulnerable) turns toward shooter
+          // (100% ShieldOfMoon, 50% otherwise); if it turns AND is Red, sets aiSpecialFirePeriod = 6!
+          if (!tank.isPlayer && !tank.dead && tank.armor > 0) {
+            if (tank.auxItem === AuxItem.ShieldOfMoon || this.rng.random(2) === 0) {
+              tank.aiMoveDir = ((b.dir + 2) & 3) as Direction;
+              if (tank.isRed) {
+                tank.aiSpecialFirePeriod = 6;
+              }
+            }
+          }
+
+          b.life -= dmg;
+          if (b.life <= 0) {
+            this.killBullet(b, true);
+            break;
+          }
+        }
+      }
+      if (b.dead) continue;
+
+      // 3. Exact bullet-vs-wall 2x2 tile sampling AFTER entity collisions (0x493e19..0x493f81)
       const hitTiles: [number, number][] = [];
       if (b.dir === Direction.Up || b.dir === Direction.Down) {
-        const ty = Math.floor((b.dir === Direction.Up ? b.y + 2 : b.y + 13) / TILE_SIZE);
-        const tx1 = Math.floor((cx - 5) / TILE_SIZE);
-        const tx2 = Math.floor((cx + 4) / TILE_SIZE);
-        hitTiles.push([tx1, ty]);
-        if (tx2 !== tx1) hitTiles.push([tx2, ty]);
+        const hx = Math.round(b.x / 8) + 1;
+        const tx = Math.trunc(hx / 2);
+        const ty = Math.trunc(b.y / TILE_SIZE);
+        hitTiles.push([tx, ty], [tx, ty + 1]);
+        if ((hx & 1) === 0) {
+          hitTiles.push([tx - 1, ty], [tx - 1, ty + 1]);
+        }
       } else {
-        const tx = Math.floor((b.dir === Direction.Left ? b.x + 2 : b.x + 13) / TILE_SIZE);
-        const ty1 = Math.floor((cy - 5) / TILE_SIZE);
-        const ty2 = Math.floor((cy + 4) / TILE_SIZE);
-        hitTiles.push([tx, ty1]);
-        if (ty2 !== ty1) hitTiles.push([tx, ty2]);
+        const hy = Math.round(b.y / 8) + 1;
+        const ty = Math.trunc(hy / 2);
+        const tx = Math.trunc(b.x / TILE_SIZE);
+        hitTiles.push([tx, ty], [tx + 1, ty]);
+        if ((hy & 1) === 0) {
+          hitTiles.push([tx, ty - 1], [tx + 1, ty - 1]);
+        }
       }
 
       // Exact 0x493e69..0x493f81: evaluate hit tiles with pre-impact life and subtract Max(costs), NOT sum!
@@ -1434,96 +1578,33 @@ export class GameEngine {
         }
       }
 
-      const bRect: Rect = { x: b.x + 3, y: b.y + 3, w: 10, h: 10 };
-
-      // 2. Check Flag hit (respects Flag invulnMs!)
-      if (this.flag.alive && rectsOverlap(bRect, flagRect)) {
-        if (this.flag.invulnMs <= 0) {
-          this.destroyFlag();
-        }
+      // 4. Speed acceleration & lifetime check AFTER movement and collisions (exact 0x493f84..0x493fe6)
+      b.speed = Math.min(b.maxSpeed, Math.max(500, b.speed + Math.trunc((b.accel * dt) / 1000)));
+      if (b.lifetimeMs > 0) {
+        b.lifetimeMs -= dt;
+      } else {
         this.killBullet(b, true);
         continue;
       }
-
-      // 3. Check Bullet vs Bullet (exact 0x493984: plays HitWall)
-      for (const other of this.bullets) {
-        if (other.id <= b.id || other.dead || other.team === b.team) continue;
-        // Player bullets don't cancel each other unless friendlyFire
-        if (b.team > 0 && other.team > 0 && !this.options.friendlyFire) continue;
-        const oRect: Rect = { x: other.x + 3, y: other.y + 3, w: 10, h: 10 };
-        if (rectsOverlap(bRect, oRect)) {
-          this.playSfx('HitWall');
-          const minLife = Math.min(b.life, other.life);
-          b.life -= minLife;
-          other.life -= minLife;
-          if (b.life <= 0) this.killBullet(b, true);
-          if (other.life <= 0) this.killBullet(other, true);
-          break;
-        }
-      }
-      if (b.dead) continue;
-
-      // 4. Check Bullet vs Tanks (including Shield of Moon!)
-      for (const tank of this.tanks) {
-        if (tank.dead || tank.spawnAnimMs > 0 || tank.id === b.ownerId) continue;
-        if (tank.team === b.team) continue;
-        if (tank.team > 0 && b.team > 0 && !this.options.friendlyFire) continue;
-
-        // Shield of Moon frontal check first (exact 0x493953: ALWAYS plays HitTank2 on shield block!)
-        const shieldRect = getShieldRect(tank);
-        if (shieldRect && rectsOverlap(bRect, shieldRect)) {
-          if (b.weapon === WeaponType.Armor && b.life >= 6) {
-            tank.auxItem = AuxItem.None;
-            tank.invulnMs = Math.max(tank.invulnMs, 1500);
-          }
-          this.playSfx('HitTank2');
-          this.killBullet(b, true);
-          break;
-        }
-
-        const tRect = getTankHitbox(tank);
-        if (rectsOverlap(bRect, tRect)) {
-          if (tank.invulnMs > 0) {
-            // Exact 0x493953: invulnerable tank absorbs bullet silently (no HitWall)
-            this.killBullet(b, true);
-            break;
-          }
-
-          // Exact 0x4951f0: 1:1 damage & bullet life consumption = min(target.armor, bullet.life)
-          const dmg = Math.max(1, Math.min(tank.armor, b.life));
-          this.damageTank(tank, dmg, b.team, b.ownerId);
-
-          // Exact 0x493968..0x4939ea: surviving enemy turns toward shooter (100% ShieldOfMoon, 50% otherwise);
-          // if it turns AND is Red, sets aiSpecialFirePeriod = 6 to trigger counter-burst!
-          if (!tank.isPlayer && !tank.dead && tank.armor > 0) {
-            if (tank.auxItem === AuxItem.ShieldOfMoon || this.rng.random(2) === 0) {
-              tank.aiMoveDir = ((b.dir + 2) & 3) as Direction;
-              if (tank.isRed) {
-                tank.aiSpecialFirePeriod = 6;
-              }
-            }
-          }
-
-          if (b.weapon === WeaponType.Armor) {
-            b.life -= dmg;
-          } else {
-            b.life = 0;
-          }
-          if (b.life <= 0) {
-            this.killBullet(b, true);
-            break;
-          }
-        }
+      if (b.exploseDmgCooldownMs > 0) {
+        b.exploseDmgCooldownMs = Math.max(0, b.exploseDmgCooldownMs - dt);
       }
     }
   }
 
-  private spawnExplosion(cx: number, cy: number, team: number, ownerId: number, level: number): void {
-    const exp = createExplosion(cx, cy, team, ownerId, level, this.map);
+  private spawnExplosion(
+    cx: number,
+    cy: number,
+    team: number,
+    ownerId: number,
+    level: number,
+    originOverride?: { x: number; y: number }
+  ): void {
+    const exp = createExplosion(cx, cy, team, ownerId, level, this.map, originOverride);
     this.explosions.push(exp);
   }
 
-  /** Compute exact explosion damage over a target rect (0x4972a4..0x497443) */
+  /** Compute exact explosion damage over a target rect (0x4972a4..0x497443) with wavefront active window & Shield quadrants */
   private computeExplosionDamage(exp: ExplosionEntity, rect: Rect, blockedQuadrants?: boolean[]): { dmg: number; blockedAny: boolean } {
     const minTx = Math.floor(rect.x / TILE_SIZE);
     const maxTx = Math.floor((rect.x + rect.w - 1) / TILE_SIZE);
@@ -1531,19 +1612,27 @@ export class GameEngine {
     const maxTy = Math.floor((rect.y + rect.h - 1) / TILE_SIZE);
     let maxI = 0;
     let blockedAny = false;
-    const cx = rect.x + rect.w / 2;
-    const cy = rect.y + rect.h / 2;
 
     for (let ty = minTy; ty <= maxTy; ty++) {
+      const oy = ty - exp.originTileY;
+      if (oy < 0 || oy >= 8) continue;
       for (let tx = minTx; tx <= maxTx; tx++) {
-        const ti = getExplosionTileIntensity(exp, tx, ty);
+        const ox = tx - exp.originTileX;
+        if (ox < 0 || ox >= 8) continue;
+        const ti = exp.tileGrid[oy * 8 + ox];
         if (ti <= 0) continue;
+
+        // Exact 0x497336..0x49735a: tile only damages while wavefront frame is in 1..6 (0 < f < animCount-1)
+        const frame = getExplosionTileFrame(exp, ox, oy);
+        if (frame <= 0 || frame >= 7) continue;
+
         if (blockedQuadrants) {
-          const tcx = tx * TILE_SIZE + 8;
-          const tcy = ty * TILE_SIZE + 8;
-          const q = (tcx >= cx ? 1 : 0) | (tcy >= cy ? 2 : 0); // 0=TL, 1=TR, 2=BL, 3=BR
+          // Exact 0x4972e9..0x4973d5: quadrant relative to explosion 8x8 center (ox >= 4, oy >= 4)
+          const q = (ox >= 4 ? 2 : 0) | (oy >= 4 ? 1 : 0); // [qx][qy]: 0=(0,0), 1=(0,1), 2=(1,0), 3=(1,1)
           if (blockedQuadrants[q]) {
-            blockedAny = true;
+            if (Math.round((ti * exp.power) / 100000 + 0.25) > 0) {
+              blockedAny = true;
+            }
             continue;
           }
         }
@@ -1556,6 +1645,8 @@ export class GameEngine {
   }
 
   private updateExplosions(dt: number): void {
+    const flagRect = this.getFlagHitbox();
+
     for (const exp of this.explosions) {
       if (exp.dead) continue;
 
@@ -1566,44 +1657,65 @@ export class GameEngine {
 
       // Damage Flag if alive and not invulnerable
       if (this.flag.alive && this.flag.invulnMs <= 0) {
-        const flagRect: Rect = { x: this.flag.x, y: this.flag.y, w: 32, h: 32 };
         const { dmg } = this.computeExplosionDamage(exp, flagRect);
         if (dmg > 0) {
           this.destroyFlag();
         }
       }
 
-      // Damage Tanks across active frames with 250ms per-tank explosion cooldown (0x497484..0x49753d)
-      for (const tank of this.tanks) {
-        if (tank.dead || tank.spawnAnimMs > 0 || tank.invulnMs > 0 || tank.exploseDmgCooldownMs > 0) continue;
-        if (exp.team >= 0 && tank.team === exp.team) continue;
-        if (exp.team > 0 && tank.team > 0 && !this.options.friendlyFire) continue;
-
-        // Shield of Moon blocks the 2 front quadrants (0=TL, 1=TR, 2=BL, 3=BR)
-        let blockedQuadrants: boolean[] | undefined;
-        if (tank.auxItem === AuxItem.ShieldOfMoon) {
-          blockedQuadrants = [
-            tank.dir === Direction.Up || tank.dir === Direction.Left,
-            tank.dir === Direction.Up || tank.dir === Direction.Right,
-            tank.dir === Direction.Down || tank.dir === Direction.Left,
-            tank.dir === Direction.Down || tank.dir === Direction.Right,
-          ];
-        }
-
-        const { dmg, blockedAny } = this.computeExplosionDamage(exp, getTankBodyRect(tank), blockedQuadrants);
+      // Damage enemy/neutral Bullets caught in active blast wavefront with 250ms cooldown (exact 0x49746f..0x497526)
+      for (const b of this.bullets) {
+        if (b.dead || b.exploseDmgCooldownMs > 0) continue;
+        if (exp.team >= 0 && b.team === exp.team) continue;
+        if (exp.team > 0 && b.team > 0 && !this.options.friendlyFire) continue;
+        const bRect: Rect = { x: b.x + 1, y: b.y + 1, w: 14, h: 14 };
+        const { dmg } = this.computeExplosionDamage(exp, bRect);
         if (dmg > 0) {
-          this.damageTank(tank, dmg, exp.team > 0 ? exp.team : 0, exp.ownerId);
-          tank.exploseDmgCooldownMs = 250; // Exact 0xfa
-        } else if (blockedAny) {
-          this.playSfx('HitTank2');
-          tank.exploseDmgCooldownMs = 250;
+          b.exploseDmgCooldownMs = 250; // Exact 0xfa
+          b.life -= dmg;
+          if (b.life <= 0) {
+            this.killBullet(b, true);
+          }
         }
       }
 
-      // Chain-detonate mines (exact 0x49753f..0x4975ad)
+      // Damage Tanks across active wavefront frames with 250ms per-tank explosion cooldown (0x497484..0x49753d)
+      for (const tank of this.tanks) {
+        if (tank.dead || tank.spawnAnimMs > 0 || tank.exploseDmgCooldownMs > 0) continue;
+        if (exp.team >= 0 && tank.team === exp.team) continue;
+        if (exp.team > 0 && tank.team > 0 && !this.options.friendlyFire) continue;
+
+        // Exact 0x4974af..0x4974f0: Shield of Moon blocks blast quadrants facing tank.dir
+        // Indexed by (ox >= 4 ? 2 : 0) | (oy >= 4 ? 1 : 0):
+        //   0 = TL (ox<4, oy<4): Right/Down; 1 = BL (ox<4, oy>=4): Up/Right;
+        //   2 = TR (ox>=4, oy<4): Down/Left; 3 = BR (ox>=4, oy>=4): Up/Left
+        let blockedQuadrants: boolean[] | undefined;
+        if (tank.auxItem === AuxItem.ShieldOfMoon) {
+          blockedQuadrants = [
+            tank.dir === Direction.Right || tank.dir === Direction.Down,
+            tank.dir === Direction.Up || tank.dir === Direction.Right,
+            tank.dir === Direction.Down || tank.dir === Direction.Left,
+            tank.dir === Direction.Up || tank.dir === Direction.Left,
+          ];
+        }
+
+        const { dmg, blockedAny } = this.computeExplosionDamage(exp, getTankHitbox(tank), blockedQuadrants);
+        if (dmg > 0) {
+          tank.exploseDmgCooldownMs = 250; // Exact 0xfa (set even when invulnerable!)
+          if (tank.invulnMs <= 0) {
+            this.damageTank(tank, dmg, exp.team > 0 ? exp.team : 0, exp.ownerId);
+          }
+        } else if (blockedAny) {
+          this.playSfx('HitTank2');
+        }
+      }
+
+      // Chain-detonate armed enemy/neutral mines (exact 0x497462 SameTeam + 0x49a2ca Collisioned + 0x49753f..0x4975ad)
       const expLvl = Math.round(exp.power / 25) - 10;
       for (const mine of this.mines) {
-        if (mine.dead) continue;
+        if (mine.dead || mine.armMs > 0) continue;
+        if (exp.team >= 0 && mine.team === exp.team) continue;
+        if (exp.team > 0 && mine.team > 0 && !this.options.friendlyFire) continue;
         if (expLvl < mine.level) continue;
         const mRect: Rect = { x: mine.x, y: mine.y, w: 16, h: 16 };
         const { dmg } = this.computeExplosionDamage(exp, mRect);
@@ -1611,7 +1723,9 @@ export class GameEngine {
         const eff = expLvl + (expLvl > 0 ? dmg - 3 : dmg - 2);
         if (eff >= mine.level) {
           mine.dead = true;
-          this.playSfx(this.rng.random(2) === 0 ? 'ExploseMine1' : 'ExploseMine2');
+          if (mine.level >= 2) {
+            this.playSfx(this.rng.random(2) === 0 ? 'ExploseMine1' : 'ExploseMine2');
+          }
           this.spawnExplosion(mine.x + 8, mine.y + 8, mine.team, mine.ownerId, mine.level);
         }
       }
@@ -1623,15 +1737,29 @@ export class GameEngine {
     }
   }
 
-  private canFireOccupyTile(tx: number, ty: number): boolean {
+  private canFireOccupyTile(tx: number, ty: number, forDiffusion = false): boolean {
     if (tx <= 0 || tx >= MAP_COLS - 1 || ty <= 0 || ty >= MAP_ROWS - 1) return false;
     const t1 = this.map.get1(tx, ty);
-    // Exact 0x493c68: allows empty, grass, burned grass, AND half-bricks (28..35)
+    if (forDiffusion) {
+      // Exact 0x4977c8..0x4977f2: heat diffusion skips water and allows quarter-bricks (36..39)
+      if (isWater(this.map.get0(tx, ty))) return false;
+      return t1 < 24 || (t1 >= 28 && t1 <= 39);
+    }
+    // Exact 0x493c68: initial Fire spawn allows empty, grass, burned grass, AND half-bricks (28..35)
     return t1 < 24 || (t1 >= 28 && t1 <= 35);
   }
 
-  private spawnFire(tx: number, ty: number, team: number, ownerId: number, level: number, customLifeMs?: number): void {
-    if (!this.canFireOccupyTile(tx, ty)) return;
+  private spawnFire(
+    tx: number,
+    ty: number,
+    team: number,
+    ownerId: number,
+    level: number,
+    customLifeMs?: number,
+    activeDelayMs = 100,
+    forDiffusion = false
+  ): void {
+    if (!this.canFireOccupyTile(tx, ty, forDiffusion)) return;
     const fireTeamCat = team < 0 ? -1 : team === 0 ? 0 : 1;
     const baseLife = customLifeMs ?? (
       team < 0
@@ -1645,9 +1773,15 @@ export class GameEngine {
       return cat === fireTeamCat;
     });
     if (existing) {
-      // Stacking fire shots accumulates lifeMs so >= 7000ms triggers heat diffusion!
-      existing.lifeMs += baseLife;
-      existing.level = Math.max(existing.level, level);
+      // Exact 0x493cb9..0x493d31: overwrite level; add = trunc(baseLife * (level + 3) / 9);
+      // if add < existing.lifeMs -> existing.lifeMs += add, else existing.lifeMs = baseLife
+      existing.level = level;
+      const add = Math.trunc((baseLife * (level + 3)) / 9);
+      if (add < existing.lifeMs) {
+        existing.lifeMs += add;
+      } else {
+        existing.lifeMs = baseLife;
+      }
       return;
     }
 
@@ -1659,10 +1793,10 @@ export class GameEngine {
       ownerId,
       level,
       lifeMs: baseLife,
-      spreadCooldownMs: Math.max(100, 600 - level * 100),
+      spreadCooldownMs: 250 + this.rng.random(500), // Exact 0x49764b: 250 + Random(500)
       igniteTimerMs: 500 + this.rng.random(500), // Exact 0x497636: 500..1000ms
       igniteDone: false,
-      activeDelayMs: 100, // Exact 0x497660: 100ms warmup
+      activeDelayMs,
       animPhase: this.rng.random(8) * 100,
       dead: false,
     });
@@ -1706,30 +1840,34 @@ export class GameEngine {
         }
       }
 
-      // Exact heat diffusion spreading: requires team >= 0, level >= 1, lifeMs >= 7000
+      // Exact heat diffusion spreading (0x49775e..0x497920): requires team >= 0, level >= 1, lifeMs >= 7000
       if (fire.team >= 0 && fire.level >= 1 && fire.lifeMs >= 7000) {
         fire.spreadCooldownMs -= dt;
         if (fire.spreadCooldownMs <= 0) {
-          fire.spreadCooldownMs = Math.max(100, 600 - fire.level * 100);
+          fire.spreadCooldownMs += Math.max(100, 600 - fire.level * 100);
           const fireTeamCat = fire.team === 0 ? 0 : 1;
+          const origLife = fire.lifeMs; // Snapshot before 4-neighbor loop for symmetric diffusion!
           for (let d = 0; d < 4; d++) {
             const nx = fire.tileX + DIR_DX[d];
             const ny = fire.tileY + DIR_DY[d];
-            if (!this.canFireOccupyTile(nx, ny)) continue;
+            if (!this.canFireOccupyTile(nx, ny, true)) continue;
             const neighbor = this.fires.find((f) => {
               if (f.dead || f.tileX !== nx || f.tileY !== ny) return false;
               const cat = f.team < 0 ? -1 : f.team === 0 ? 0 : 1;
               return cat === fireTeamCat;
             });
             const neighborLife = neighbor ? neighbor.lifeMs : 0;
-            const delta = Math.trunc((fire.lifeMs - neighborLife) / 4);
+            const delta = Math.trunc((origLife - neighborLife) / 4);
             if (delta > 0) {
               fire.lifeMs -= delta;
               if (neighbor) {
                 neighbor.lifeMs += delta;
-                neighbor.level = Math.max(neighbor.level, fire.level);
+                // Exact 0x4978de..0x4978f7: diffused fire overwrites neighbor's level & team
+                neighbor.level = fire.level;
+                neighbor.team = fire.team;
+                neighbor.ownerId = fire.ownerId;
               } else {
-                this.spawnFire(nx, ny, fire.team, fire.ownerId, fire.level, delta);
+                this.spawnFire(nx, ny, fire.team, fire.ownerId, fire.level, delta, 100, true);
               }
             }
           }
@@ -1738,25 +1876,29 @@ export class GameEngine {
 
       if (fire.activeDelayMs > 0) continue;
 
+      // Exact 0x491cf0..0x491d4e: 16x16 fire tile bounds vs tank GetBoundsRect (26x26 normal, 44x44 invuln)
       const fRect: Rect = {
-        x: fire.tileX * TILE_SIZE + 2,
-        y: fire.tileY * TILE_SIZE + 2,
-        w: 12,
-        h: 12,
+        x: fire.tileX * TILE_SIZE,
+        y: fire.tileY * TILE_SIZE,
+        w: TILE_SIZE,
+        h: TILE_SIZE,
       };
 
-      // Hurt tanks per 3-color rule: Red(<0) hurts all, Orange(0) hurts players, Yellow(>0) hurts enemies
+      // Hurt tanks per 3-color rule: Red(<0) hurts all, Orange(0) hurts players, Yellow(>0) hurts enemies (and other player if friendlyFire)
       for (const tank of this.tanks) {
-        if (tank.dead || tank.spawnAnimMs > 0 || tank.invulnMs > 0 || tank.fireDmgCooldownMs > 0) continue;
+        if (tank.dead || tank.spawnAnimMs > 0 || tank.fireDmgCooldownMs > 0) continue;
         const hurts =
           fire.team < 0 ||
           (fire.team === 0 && tank.isPlayer) ||
-          (fire.team > 0 && !tank.isPlayer);
+          (fire.team > 0 && (!tank.isPlayer || (this.options.friendlyFire && tank.team !== fire.team)));
         if (!hurts) continue;
 
-        if (rectsOverlap(fRect, getTankBodyRect(tank))) {
+        if (rectsOverlap(fRect, getTankHitbox(tank))) {
+          // Exact 0x491d34..0x491d48: cooldown is set even if tank is invulnerable!
           tank.fireDmgCooldownMs = fire.team < 0 ? 1500 : 750;
-          this.damageTank(tank, 1, fire.team > 0 ? fire.team : 0, fire.ownerId);
+          if (tank.invulnMs <= 0) {
+            this.damageTank(tank, 1, fire.team > 0 ? fire.team : 0, fire.ownerId);
+          }
         }
       }
     }
@@ -1768,21 +1910,24 @@ export class GameEngine {
       if (mine.armMs > 0) mine.armMs = Math.max(0, mine.armMs - dt);
       mine.animPhase += dt;
 
-      // Enemy mines stealth-fade based on distance to Flag & Players (exact TMineSprite logic)
+      // Enemy mines stealth-fade based on distance to Flag & Players (exact TMineSprite 0x49a557..0x49a589)
       if (mine.team === 0) {
-        let minDist = Math.hypot(mine.x + 8 - (this.flag.x + 16), mine.y + 8 - (this.flag.y + 16)) / 8 - 6;
+        let minDist = this.flag.alive
+          ? Math.round(Math.hypot(mine.x + 8 - (this.flag.x + 16), mine.y + 8 - (this.flag.y + 16)) / 8) - 6
+          : 16;
         for (const t of this.tanks) {
           if (!t.isPlayer || t.dead) continue;
-          let d = Math.hypot(mine.x + 8 - (t.x + 16), mine.y + 8 - (t.y + 16)) / 8;
+          let d = Math.round(Math.hypot(mine.x + 8 - (t.x + 16), mine.y + 8 - (t.y + 16)) / 8);
           if (t.auxItem === AuxItem.AntiSkid) d -= 4;
           if (d < minDist) minDist = d;
         }
         for (const ft of this.flyingTanks) {
-          if (!ft.tank.isPlayer || ft.dead) continue;
-          const d = Math.hypot(mine.x + 8 - (ft.x + 16), mine.y + 8 - (ft.y + 16)) / 8 - 8;
+          if (!ft.tank.isPlayer || ft.dead || ft.wasDead) continue;
+          const d = Math.round(Math.hypot(mine.x + 8 - (ft.x + 16), mine.y + 8 - (ft.y + 16)) / 8) - 8;
           if (d < minDist) minDist = d;
         }
-        mine.alpha = Math.max(0.12, Math.min(1, 1 - (minDist - 10) / 14));
+        const rawAlpha = Math.min(192, (16 - minDist) * 16) & ~15;
+        mine.alpha = rawAlpha < 64 ? 0 : rawAlpha / 255;
       } else {
         mine.alpha = 1;
       }
@@ -1810,7 +1955,10 @@ export class GameEngine {
 
   /** Exact mine trigger logic from TTankSprite.TouchMine (0x491aed..0x491cf0) & TMineSprite.Explose (0x49a360) */
   private triggerMine(mine: MineEntity, tank: TankEntity): void {
-    this.playSfx(this.rng.random(2) === 0 ? 'ExploseMine1' : 'ExploseMine2');
+    // Exact 0x49a36c: ExploseMine1/2 SFX only plays for mine.level >= 2
+    if (mine.level >= 2) {
+      this.playSfx(this.rng.random(2) === 0 ? 'ExploseMine1' : 'ExploseMine2');
+    }
     // Exact 0x49a360: ALWAYS spawns TExploseSprite of mine.level on trigger!
     this.spawnExplosion(mine.x + 8, mine.y + 8, mine.team, mine.ownerId, mine.level);
 
@@ -1826,82 +1974,128 @@ export class GameEngine {
 
     // LV2 / LV3 Launch TFlyingTank (skipped if tank has Memory of Sea) — exact 0x491b83..0x491ce7
     if (mine.level >= 2 && tank.auxItem !== AuxItem.MemoryOfSea) {
+      // Exact 0x491b9f & 0x4926dc: onGround=0 BEFORE Hit() suppresses stat downgrades, hit-drops & player +750ms invuln!
       if (tank.invulnMs <= 0) {
         if (tank.auxItem === AuxItem.AntiSkid) {
           // AntiSkid absorbs LV3 direct damage and is stripped
           tank.auxItem = AuxItem.None;
+          if (tank.isPlayer) this.syncProfileFromTank(tank);
         } else if (tank.auxItem !== AuxItem.None) {
           // Other aux is stripped and reduces direct damage by 1 (mineLevel - 2)
           tank.auxItem = AuxItem.None;
           const dmg = mine.level - 2;
-          if (dmg > 0) this.damageTank(tank, dmg, mine.team, mine.ownerId);
+          if (dmg > 0) this.damageTank(tank, dmg, mine.team, mine.ownerId, true);
+          else if (tank.isPlayer) this.syncProfileFromTank(tank);
         } else {
           // No aux: direct pre-launch damage = mineLevel - 1
           const dmg = mine.level - 1;
-          if (dmg > 0) this.damageTank(tank, dmg, mine.team, mine.ownerId);
+          if (dmg > 0) this.damageTank(tank, dmg, mine.team, mine.ownerId, true);
         }
       }
 
-      if (tank.dead) return;
-
+      // Exact 0x491bf9 & 0x49a649: even if pre-launch damage killed the tank, launch it as a burning TFlyingTank!
+      const wasDead = tank.dead;
       const dx = (tank.x + 16) - (mine.x + 8);
       const dy = (tank.y + 16) - (mine.y + 8);
-      const sign = this.rng.random(2) === 0 ? 1 : -1;
+      const sign = this.rng.random(2) === 0 ? -1 : 1; // 0x491cbe: Random(2)==0 negates spin & accel
+      const spin256 = sign * mine.level * 200;
+      const spinAccel256 = sign * -55;
       tank.dead = true; // hidden from ground tanks while airborne
       this.flyingTanks.push({
         id: allocId(),
         tank,
         x: tank.x,
         y: tank.y,
-        z: 2,
+        z: 0, // Exact 0x49a645: starts at z = 0 with vz = mineLevel + 2
         vx: dx * 5,
         vy: dy * 5,
         vz: (mine.level + 2) * 32,
+        angle256: 0,
+        spin256PerSec: spin256,
+        spinAccel256PerSec2: spinAccel256,
         angleDeg: 0,
-        spinDegPerSec: sign * mine.level * 200,
+        spinDegPerSec: (spin256 / 256) * 360,
         mineLevel: mine.level,
         attackerTeam: mine.team,
         attackerId: mine.ownerId,
+        wasDead,
         dead: false,
       });
     }
   }
 
-  /** Exact TFlyingTank landing from 0x49a740: rotates tank, restores to play, spawns neutral tank.powerLvl explosion (NO extra 4/99 damage!) */
+  /** Exact TFlyingTank landing from 0x49a740..0x49a9fe: 256-step spin, conditional bounds clamp, neutral landing blast */
   private updateFlyingTanks(dt: number): void {
     const dtSec = dt / 1000;
     for (const ft of this.flyingTanks) {
       if (ft.dead) continue;
-      ft.x += ft.vx * dtSec;
-      ft.y += ft.vy * dtSec;
+      // Exact 0x49a804..0x49a8cd order: integrate z & vz first, then x & y using updated z
       ft.z += ft.vz * dtSec;
       ft.vz -= 5 * 32 * dtSec;
-      ft.angleDeg += ft.spinDegPerSec * dtSec;
+      ft.x += ft.vx * dtSec;
+      ft.y += (ft.vy - ft.z / 32) * dtSec;
+      ft.angle256 += Math.round(ft.spin256PerSec * dtSec);
+      ft.spin256PerSec += ft.spinAccel256PerSec2 * dtSec;
+      ft.angleDeg = (ft.angle256 / 256) * 360;
+
+      // Exact 0x49a8ce & 0x4935e0: clamp to playfield ONLY if tank is alive/invuln with armor > mineLevel - 1
+      const clampToBounds = !ft.wasDead && (ft.tank.invulnMs > 0 || ft.tank.armor > ft.mineLevel - 1);
+      if (clampToBounds) {
+        const cx = Math.max(32, Math.min(640, ft.x + 16));
+        const cy = Math.max(32, Math.min(480, ft.y + 16));
+        ft.x = cx - 16;
+        ft.y = cy - 16;
+      }
+
+      // Exact 0x49a950..0x49a96f: keep passenger tank coordinates synced with airborne center - 16 every frame
+      ft.tank.x = ft.x;
+      ft.tank.y = ft.y;
 
       if (ft.z <= 0) {
         ft.dead = true;
-        const cx = Math.max(32, Math.min((MAP_COLS - 2) * TILE_SIZE, ft.x + 16));
-        const cy = Math.max(32, Math.min((MAP_ROWS - 2) * TILE_SIZE, ft.y + 16));
+        const cx = ft.x + 16;
+        const cy = ft.y + 16;
 
-        // Rotate tank direction by spin angle (0x49a752..0x49a770) and restore tank to ground
-        const rotSteps = Math.round(ft.angleDeg / 90);
-        ft.tank.dir = (((ft.tank.dir + rotSteps) % 4) + 4) % 4 as Direction;
-        ft.tank.dead = false;
-        ft.tank.x = cx - 16;
-        ft.tank.y = cy - 16;
-        ft.tank.speed = 0;
-        this.tanks.push(ft.tank);
+        if (!ft.wasDead) {
+          // Exact 0x49a752..0x49a770: rotate tank direction by ((angle256 & 0xff) >> 6) and restore to play
+          const rotSteps = ((Math.round(ft.angle256) & 0xff) >> 6) & 3;
+          ft.tank.dir = ((ft.tank.dir + rotSteps) & 3) as Direction;
+          ft.tank.dead = false;
+          ft.tank.x = ft.x;
+          ft.tank.y = ft.y;
+          ft.tank.speed = 0;
+          this.tanks.push(ft.tank);
+        }
 
-        // Exact 0x49a7c7..0x49a7da: neutral (team = -1) explosion of tank.powerLvl
-        this.spawnExplosion(cx, cy, -1, ft.attackerId, ft.tank.powerLvl);
-        this.playSfx('ExploseMine2');
+        // Exact 0x49a797..0x49a7da: neutral (team = -1) explosion of tank.powerLvl centered on tank's 2x2 footprint (Trunc(ft.x/16 - 3))
+        this.spawnExplosion(cx, cy, -1, ft.attackerId, ft.tank.powerLvl, {
+          x: Math.trunc(ft.x / TILE_SIZE - 3),
+          y: Math.trunc(ft.y / TILE_SIZE - 3),
+        });
       }
     }
   }
 
+  /** Iterate all living tanks including airborne TFlyingTank passengers (mirrors TGeneral.TankList in 0x49a6d2) */
+  private forEachActiveTank(cb: (tank: TankEntity, flying: FlyingTankEntity | null) => void): void {
+    for (const t of this.tanks) {
+      if (!t.dead) cb(t, null);
+    }
+    for (const ft of this.flyingTanks) {
+      if (!ft.dead && !ft.wasDead) cb(ft.tank, ft);
+    }
+  }
+
   /** Direct non-scoring kill (Bomb 0x495bc8, Invuln Flag contact 0x494ba8, Flag Destroyed 0x494338) */
-  private killTankDirectly(tank: TankEntity): void {
-    if (tank.dead) return;
+  private killTankDirectly(tank: TankEntity, flying: FlyingTankEntity | null = null): void {
+    if (flying) {
+      if (flying.wasDead) return;
+      flying.wasDead = true;
+      tank.x = flying.x;
+      tank.y = flying.y;
+    } else if (tank.dead) {
+      return;
+    }
     tank.dead = true;
     this.spawnFx('_B_48', tank.x + 16, tank.y + 16);
     this.playSfx(this.rng.random(2) === 0 ? 'ExploseShort1' : 'ExploseShort2');
@@ -1914,8 +2108,9 @@ export class GameEngine {
     }
   }
 
-  /** Shared player death handler: Memory of Sea save + upgraded 5s drop (0x494ac5, 0x49986c, 0x491e53) */
+  /** Shared player death handler: Memory of Sea save + upgraded drop (0x494ac5, 0x49986c, 0x491e53..0x491f77) */
   private handlePlayerTankDeath(tank: TankEntity, p: PlayerProfile): void {
+    const upgraded = tank.speedLvl + tank.powerLvl >= 3;
     if (tank.auxItem === AuxItem.MemoryOfSea) {
       p.savedMemory = {
         specialWeapon: tank.specialWeapon,
@@ -1924,13 +2119,15 @@ export class GameEngine {
         powerLvl: tank.powerLvl,
       };
       // Upgraded hull (speedLvl + powerLvl >= 3, odd spriteCol) drops a 5s Memory of Sea cookie (0x491e53)
-      if (tank.speedLvl + tank.powerLvl >= 3) {
+      if (upgraded) {
         this.spawnCookieAt(tank.x, tank.y, CookieType.MemoryOfSea, 5000);
       }
+    } else if (upgraded) {
+      // Exact 0x491e8b: upgraded player dying WITHOUT Memory of Sea drops a random 30s cookie (random(140) table)!
+      this.spawnEnemyDropCookie(tank);
     }
     p.lives = Math.max(0, p.lives - 1);
-    p.combos = 0;
-    p.hits = 0;
+    // Exact 0x494ab8..0x494b33 & 0x498dac: do NOT wipe active hits/combos on death!
     if (p.lives > 0) {
       p.respawnTimerMs = 1500; // Exact 75 ticks at 50Hz (0x4ce3f1)
     } else {
@@ -1938,7 +2135,13 @@ export class GameEngine {
     }
   }
 
-  private damageTank(tank: TankEntity, dmg: number, attackerTeam: number, _attackerId: number): void {
+  private damageTank(
+    tank: TankEntity,
+    dmg: number,
+    attackerTeam: number,
+    _attackerId: number,
+    skipGroundSideEffects = false
+  ): void {
     if (tank.dead) return;
     tank.armor -= dmg;
     tank.hitFlashMs = 120;
@@ -1956,6 +2159,12 @@ export class GameEngine {
       tank.hitFlashMs = 250;
       this.playSfx('HitTank');
 
+      // Exact 0x4926dc: if onGround == 0 (e.g. mine pre-launch hit), skip downgrades, hit-drops & player +750ms invuln!
+      if (skipGroundSideEffects) {
+        if (tank.isPlayer) this.syncProfileFromTank(tank);
+        return;
+      }
+
       if (tank.isPlayer) {
         if (tank.auxItem >= AuxItem.AmphiTank && tank.auxItem <= AuxItem.ShieldOfMoon) {
           const droppedCookie = (tank.auxItem + 4) as CookieType;
@@ -1968,16 +2177,20 @@ export class GameEngine {
         tank.invulnMs += 750;
         this.syncProfileFromTank(tank);
       } else {
-        // Exact 0x492763..0x4927ef: enemy non-lethal hit drops aux (5s) if armor*2 <= maxArmor,
-        // else downgrades powerLvl or speedLvl above archetype baseline and drops 5s PowerUp/SpeedUp!
-        if (tank.armor * 2 <= tank.maxArmor && tank.auxItem !== AuxItem.None) {
+        // Exact 0x492763..0x4927ef: read current archetype baseline dynamically (handles enemies promoted to Red!)
+        const arch = ENEMY_ARCHETYPES[tank.archetypeId];
+        const diffCfg = DIFFICULTIES[this.difficulty];
+        const refArmor = arch ? arch.armor : tank.maxArmor;
+        const refPowerLvl = arch ? arch.powerLvl + diffCfg.enemyPowerBonus : tank.basePowerLvl;
+        const refSpeedLvl = arch ? arch.speedLvl + diffCfg.enemySpeedBonus : tank.baseSpeedLvl;
+        if (tank.armor * 2 <= refArmor && tank.auxItem !== AuxItem.None) {
           const droppedCookie = (tank.auxItem + 4) as CookieType;
           tank.auxItem = AuxItem.None;
           this.spawnCookieAt(tank.x, tank.y, droppedCookie, 5000);
-        } else if (tank.powerLvl > tank.basePowerLvl) {
+        } else if (tank.powerLvl > refPowerLvl) {
           tank.powerLvl--;
           this.spawnCookieAt(tank.x, tank.y, CookieType.PowerUp, 5000);
-        } else if (tank.speedLvl > tank.baseSpeedLvl) {
+        } else if (tank.speedLvl > refSpeedLvl) {
           tank.speedLvl--;
           this.spawnCookieAt(tank.x, tank.y, CookieType.SpeedUp, 5000);
         }
@@ -1993,32 +2206,34 @@ export class GameEngine {
     if (tank.isPlayer) {
       const p = this.players[tank.playerNum - 1];
       this.handlePlayerTankDeath(tank, p);
-    } else {
+    } else if (tank.isRed) {
       // Enemy destroyed: odd/red enemies drop exact weighted cookie (0x491e98..0x491f72)
-      if (tank.isRed) {
-        this.spawnEnemyDropCookie(tank);
+      this.spawnEnemyDropCookie(tank);
+    }
+
+    // Exact 0x492801..0x492997: award combo & kill score whenever attackerTeam > 0
+    if (attackerTeam === 1 || attackerTeam === 2) {
+      const p = this.players[attackerTeam - 1];
+      if (!tank.isPlayer && tank.archetypeId >= 0 && tank.archetypeId < 24) {
+        p.stageKills[tank.archetypeId]++;
       }
-      if (attackerTeam === 1 || attackerTeam === 2) {
-        const p = this.players[attackerTeam - 1];
-        if (tank.archetypeId >= 0 && tank.archetypeId < 24) {
-          p.stageKills[tank.archetypeId]++;
-        }
-        p.combos++;
-        if (p.combos > p.maxCombos) p.maxCombos = p.combos;
-        p.comboTimerMs = 3600; // Exact 180 ticks at 50Hz (0x498dac)
+      p.combos++;
+      if (p.combos > p.maxCombos) p.maxCombos = p.combos;
+      p.comboTimerMs = 3600; // Exact 180 ticks at 50Hz (0x498dac)
 
-        // Exact kill score formula from 0x492640 (NO Math.max(50, ...) floor!):
-        // (damage + floor(spriteCol / 2) - 1) * 5 * (combos + 3)
-        const basePts = (dmg + Math.floor(tank.spriteCol / 2) - 1) * 5;
-        const pts = Math.max(0, basePts * (p.combos + 3));
-        this.addScore(p, pts);
+      // Exact kill score formula from 0x492640 (NO Math.max(50, ...) floor!):
+      // (damage + floor(spriteCol / 2) - 1) * 5 * (combos + 3)
+      const basePts = (dmg + Math.floor(tank.spriteCol / 2) - 1) * 5;
+      const pts = Math.max(0, basePts * (p.combos + 3));
+      this.addScore(p, pts);
 
-        if (p.combos >= 2) {
-          const pct = Math.round(((p.combos + 3) / 4) * 100);
-          this.spawnFloatingText(`${p.combos} Combos\n+${pts} x${pct}%`, tank.x, tank.y - 10, 'Text2');
-        } else {
-          this.spawnFloatingText(`+${pts}`, tank.x + 4, tank.y, 'Text2');
-        }
+      // Exact 0x4928c7..0x492992 & 0x492a34: floating text displays base 100% score (basePts * 4) x combo %
+      const baseDisplayPts = Math.max(0, basePts * 4);
+      if (p.combos >= 2) {
+        const pct = (p.combos + 3) * 25;
+        this.spawnFloatingText(`${p.combos} Combos\n+${baseDisplayPts} x${pct}%`, tank.x, tank.y - 10, 'Text2');
+      } else {
+        this.spawnFloatingText(`+${baseDisplayPts}`, tank.x + 4, tank.y, 'Text2');
       }
     }
   }
@@ -2113,25 +2328,27 @@ export class GameEngine {
       }
 
       // Phase 3 (>=1500ms): Collectible!
+      // Exact 0x495690..0x4956e2: normal idle for lifeMs (>0), followed by 5000ms rapid dim-blink (-5000..0), dies <= -5000
       c.collectible = true;
       c.lifeMs -= dt;
-      if (c.lifeMs <= 0) {
+      if (c.lifeMs <= -5000) {
         c.dead = true;
         continue;
       }
-      // Subtle idle pulse (192..255), rapid dim blink (64..128) in final 5s (0x495699..0x4956e2)
-      if (c.lifeMs < 5000) {
-        c.alpha = Math.floor(c.lifeMs / 250) % 2 === 0 ? 0.5 : 0.25;
+      // Subtle idle pulse (192..255) while lifeMs > 0; rapid dim blink (64..128) in final 5s (-5000..0)
+      if (c.lifeMs <= 0) {
+        c.alpha = Math.floor((c.lifeMs + 5000) / 250) % 2 === 0 ? 0.5 : 0.25;
       } else {
         c.alpha = Math.floor(c.lifeMs / 500) % 2 === 0 ? 1 : 0.78;
       }
 
-      const cRect: Rect = { x: c.x + 2, y: c.y + 2, w: 28, h: 28 };
+      // Exact 0x491d50 & 0x49593c: 32x32 cookie bounds vs tank GetBoundsRect (26x26 normal, 44x44 invuln)
+      const cRect: Rect = { x: c.x, y: c.y, w: 32, h: 32 };
       for (const tank of this.tanks) {
         if (tank.dead || tank.spawnAnimMs > 0) continue;
         if (!this.canTankPickupCookie(tank, c.cookieType)) continue;
 
-        if (rectsOverlap(cRect, getTankBodyRect(tank))) {
+        if (rectsOverlap(cRect, getTankHitbox(tank))) {
           c.dead = true;
           this.applyCookieEffect(tank, c.cookieType);
           break;
@@ -2205,16 +2422,16 @@ export class GameEngine {
           tank.armor = Math.min(8, tank.armor + 1);
           break;
         case CookieType.MaxSpeedPower:
-          // Exact 0x495e44..0x495ef7: buffs ALL alive players (+1 spd, +1 pwr, +MemoryOfSea if none, clears slowed), then maxes collector!
-          for (const ally of this.tanks) {
-            if (ally.isPlayer && !ally.dead && ally.spawnAnimMs <= 0) {
+          // Exact 0x495e44..0x495ef7: buffs ALL alive players (including airborne), then maxes collector!
+          this.forEachActiveTank((ally) => {
+            if (ally.isPlayer && ally.spawnAnimMs <= 0) {
               ally.slowed = false;
               ally.speedLvl = Math.min(3, ally.speedLvl + 1);
               ally.powerLvl = Math.min(3, ally.powerLvl + 1);
               if (ally.auxItem === AuxItem.None) ally.auxItem = AuxItem.MemoryOfSea;
               this.syncProfileFromTank(ally);
             }
-          }
+          });
           tank.slowed = false;
           tank.speedLvl = 3;
           tank.powerLvl = 3;
@@ -2259,28 +2476,28 @@ export class GameEngine {
           this.holdEnemyMs = this.holdEnemyMs <= 10000 ? 20000 : this.holdEnemyMs + 10000;
           break;
         case CookieType.Bomb:
-          // Exact 0x495c2b: SetLife(0) directly — bypasses invuln, awards NO kill score / combos / stageKills!
-          for (const e of this.tanks) {
-            if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-              this.killTankDirectly(e);
+          // Exact 0x495c2b: SetLife(0) directly — includes airborne enemies, bypasses invuln, awards NO kill score / combos / stageKills!
+          this.forEachActiveTank((e, ft) => {
+            if (!e.isPlayer && e.spawnAnimMs <= 0) {
+              this.killTankDirectly(e, ft);
             }
-          }
+          });
           break;
         case CookieType.ExtraLife:
           p.lives++;
           this.playSfx('UpRest');
           break;
         case CookieType.MaxCaissonArmor: {
-          // Exact 0x495fdb..0x496096: buffs ALL alive players (+2 armor capped at 8, +1x ammo, clears slowed), then maxes collector!
-          for (const ally of this.tanks) {
-            if (ally.isPlayer && !ally.dead && ally.spawnAnimMs <= 0) {
+          // Exact 0x495fdb..0x496096: buffs ALL alive players (including airborne), then maxes collector!
+          this.forEachActiveTank((ally) => {
+            if (ally.isPlayer && ally.spawnAnimMs <= 0) {
               ally.slowed = false;
               ally.armor = Math.min(8, ally.armor + 2);
               const abase = WEAPONS[ally.specialWeapon].ammoBase;
               ally.specialAmmo = Math.min(abase * 5, ally.specialAmmo + abase);
               this.syncProfileFromTank(ally);
             }
-          }
+          });
           tank.slowed = false;
           tank.armor = 8;
           tank.specialAmmo = WEAPONS[tank.specialWeapon].ammoBase * 5;
@@ -2319,23 +2536,30 @@ export class GameEngine {
           tank.powerLvl = Math.min(3, tank.powerLvl + 1);
           tank.armor = Math.min(8, tank.armor + 1);
           break;
-        case CookieType.MaxSpeedPower:
-          // Exact 0x495d60..0x495e3f: buffs ALL alive non-spawning enemies (+1 spd, +1 pwr, turns even spriteCol red,
-          // MemoryOfSea if none, clears slowed); does NOT max collector to 4/3 (only players get 0x495edf!)
-          for (const e of this.tanks) {
-            if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
+        case CookieType.MaxSpeedPower: {
+          // Exact 0x495d60..0x495e3f: buffs ALL alive non-spawning enemies (including airborne), turns even spriteCol red!
+          const diffCfg = DIFFICULTIES[this.difficulty];
+          this.forEachActiveTank((e) => {
+            if (!e.isPlayer && e.spawnAnimMs <= 0) {
               if ((e.spriteCol & 1) === 0) {
                 e.spriteCol++;
                 e.archetypeId = e.spriteCol - 4;
                 e.isRed = true;
+                const arch = ENEMY_ARCHETYPES[e.archetypeId];
+                if (arch) {
+                  e.maxArmor = arch.armor;
+                  e.basePowerLvl = arch.powerLvl + diffCfg.enemyPowerBonus;
+                  e.baseSpeedLvl = arch.speedLvl + diffCfg.enemySpeedBonus;
+                }
               }
               e.slowed = false;
               e.speedLvl = Math.min(4, e.speedLvl + 1);
               e.powerLvl = Math.min(3, e.powerLvl + 1);
               if (e.auxItem === AuxItem.None) e.auxItem = AuxItem.MemoryOfSea;
             }
-          }
+          });
           break;
+        }
         case CookieType.AmphiTank:
           tank.auxItem = AuxItem.AmphiTank;
           tank.slowed = false;
@@ -2359,9 +2583,9 @@ export class GameEngine {
           // Unreachable via normal pickup (enemies never pick up score cookies)
           break;
         case CookieType.Helmet:
-          for (const e of this.tanks) {
-            if (!e.isPlayer && !e.dead) e.auxItem = AuxItem.ShieldOfMoon;
-          }
+          this.forEachActiveTank((e) => {
+            if (!e.isPlayer) e.auxItem = AuxItem.ShieldOfMoon;
+          });
           break;
         case CookieType.FlagGuard:
           // Exact 0x494710: fast-forwards Flag timers by 30s (UnGuard) instead of erasing normal brick walls!
@@ -2371,12 +2595,12 @@ export class GameEngine {
           this.holdPlayerMs = 10000;
           break;
         case CookieType.Bomb:
-          // Exact 0x495bc5: SetLife(0) bypasses player invulnerability!
-          for (const pt of this.tanks) {
-            if (pt.isPlayer && !pt.dead && pt.spawnAnimMs <= 0) {
-              this.killTankDirectly(pt);
+          // Exact 0x495bc5: SetLife(0) bypasses player invulnerability and includes airborne players!
+          this.forEachActiveTank((pt, ft) => {
+            if (pt.isPlayer && pt.spawnAnimMs <= 0) {
+              this.killTankDirectly(pt, ft);
             }
-          }
+          });
           break;
         case CookieType.ExtraLife: {
           // Exact 0x495c94: adds +1 to every archetype currently > 0 in stage pool (plus +1 of collector's own if 0)
@@ -2389,23 +2613,30 @@ export class GameEngine {
           this.enemiesRemainingToSpawn = this.enemyPool.length;
           break;
         }
-        case CookieType.MaxCaissonArmor:
-          // Exact 0x495efc..0x495fd6: buffs ALL alive non-spawning enemies (+2 armor capped at 8, +1x ammo, turns even
-          // spriteCol red, clears slowed); does NOT max collector to 5x (only players get 0x496071!)
-          for (const e of this.tanks) {
-            if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
+        case CookieType.MaxCaissonArmor: {
+          // Exact 0x495efc..0x495fd6: buffs ALL alive non-spawning enemies (including airborne), turns even spriteCol red!
+          const diffCfg = DIFFICULTIES[this.difficulty];
+          this.forEachActiveTank((e) => {
+            if (!e.isPlayer && e.spawnAnimMs <= 0) {
               if ((e.spriteCol & 1) === 0) {
                 e.spriteCol++;
                 e.archetypeId = e.spriteCol - 4;
                 e.isRed = true;
+                const arch = ENEMY_ARCHETYPES[e.archetypeId];
+                if (arch) {
+                  e.maxArmor = arch.armor;
+                  e.basePowerLvl = arch.powerLvl + diffCfg.enemyPowerBonus;
+                  e.baseSpeedLvl = arch.speedLvl + diffCfg.enemySpeedBonus;
+                }
               }
               e.slowed = false;
               e.armor = Math.min(8, e.armor + 2);
               const base = WEAPONS[e.specialWeapon].ammoBase;
               e.specialAmmo = Math.min(base * 5, e.specialAmmo + base);
             }
-          }
+          });
           break;
+        }
         case CookieType.Caisson:
         case CookieType.WeaponRapid:
         case CookieType.WeaponFire:
@@ -2428,17 +2659,21 @@ export class GameEngine {
 
     for (let ry = 0; ry < 4; ry++) {
       for (let rx = 0; rx < 4; rx++) {
-        // Skip inner 2x2 Flag area
-        if (rx >= 1 && rx <= 2 && ry >= 1 && ry <= 2) continue;
         const tx = baseTx + rx;
         const ty = baseTy + ry;
         if (tx <= 0 || tx >= MAP_COLS - 1 || ty <= 0 || ty >= MAP_ROWS - 1) continue;
 
+        // Exact 0x4945f8..0x494643: clear inner 2x2 Flag footprint
+        if (rx >= 1 && rx <= 2 && ry >= 1 && ry <= 2) {
+          this.map.set1(tx, ty, -1, false);
+          continue;
+        }
+
         const idx = ry * 4 + rx;
         const cur = this.map.get1(tx, ty);
-        // Save original tile if not currently under guard
+        // Exact 0x49482b..0x494885: if not under guard, save original tile, upgrading empty/grass/brick (<40) to full brick (24..27)!
         if (this.flag.ringTimers[idx] <= 0) {
-          this.flag.savedRing[idx] = cur;
+          this.flag.savedRing[idx] = cur < 40 ? 24 + this.rng.random(4) : cur;
         }
 
         // Current tier: 0 = Empty/Brick, 1 = Concrete (40..55), 2 = Iron (56..59), 3 = Crystal (60..63)
@@ -2516,23 +2751,22 @@ export class GameEngine {
     this.flag.guardTimerMs = maxRingTimer;
   }
 
-  /** Exact Flag destruction from 0x494338: plays ExploseShort1/2, kills all players & sets lives = 0 */
+  /** Exact Flag destruction from 0x494338..0x4943c0: plays ExploseShort1/2, calls SetLife(0) on all players (dropping cookies) & sets lives = 0 */
   private destroyFlag(): void {
     if (!this.flag.alive) return;
     this.flag.alive = false;
     this.spawnFx('_B_48', this.flag.x + 16, this.flag.y + 16);
     this.playSfx(this.rng.random(2) === 0 ? 'ExploseShort1' : 'ExploseShort2');
 
+    this.forEachActiveTank((tank, ft) => {
+      if (tank.isPlayer) {
+        this.killTankDirectly(tank, ft);
+      }
+    });
     for (const p of this.players) {
       if (p.joined) {
         p.lives = 0;
         p.respawnTimerMs = 0;
-      }
-    }
-    for (const tank of this.tanks) {
-      if (tank.isPlayer && !tank.dead) {
-        tank.dead = true;
-        this.spawnFx('_B_48', tank.x + 16, tank.y + 16);
       }
     }
   }
@@ -2541,32 +2775,40 @@ export class GameEngine {
     this.enemySpawnTimerMs -= dt;
     if (this.enemySpawnTimerMs > 0) return;
 
-    const activeEnemies = this.tanks.filter((t) => !t.isPlayer && !t.dead).length +
-      this.flyingTanks.filter((ft) => !ft.tank.isPlayer && !ft.dead).length;
+    if (this.enemyPool.length === 0) return;
 
-    if (this.enemyPool.length === 0 || activeEnemies >= this.enemyAppearMax) {
-      this.enemySpawnTimerMs = 1000;
+    // Exact wave spawning from 0x4cbaf8..0x4cbbf5: ALWAYS roll waveSize=1..4 and add waveSize*1250ms, even when at cap!
+    const waveSize = 1 + this.rng.random(4);
+    this.enemySpawnTimerMs += waveSize * 1250;
+
+    const activeEnemies = this.tanks.filter((t) => !t.isPlayer && !t.dead).length +
+      this.flyingTanks.filter((ft) => !ft.tank.isPlayer && !ft.dead && !ft.wasDead).length;
+
+    if (activeEnemies >= this.enemyAppearMax) {
       return;
     }
 
-    // Exact wave spawning from 0x4cbbc7: 1..4 enemies per wave, next interval = waveCount * 1250ms
-    const waveSize = 1 + this.rng.random(4);
     let spawned = 0;
     const diffCfg = DIFFICULTIES[this.difficulty];
 
     // Exact 0x4981ea..0x498254: spawn on any open 2x2 tile along top row y=1 (x in 1..39), without tank overlap check
-    const findTopSpawn = (): { x: number; y: number } | null => {
-      for (let tries = 0; tries < 40; tries++) {
-        const tx = 1 + this.rng.random(39); // 1..39
-        let clear = true;
-        for (let dy = 0; dy <= 1 && clear; dy++) {
-          for (let dx = 0; dx <= 1 && clear; dx++) {
-            if (this.map.get0(tx + dx, 1 + dy) >= 4) clear = false; // water
-            if (this.map.get1(tx + dx, 1 + dy) >= 24) clear = false; // wall
-          }
+    const isTopClear = (tx: number): boolean => {
+      for (let dy = 0; dy <= 1; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          if (this.map.get0(tx + dx, 1 + dy) >= 4) return false; // water
+          if (this.map.get1(tx + dx, 1 + dy) >= 24) return false; // wall
         }
-        if (!clear) continue;
-        return { x: tx * TILE_SIZE, y: TILE_SIZE };
+      }
+      return true;
+    };
+    const findTopSpawn = (): { x: number; y: number } | null => {
+      for (let tries = 0; tries < 200; tries++) {
+        const tx = 1 + this.rng.random(39); // 1..39
+        if (isTopClear(tx)) return { x: tx * TILE_SIZE, y: TILE_SIZE };
+      }
+      // Deterministic fallback scan across all 39 top-row slots (including cleared corners x=1 and x=39)
+      for (let tx = 1; tx <= 39; tx++) {
+        if (isTopClear(tx)) return { x: tx * TILE_SIZE, y: TILE_SIZE };
       }
       return null;
     };
@@ -2601,8 +2843,6 @@ export class GameEngine {
       this.tanks.push(enemy);
       spawned++;
     }
-
-    this.enemySpawnTimerMs = Math.max(1250, waveSize * 1250);
   }
 
   private spawnFx(spriteName: FxSpriteEntity['spriteName'], cx: number, cy: number): void {
@@ -2666,10 +2906,10 @@ export class GameEngine {
       this.tanks.filter((t) => !t.isPlayer && !t.dead).length +
       this.flyingTanks.filter((ft) => !ft.tank.isPlayer && !ft.dead).length;
 
-    // Lose condition (0x4cbb38..0x4cbb68): Flag destroyed OR all joined players out of lives
+    // Lose condition (0x4cbb05..0x4cbb68): Flag destroyed sets all player lives=0; wait 7000ms if credits>0, else 0ms!
     if (!this.flag.alive || !anyPlayerAlive) {
       this.stageEndDelayMs += dt;
-      const waitLimit = this.flag.alive && this.creditsLeft > 0 ? 7000 : 2000;
+      const waitLimit = this.creditsLeft > 0 ? 7000 : 0;
       if (this.stageEndDelayMs >= waitLimit) {
         this.enterStageOut(false);
       }
@@ -2692,6 +2932,22 @@ export class GameEngine {
 
   /** Exact StageScore tally from 0x4c90b4..0x4c9800 & bonus callback 0x4cb660 (music already started in StageOut!) */
   private enterStageScore(won: boolean): void {
+    // Exact TGeneral.StageEnd (0x4997d4..0x49986a): save loadout ONLY for players whose tank is currently alive
+    // (ground or airborne); dead/respawning players reset to fresh defaults (plus MemoryOfSea if saved) for next stage!
+    for (const p of this.players) {
+      if (!p.joined || p.lives <= 0) continue;
+      let aliveTank: TankEntity | null = null;
+      this.forEachActiveTank((t) => {
+        if (t.isPlayer && t.playerNum === p.playerNum) aliveTank = t;
+      });
+      if (aliveTank) {
+        this.syncProfileFromTank(aliveTank);
+      } else {
+        this.applyFreshSpawnLoadout(p, false);
+        this.applySavedMemory(p);
+      }
+    }
+
     const diffCfg = DIFFICULTIES[this.difficulty];
     const summaries: StageScoreSummary['players'] = [];
 
@@ -2794,10 +3050,10 @@ export class GameEngine {
   }
 
   exportSaveSlot(): SaveSlotData {
-    // Sync active tanks into profiles first
-    for (const t of this.tanks) {
-      if (t.isPlayer && !t.dead) this.syncProfileFromTank(t);
-    }
+    // Sync active tanks (including airborne players) into profiles first
+    this.forEachActiveTank((t) => {
+      if (t.isPlayer) this.syncProfileFromTank(t);
+    });
     return {
       savedAt: new Date().toLocaleString(),
       stageIndex: this.stageIndex,

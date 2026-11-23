@@ -124,7 +124,7 @@ export function createPlayerTank(
     fireDmgCooldownMs: 0,
     exploseDmgCooldownMs: 0,
     slowed: false,
-    spawnAnimMs: 900,
+    spawnAnimMs: 1000, // Exact 0x49179a: 1000 units, decremented by 33 per 25Hz tick (~1240ms)
     hitFlashMs: 0,
     aiSeekFlag: false,
     aiMoveDir: Direction.Up,
@@ -142,8 +142,10 @@ export function createEnemyTank(
   rng: DelphiRng
 ): TankEntity {
   const arch = ENEMY_ARCHETYPES[archetypeId];
-  const speedLvl = Math.max(-4, Math.min(4, arch.speedLvl + diff.enemySpeedBonus));
-  const powerLvl = Math.max(0, Math.min(3, arch.powerLvl + diff.enemyPowerBonus));
+  const rawSpeedLvl = arch.speedLvl + diff.enemySpeedBonus;
+  const rawPowerLvl = arch.powerLvl + diff.enemyPowerBonus;
+  const speedLvl = Math.max(-4, Math.min(4, rawSpeedLvl));
+  const powerLvl = Math.max(0, Math.min(3, rawPowerLvl));
   let specialAmmo = 0;
   if (arch.weapon !== WeaponType.Normal) {
     // Exact 0x499f74..0x499ffa: Round(ammoBase * enemyAmmoPct / 100), then * 2 for Red enemies
@@ -180,8 +182,8 @@ export function createEnemyTank(
     trackPhase: 0,
     speedLvl,
     powerLvl,
-    baseSpeedLvl: speedLvl,
-    basePowerLvl: powerLvl,
+    baseSpeedLvl: rawSpeedLvl, // Unclamped baseline for non-lethal hit drop (0x4927c5)
+    basePowerLvl: rawPowerLvl, // Unclamped baseline for non-lethal hit drop (0x492791)
     armor: arch.armor,
     maxArmor: arch.armor,
     specialWeapon: arch.weapon,
@@ -215,9 +217,9 @@ export function getTankBodyRect(t: TankEntity): Rect {
   return { x: t.x + 2, y: t.y + 2, w: 28, h: 28 };
 }
 
-/** Exact Shield of Moon frontal 48x16 rect from sub_00493660 */
+/** Exact Shield of Moon frontal 48x16 rect from sub_00493660 & 0x4938d5 (inactive while invulnerable) */
 export function getShieldRect(t: TankEntity): Rect | null {
-  if (t.auxItem !== AuxItem.ShieldOfMoon || t.spawnAnimMs > 0 || t.dead) return null;
+  if (t.auxItem !== AuxItem.ShieldOfMoon || t.spawnAnimMs > 0 || t.invulnMs > 0 || t.dead) return null;
   switch (t.dir) {
     case Direction.Up:
       return { x: t.x - 8, y: t.y - 8, w: 48, h: 16 };
@@ -247,6 +249,34 @@ export function checkTankOnIce(t: TankEntity, map: TileMap): boolean {
   return count >= 2;
 }
 
+/** Exact directional obstacle test from sub_00491984..00491aa6: blocked if forward >= 8 and |perp| <= 24 */
+function isDirectionallyBlockedBy(dir: Direction, selfX: number, selfY: number, otherX: number, otherY: number): boolean {
+  const dx = otherX - selfX;
+  const dy = otherY - selfY;
+  let forward: number;
+  let perp: number;
+  switch (dir) {
+    case Direction.Up:
+      forward = -dy;
+      perp = dx;
+      break;
+    case Direction.Right:
+      forward = dx;
+      perp = dy;
+      break;
+    case Direction.Down:
+      forward = dy;
+      perp = dx;
+      break;
+    case Direction.Left:
+      forward = -dx;
+      perp = dy;
+      break;
+  }
+  return forward >= 8 && perp >= -24 && perp <= 24;
+}
+
+/** Exact leading-edge 2-tile wall/water & directional tank/flag blocking from TTankSprite.DoMove (0x4924e1..0x492586, 0x492a60, 0x492be0, 0x491984) */
 export function canTankOccupy(
   t: TankEntity,
   nx: number,
@@ -254,35 +284,54 @@ export function canTankOccupy(
   map: TileMap,
   otherTanks: TankEntity[],
   flagAlive: boolean,
-  flagRect: Rect
+  flagRect: Rect,
+  flagX = flagRect.x - 3,
+  flagY = flagRect.y - 3
 ): boolean {
-  // Check map bounds & tile passability across covered 16x16 tiles
-  const left = Math.floor((nx + 1) / TILE_SIZE);
-  const right = Math.floor((nx + 30) / TILE_SIZE);
-  const top = Math.floor((ny + 1) / TILE_SIZE);
-  const bottom = Math.floor((ny + 30) / TILE_SIZE);
+  // Exact 0x4924e1..0x492534: leading-edge tile base = Round((n + 8*dir) / 16)
+  const leadTx = Math.round((nx + DIR_DX[t.dir] * 8) / TILE_SIZE);
+  const leadTy = Math.round((ny + DIR_DY[t.dir] * 8) / TILE_SIZE);
 
-  for (let ty = top; ty <= bottom; ty++) {
-    for (let tx = left; tx <= right; tx++) {
-      const t1 = map.get1(tx, ty);
-      if (isSolidWall(t1)) return false;
-      const t0 = map.get0(tx, ty);
-      if (isWater(t0) && t.auxItem !== AuxItem.AmphiTank) return false;
-    }
+  // Exact 0x492be0 (walls) & 0x492a60 (water): check ONLY the 2 leading-edge tiles in tank.dir
+  let t1x: number, t1y: number, t2x: number, t2y: number;
+  switch (t.dir) {
+    case Direction.Up:
+      t1x = leadTx; t1y = leadTy;
+      t2x = leadTx + 1; t2y = leadTy;
+      break;
+    case Direction.Right:
+      t1x = leadTx + 1; t1y = leadTy;
+      t2x = leadTx + 1; t2y = leadTy + 1;
+      break;
+    case Direction.Down:
+      t1x = leadTx; t1y = leadTy + 1;
+      t2x = leadTx + 1; t2y = leadTy + 1;
+      break;
+    case Direction.Left:
+      t1x = leadTx; t1y = leadTy;
+      t2x = leadTx; t2y = leadTy + 1;
+      break;
   }
 
-  const box: Rect = { x: nx + 2, y: ny + 2, w: 28, h: 28 };
-  if (flagAlive && rectsOverlap(box, flagRect)) return false;
+  if (isSolidWall(map.get1(t1x, t1y)) || isSolidWall(map.get1(t2x, t2y))) {
+    return false;
+  }
+  if (t.auxItem !== AuxItem.AmphiTank && (isWater(map.get0(t1x, t1y)) || isWater(map.get0(t2x, t2y)))) {
+    return false;
+  }
+
+  // Exact 0x491984..0x491ae8: GetBoundsRect overlap (26x26 normal, 44x44 invuln) + directional check
+  const curBox = getTankHitbox(t);
+  const nextBox: Rect = { x: curBox.x + (nx - t.x), y: curBox.y + (ny - t.y), w: curBox.w, h: curBox.h };
+  if (flagAlive && (rectsOverlap(curBox, flagRect) || rectsOverlap(nextBox, flagRect))) {
+    if (isDirectionallyBlockedBy(t.dir, t.x, t.y, flagX, flagY)) return false;
+  }
 
   for (const o of otherTanks) {
     if (o.id === t.id || o.dead || o.spawnAnimMs > 0) continue;
-    if (rectsOverlap(box, getTankBodyRect(o))) {
-      // Allow moving away if already overlapping
-      const curOverlap = rectsOverlap(getTankBodyRect(t), getTankBodyRect(o));
-      if (!curOverlap) return false;
-      const curDist = Math.hypot(t.x - o.x, t.y - o.y);
-      const newDist = Math.hypot(nx - o.x, ny - o.y);
-      if (newDist <= curDist) return false;
+    const oBox = getTankHitbox(o);
+    if (rectsOverlap(curBox, oBox) || rectsOverlap(nextBox, oBox)) {
+      if (isDirectionallyBlockedBy(t.dir, t.x, t.y, o.x, o.y)) return false;
     }
   }
   return true;
@@ -300,6 +349,7 @@ export interface BulletEntity {
   accel: number;     // per second
   maxSpeed: number;
   lifetimeMs: number;
+  exploseDmgCooldownMs: number; // [+0xc0] 250ms per-bullet explosion cooldown (0x49746f)
   slotCost: number;
   x: number;         // top-left of 16x16 bullet sprite
   y: number;
@@ -340,25 +390,25 @@ function fillSubCellWallBits(wallBits: Uint8Array, txOff: number, tyOff: number,
   if (isFullBrick(tile) || tile >= 40) {
     set(0, 0); set(1, 0); set(0, 1); set(1, 1);
   } else if (tile === 28 || tile === 29) {
-    // Top half
+    // Top half (0x4968c5)
     set(0, 0); set(1, 0);
   } else if (tile === 30 || tile === 31) {
-    // Right half
-    set(1, 0); set(1, 1);
+    // Exact 0x4968d7: x=0 subcells (0,0) and (0,1)
+    set(0, 0); set(0, 1);
   } else if (tile === 32 || tile === 33) {
-    // Bottom half
+    // Bottom half (0x4968e9)
     set(0, 1); set(1, 1);
   } else if (tile === 34 || tile === 35) {
-    // Left half
-    set(0, 0); set(0, 1);
+    // Exact 0x4968fb: x=1 subcells (1,0) and (1,1)
+    set(1, 0); set(1, 1);
   } else if (tile === 36) {
-    set(0, 0); // TL quarter
+    set(0, 0); // TL quarter (0x49690d)
   } else if (tile === 37) {
-    set(1, 0); // TR quarter
+    set(1, 0); // TR quarter (0x49691a)
   } else if (tile === 38) {
-    set(1, 1); // BR quarter
+    set(1, 1); // BR quarter (0x496927)
   } else if (tile === 39) {
-    set(0, 1); // BL quarter
+    set(0, 1); // BL quarter (0x496934)
   }
 }
 
@@ -369,7 +419,8 @@ export function createExplosion(
   team: number,
   ownerId: number,
   level: number,
-  map: TileMap
+  map: TileMap,
+  originOverride?: { x: number; y: number }
 ): ExplosionEntity {
   const lvl = Math.max(0, Math.min(3, level));
   const power = 250 + lvl * 25;
@@ -378,10 +429,9 @@ export function createExplosion(
   const tileGrid = new Int16Array(8 * 8);
   const shapes = new Int8Array(8 * 8).fill(-1);
 
-  const centerTileX = Math.floor(cx / TILE_SIZE);
-  const centerTileY = Math.floor(cy / TILE_SIZE);
-  const originTileX = centerTileX - 4;
-  const originTileY = centerTileY - 4;
+  // Exact 0x493aef / 0x49a390: originTile = Trunc(spriteTopLeft / 16 - 3), where spriteTopLeft = center - 8
+  const originTileX = originOverride ? originOverride.x : Math.trunc((cx - 8) / TILE_SIZE - 3);
+  const originTileY = originOverride ? originOverride.y : Math.trunc((cy - 8) / TILE_SIZE - 3);
 
   // Build 16x16 binary half-tile wall bitmap
   const wallBits = new Uint8Array(16 * 16);
@@ -392,34 +442,65 @@ export function createExplosion(
     }
   }
 
-  // Exact center (7.5, 7.5) in 16x16 half-tile coordinates (0x496b50)
-  const cSubX = 7.5;
-  const cSubY = 7.5;
-
+  // Exact 2-pass axis-sweep raycast from 0x496975..0x496b53 (stepping outward symmetrically from 7.5 in all 4 quadrants)
   for (let sy = 0; sy < 16; sy++) {
     for (let sx = 0; sx < 16; sx++) {
-      const dx = sx + 0.5 - cSubX;
-      const dy = sy + 0.5 - cSubY;
+      const dx = sx - 7.5;
+      const dy = sy - 7.5;
       const dist = Math.hypot(dx, dy);
-      const raw = Math.trunc(power - falloff * dist);
+      const raw = Math.round(power - falloff * dist);
       if (raw <= 0) continue;
 
-      // Exact DDA line-of-sight occlusion: ANY solid wall strictly between center and (sx, sy) completely blocks blast
       let blocked = false;
-      const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
-      if (steps > 0) {
-        const stepCount = Math.ceil(steps);
-        for (let s = 1; s < stepCount; s++) {
-          const ix = Math.floor(cSubX + (dx * s) / stepCount);
-          const iy = Math.floor(cSubY + (dy * s) / stepCount);
-          if (ix === sx && iy === sy) continue;
-          if (ix < 0 || ix >= 16 || iy < 0 || iy >= 16) {
+      const slope = dy / dx;
+      const yBias = sy > 7 ? 1 : 0;
+      const xBias = sx > 7 ? 1 : 0;
+
+      // Pass 1: step X outward from center (8..sx-1 or 7..sx+1)
+      if (sx > 7) {
+        let curY = 7.5;
+        for (let ix = 8; ix < sx; ix++) {
+          curY += slope;
+          const iy = Math.trunc(curY) + yBias;
+          if (iy < 0 || iy >= 16 || wallBits[iy * 16 + ix] === 1) {
             blocked = true;
             break;
           }
-          if (wallBits[iy * 16 + ix] === 1) {
+        }
+      } else {
+        let curY = 7.5;
+        for (let ix = 7; ix > sx; ix--) {
+          curY -= slope;
+          const iy = Math.trunc(curY) + yBias;
+          if (iy < 0 || iy >= 16 || wallBits[iy * 16 + ix] === 1) {
             blocked = true;
             break;
+          }
+        }
+      }
+
+      // Pass 2: step Y outward from center (8..sy-1 or 7..sy+1)
+      if (!blocked) {
+        const invSlope = 1.0 / slope;
+        if (sy > 7) {
+          let curX = 7.5;
+          for (let iy = 8; iy < sy; iy++) {
+            curX += invSlope;
+            const ix = Math.trunc(curX) + xBias;
+            if (ix < 0 || ix >= 16 || wallBits[iy * 16 + ix] === 1) {
+              blocked = true;
+              break;
+            }
+          }
+        } else {
+          let curX = 7.5;
+          for (let iy = 7; iy > sy; iy--) {
+            curX -= invSlope;
+            const ix = Math.trunc(curX) + xBias;
+            if (ix < 0 || ix >= 16 || wallBits[iy * 16 + ix] === 1) {
+              blocked = true;
+              break;
+            }
           }
         }
       }
@@ -430,14 +511,15 @@ export function createExplosion(
     }
   }
 
-  // Compute 8x8 tile summed intensity & visual shapes (wall destruction runs at 150ms in 0x497000)
+  // Exact 0x496b67..0x496bef: normalized max subcell intensity in [0..1000] & visual shapes
   for (let tyOff = 0; tyOff < 8; tyOff++) {
     for (let txOff = 0; txOff < 8; txOff++) {
       const s00 = grid[(tyOff * 2) * 16 + (txOff * 2)];
       const s10 = grid[(tyOff * 2) * 16 + (txOff * 2 + 1)];
       const s01 = grid[(tyOff * 2 + 1) * 16 + (txOff * 2)];
       const s11 = grid[(tyOff * 2 + 1) * 16 + (txOff * 2 + 1)];
-      tileGrid[tyOff * 8 + txOff] = s00 + s10 + s01 + s11;
+      const maxSub = Math.max(s00, s10, s01, s11);
+      tileGrid[tyOff * 8 + txOff] = maxSub > 0 ? Math.trunc((maxSub * 1000) / power) : 0;
 
       const mask =
         (s00 > 0 ? 1 : 0) |
@@ -528,6 +610,15 @@ export function getExplosionTileIntensity(exp: ExplosionEntity, tx: number, ty: 
   return exp.tileGrid[oy * 8 + ox];
 }
 
+/** Exact expanding wavefront frame index from 0x497258: Trunc(tileGrid / 250 + (150 - remMs) / 20) */
+export function getExplosionTileFrame(exp: ExplosionEntity, txOff: number, tyOff: number): number {
+  if (txOff < 0 || txOff >= 8 || tyOff < 0 || tyOff >= 8) return -1;
+  const ti = exp.tileGrid[tyOff * 8 + txOff];
+  if (ti <= 0) return -1;
+  const remMs = exp.durationMs - exp.ageMs;
+  return Math.trunc(ti / 250 + (150 - remMs) / 20);
+}
+
 export interface FireEntity {
   id: number;
   tileX: number;
@@ -554,7 +645,7 @@ export interface MineEntity {
   ownerId: number;
   level: number;      // 0..3
   life: number;       // 3
-  armMs: number;      // 300ms arming delay (AnimPos==3 at 0.01/ms)
+  armMs: number;      // 250ms arming delay (Round(AnimPos)==3 at 0.01/ms, 0x49a3f4)
   alpha: number;      // 0..1 (stealth visibility)
   animPhase: number;
   dead: boolean;
@@ -569,11 +660,15 @@ export interface FlyingTankEntity {
   vx: number;
   vy: number;
   vz: number;
-  angleDeg: number;
+  angle256: number;           // Exact 256-step angle units (0x49a842)
+  spin256PerSec: number;      // +/- mineLevel * 200 (0x491c99)
+  spinAccel256PerSec2: number;// +/- -55 (0x491cb4)
+  angleDeg: number;           // Derived degrees for renderer
   spinDegPerSec: number;
   mineLevel: number;
   attackerTeam: number;
   attackerId: number;
+  wasDead: boolean;           // Burning wreck if killed by LV2/LV3 pre-launch damage (0x49a649)
   dead: boolean;
 }
 
