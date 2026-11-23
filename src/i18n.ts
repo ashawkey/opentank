@@ -7,8 +7,7 @@ export interface Translations {
 
   // Start Menu
   menuContinue: string;
-  menu1P: string;
-  menu2P: string;
+  menuLocal: string;
   menuOnline: string;
   menuLoad: string;
   menuStages: string;
@@ -72,12 +71,46 @@ export interface Translations {
   btnExport: string;
   btnImport: string;
 
-  // Stage Select
+  // Stage Select / Battles
   stageSelectTitle: string;
   stagePackOfficial: string;
   stageMapNum: (n: number) => string;
   btnLoadDat: string;
   btnRandomStage: string;
+
+  // Battles & Save Creation
+  battlesTitle: string;
+  battleOfficialName: string;
+  battleOfficialDesc: string;
+  battleMtName: string;
+  battleMtDesc: string;
+  battleRandomName: string;
+  battleRandomDesc: string;
+  battleSourceBuiltin: string;
+  battleSourceCustom: string;
+  battleEndlessTag: string;
+  battleStageCount: (n: number) => string;
+  btnImportBattle: string;
+  btnNewSlot: string;
+  newGameTitle: string;
+  newGameBattleLabel: string;
+  newGameSlotLabel: string;
+  newGameSlotAutoOnly: string;
+  newGameSlotOverwrite: (label: string) => string;
+  newGamePlayersLabel: string;
+  newGame1P: string;
+  newGame2P: string;
+  btnStartBattle: string;
+  stageProgressHint: string;
+  stageEndlessHint: string;
+  stageLocked: string;
+  stageUnlocked: string;
+  stageCurrent: string;
+  slotUnlocked: (unlocked: number, total: number) => string;
+  battleMissing: string;
+  importBattlePrompt: string;
+  importBattleInvalid: string;
+  onlineBattleLabel: string;
 
   // Help
   helpTitle: string;
@@ -148,11 +181,10 @@ export const I18N: Record<Lang, Translations> = {
     loadingText: 'Loading...',
 
     menuContinue: 'Continue',
-    menu1P: '1P Start',
-    menu2P: '2P Co-op',
+    menuLocal: 'Local Game',
     menuOnline: 'Online Co-op',
     menuLoad: 'Load Game',
-    menuStages: 'Stage Select',
+    menuStages: 'Battles',
     menuHiscore: 'High Scores',
     menuHelp: 'Help',
     menuSettings: 'Settings',
@@ -209,11 +241,44 @@ export const I18N: Record<Lang, Translations> = {
     btnExport: 'Export',
     btnImport: 'Import',
 
-    stageSelectTitle: 'Stage Select',
+    stageSelectTitle: 'Battles',
     stagePackOfficial: 'Official',
-    stageMapNum: (n) => `Map ${n}`,
-    btnLoadDat: 'Load Stage.dat',
+    stageMapNum: (n) => `Stage ${n}`,
+    btnLoadDat: 'Import .dat',
     btnRandomStage: 'Random Stage',
+
+    battlesTitle: 'Battles',
+    battleOfficialName: 'Official Campaign',
+    battleOfficialDesc: 'Classic 51-level campaign from Battle Tank v1.2.2.',
+    battleMtName: 'MT Map Pack',
+    battleMtDesc: 'Challenging 5-level MT custom map pack.',
+    battleRandomName: 'Endless Random',
+    battleRandomDesc: 'Infinite procedurally generated battlefields.',
+    battleSourceBuiltin: 'Built-in',
+    battleSourceCustom: 'Custom',
+    battleEndlessTag: 'Endless',
+    battleStageCount: (n) => `${n} Stages`,
+    btnImportBattle: 'Import .dat',
+    btnNewSlot: 'New',
+    newGameTitle: 'New Battle',
+    newGameBattleLabel: 'Battle',
+    newGameSlotLabel: 'Save Slot',
+    newGameSlotAutoOnly: 'Auto-Save Only',
+    newGameSlotOverwrite: (label) => `${label} (Overwrite)`,
+    newGamePlayersLabel: 'Players',
+    newGame1P: '1P Solo',
+    newGame2P: '2P Co-op',
+    btnStartBattle: 'Start Battle',
+    stageProgressHint: 'Levels unlock one-by-one as you clear them in game.',
+    stageEndlessHint: 'Generates an endless sequence of randomized maps.',
+    stageLocked: 'Locked',
+    stageUnlocked: 'Unlocked',
+    stageCurrent: 'Current',
+    slotUnlocked: (u, t) => `${u}/${t}`,
+    battleMissing: 'Missing Battle',
+    importBattlePrompt: 'Enter a name for this custom battle:',
+    importBattleInvalid: 'Invalid Stage.dat file (no stages found).',
+    onlineBattleLabel: 'Battle',
 
     helpTitle: 'Help',
     helpTabItems: 'Items',
@@ -280,11 +345,10 @@ export const I18N: Record<Lang, Translations> = {
     loadingText: '正在加载...',
 
     menuContinue: '继续游戏',
-    menu1P: '单人游戏',
-    menu2P: '双人合作',
+    menuLocal: '本地游戏',
     menuOnline: '在线联机',
     menuLoad: '读取存档',
-    menuStages: '选择关卡',
+    menuStages: '战役列表',
     menuHiscore: '高分榜',
     menuHelp: '游戏帮助',
     menuSettings: '游戏设置',
@@ -341,11 +405,44 @@ export const I18N: Record<Lang, Translations> = {
     btnExport: '导出存档',
     btnImport: '导入存档',
 
-    stageSelectTitle: '选择关卡',
-    stagePackOfficial: '官方关卡',
-    stageMapNum: (n) => `地图 ${n}`,
-    btnLoadDat: '加载 Stage.dat',
+    stageSelectTitle: '战役管理',
+    stagePackOfficial: '官方战役',
+    stageMapNum: (n) => `第 ${n} 关`,
+    btnLoadDat: '导入 .dat',
     btnRandomStage: '随机关卡',
+
+    battlesTitle: '战役管理',
+    battleOfficialName: '官方战役',
+    battleOfficialDesc: '决战坦克 v1.2.2 经典 51 关官方战役。',
+    battleMtName: 'MT 地图包',
+    battleMtDesc: '高难度 5 关 MT 特色地图包。',
+    battleRandomName: '无尽随机',
+    battleRandomDesc: '无限程序化随机生成的战场。',
+    battleSourceBuiltin: '内置',
+    battleSourceCustom: '自定义',
+    battleEndlessTag: '无尽',
+    battleStageCount: (n) => `${n} 关`,
+    btnImportBattle: '导入 .dat',
+    btnNewSlot: '新建',
+    newGameTitle: '创建新战役',
+    newGameBattleLabel: '选择战役',
+    newGameSlotLabel: '绑定存档',
+    newGameSlotAutoOnly: '仅自动存档',
+    newGameSlotOverwrite: (label) => `${label} (覆盖)`,
+    newGamePlayersLabel: '游戏模式',
+    newGame1P: '单人模式',
+    newGame2P: '双人合作',
+    btnStartBattle: '开始战役',
+    stageProgressHint: '关卡将在游戏中逐关解锁（已禁用自由选关）。',
+    stageEndlessHint: '每次过关都会程序化生成新的随机战场。',
+    stageLocked: '未解锁',
+    stageUnlocked: '已解锁',
+    stageCurrent: '当前',
+    slotUnlocked: (u, t) => `${u}/${t}`,
+    battleMissing: '战役已删除',
+    importBattlePrompt: '请输入自定义战役名称：',
+    importBattleInvalid: '无效的 Stage.dat 文件（未找到关卡数据）。',
+    onlineBattleLabel: '联机战役',
 
     helpTitle: '游戏帮助',
     helpTabItems: '宝物说明',

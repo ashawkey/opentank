@@ -16,7 +16,7 @@ import { NetTransport } from './transport';
 export type SessionPhase = 'lobby' | 'playing' | 'disconnected';
 
 export interface LockstepCallbacks {
-  onPeerHello?: (peerName: string, stageCount: number) => void;
+  onPeerHello?: (peerName: string, stageCount: number, battleId?: string) => void;
   onLobbyConfig?: (config: OnlineLobbyConfig) => void;
   onMatchStarted?: (config: OnlineMatchConfig) => void;
   onPauseChanged?: (pausedBy: 1 | 2 | null) => void;
@@ -93,6 +93,7 @@ export class LockstepSession {
       protocolVersion: PROTOCOL_VERSION,
       name: this.localName,
       stageCount: this.engine.stages.length,
+      battleId: this.engine.battleId,
     });
   }
 
@@ -207,7 +208,7 @@ export class LockstepSession {
       case 'hello':
         this.peerName = msg.name || this.peerName;
         this.peerStageCount = msg.stageCount;
-        this.callbacks.onPeerHello?.(this.peerName, msg.stageCount);
+        this.callbacks.onPeerHello?.(this.peerName, msg.stageCount, msg.battleId);
         break;
       case 'lobby_config':
         this.inputDelayTicks = Math.max(1, Math.min(8, msg.config.inputDelayTicks));

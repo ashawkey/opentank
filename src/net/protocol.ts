@@ -4,6 +4,7 @@ export const PROTOCOL_VERSION = 1;
 export const MAX_REDUNDANT_INPUTS = 8;
 
 export interface OnlineLobbyConfig {
+  battleId?: string;
   difficulty: number;
   credits: number;
   gameSpeed: number;
@@ -15,7 +16,7 @@ export interface OnlineLobbyConfig {
 }
 
 export type ControlMessage =
-  | { type: 'hello'; protocolVersion: number; name: string; stageCount: number }
+  | { type: 'hello'; protocolVersion: number; name: string; stageCount: number; battleId?: string }
   | { type: 'lobby_config'; config: OnlineLobbyConfig }
   | { type: 'start_match'; config: OnlineMatchConfig; inputDelayTicks: number; saveSlot?: SaveSlotData }
   | { type: 'pause'; byPlayer: 1 | 2 }

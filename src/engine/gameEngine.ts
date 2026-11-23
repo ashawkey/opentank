@@ -36,6 +36,12 @@ import {
   isStageExcluded,
   scaleStageEnemies,
 } from '../data/stageLoader';
+import {
+  BattleDefinition,
+  BattleMode,
+  OFFICIAL_BATTLE_ID,
+  detectHasSplashRecord,
+} from '../data/battleManager';
 import { DelphiRng } from './rng';
 import { TileMap, isGrass, isIce, isSolidWall, isWater } from './tileMap';
 import {
@@ -183,16 +189,21 @@ export interface StageScoreSummary {
 
 export interface SaveSlotData {
   savedAt: string;
+  battleId?: string;
+  battleName?: string;
   stageIndex: number;
   stageNumber: number;
+  unlockedStages?: number[];
   difficulty: number;
   creditsLeft: number;
   twoPlayerMode: boolean;
+  randomStages?: boolean;
   players: [PlayerProfile, PlayerProfile];
 }
 
 export interface OnlineMatchConfig {
   seed: number;
+  battleId?: string;
   difficulty: number;
   credits: number;
   gameSpeed: number;
@@ -216,6 +227,11 @@ export class GameEngine {
   options: GameOptions = { ...DEFAULT_OPTIONS };
   stages: StageData[] = [];
   currentStage: StageData | null = null;
+  battleId = OFFICIAL_BATTLE_ID;
+  battleMode: BattleMode = 'campaign';
+  hasSplashRecord = true;
+  splashStageFallback: StageData | null = null;
+  unlockedStages = new Set<number>();
 
   state: GameScreenState = 'title';
   titleSelection = 0; // 0=1P, 1=2P, 2=Hiscore
@@ -279,6 +295,8 @@ export class GameEngine {
 
   constructor(stages: StageData[], callbacks: EngineCallbacks = {}, seed?: number) {
     this.stages = stages;
+    this.hasSplashRecord = detectHasSplashRecord(stages);
+    this.splashStageFallback = stages.length > 0 ? stages[0] : null;
     this.callbacks = callbacks;
     if (seed !== undefined) this.rng.setSeed(seed);
     this.players = [
@@ -422,15 +440,35 @@ export class GameEngine {
     p.powerLvl = Math.max(p.powerLvl, mem.powerLvl);
   }
 
+  /** Switch active battle definition (campaign, MT pack, custom MapEditor pack, random/roguelike) */
+  setBattle(battle: BattleDefinition): void {
+    this.battleId = battle.id;
+    this.battleMode = battle.mode;
+    this.hasSplashRecord = battle.hasSplashRecord;
+    this.stages = battle.stages;
+    this.options.randomStages = battle.mode === 'random' || battle.mode === 'roguelike';
+  }
+
+  getFirstPlayableStageIndex(): number {
+    return this.hasSplashRecord && this.stages.length > 1 ? 1 : 0;
+  }
+
+  isStageUnlocked(recordIndex: number): boolean {
+    return this.unlockedStages.has(recordIndex);
+  }
+
   startNewGame(twoPlayers: boolean, startStageRecord?: number, startingPlayer: 1 | 2 = 1): void {
     this.twoPlayerMode = twoPlayers;
     this.difficulty = Math.max(0, Math.min(5, this.options.difficulty));
     this.creditsLeft = this.options.credits;
-    // Stage.dat Record 0 is Splash Stage (demo); campaign stages start at Record 1 (0x4ca4b8)!
-    const minRec = this.stages.length > 1 ? 1 : 0;
+    // Stage.dat Record 0 is Splash Stage (demo) when hasSplashRecord is true; otherwise campaign starts at Record 0!
+    const minRec = this.getFirstPlayableStageIndex();
     const requested = startStageRecord ?? Math.max(minRec, this.options.startStage);
-    this.stageIndex = Math.max(minRec, Math.min(Math.max(0, this.stages.length - 1), requested));
+    this.stageIndex = this.stages.length > 0
+      ? Math.max(minRec, Math.min(this.stages.length - 1, requested))
+      : 0;
     this.stageNumber = 1;
+    this.unlockedStages.clear();
     this.paused = false;
     this.hasActiveRun = true;
 
@@ -574,7 +612,10 @@ export class GameEngine {
     this.clearEntities();
     this.stageScore = null;
     this.difficulty = 2; // 0x4c98ba: mov dx, 2
-    const splashStage = this.stages.length > 0 ? this.stages[0] : generateRandomStage(0, this.rng);
+    const splashStage =
+      (this.hasSplashRecord && this.stages.length > 0 ? this.stages[0] : null) ??
+      this.splashStageFallback ??
+      (this.stages.length > 0 ? this.stages[0] : generateRandomStage(0, this.rng));
     this.currentStage = splashStage;
     this.map.loadStage(splashStage, this.rng);
     this.flag = this.createFreshFlag();
@@ -603,8 +644,10 @@ export class GameEngine {
     if (!hasAlivePlayer && this.creditsLeft <= 0) {
       this.hasActiveRun = false;
       this.stageNumber = 1;
-      const minRec = this.stages.length > 1 ? 1 : 0;
-      this.stageIndex = Math.max(minRec, Math.min(Math.max(0, this.stages.length - 1), this.options.startStage));
+      const minRec = this.getFirstPlayableStageIndex();
+      this.stageIndex = this.stages.length > 0
+        ? Math.max(minRec, Math.min(this.stages.length - 1, this.options.startStage))
+        : 0;
     }
     this.setState('title');
   }
@@ -681,13 +724,18 @@ export class GameEngine {
     this.stageEndDelayMs = 0;
 
     let stage: StageData;
-    const isRandomStage = forceRandom || this.options.randomStages || this.stages.length === 0;
+    const isRandomStage =
+      forceRandom ||
+      this.battleMode === 'random' ||
+      this.battleMode === 'roguelike' ||
+      this.options.randomStages ||
+      this.stages.length === 0;
     if (isRandomStage) {
       stage = generateRandomStage(this.stageNumber, this.rng);
     } else {
       // Advance past difficulty-excluded stages (0x4caa01..0x4caa61)
-      // Record 0 is Splash Stage (demo), so playable campaign records are 1..stages.length-1
-      const minRec = this.stages.length > 1 ? 1 : 0;
+      // When hasSplashRecord is true (Official Stage.dat), Record 0 is Splash Stage (demo), so playable records are 1..N-1.
+      const minRec = this.getFirstPlayableStageIndex();
       if (this.stageIndex < minRec) this.stageIndex = minRec;
       let attempts = this.stages.length;
       while (attempts > 0) {
@@ -701,7 +749,9 @@ export class GameEngine {
         this.stageIndex++;
         attempts--;
       }
-      stage = this.stages[this.stageIndex % this.stages.length];
+      this.stageIndex = this.stageIndex % this.stages.length;
+      stage = this.stages[this.stageIndex];
+      this.unlockedStages.add(this.stageIndex);
     }
 
     this.currentStage = stage;
@@ -3173,18 +3223,22 @@ export class GameEngine {
     this.highScores = this.highScores.slice(0, 10);
   }
 
-  exportSaveSlot(): SaveSlotData {
+  exportSaveSlot(battleName?: string): SaveSlotData {
     // Sync active tanks (including airborne players) into profiles first
     this.forEachActiveTank((t) => {
       if (t.isPlayer) this.syncProfileFromTank(t);
     });
     return {
       savedAt: new Date().toLocaleString(),
+      battleId: this.battleId,
+      battleName,
       stageIndex: this.stageIndex,
       stageNumber: this.stageNumber,
+      unlockedStages: Array.from(this.unlockedStages).sort((a, b) => a - b),
       difficulty: this.difficulty,
       creditsLeft: this.creditsLeft,
       twoPlayerMode: this.twoPlayerMode,
+      randomStages: this.battleMode === 'random' || this.battleMode === 'roguelike' || this.options.randomStages,
       players: [
         JSON.parse(JSON.stringify(this.players[0])),
         JSON.parse(JSON.stringify(this.players[1])),
@@ -3193,11 +3247,18 @@ export class GameEngine {
   }
 
   loadSaveSlot(slot: SaveSlotData): void {
+    this.battleId = slot.battleId ?? OFFICIAL_BATTLE_ID;
     this.stageIndex = slot.stageIndex;
     this.stageNumber = slot.stageNumber;
+    this.unlockedStages = new Set<number>(
+      Array.isArray(slot.unlockedStages) && slot.unlockedStages.length > 0
+        ? slot.unlockedStages
+        : [slot.stageIndex]
+    );
     this.difficulty = slot.difficulty;
     this.creditsLeft = slot.creditsLeft;
     this.twoPlayerMode = slot.twoPlayerMode;
+    this.options.randomStages = Boolean(slot.randomStages || this.battleMode === 'random' || this.battleMode === 'roguelike');
     this.hasActiveRun = true;
     this.players = [
       JSON.parse(JSON.stringify(slot.players[0])),

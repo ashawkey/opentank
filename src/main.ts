@@ -1,4 +1,11 @@
-import { StageData, parseStageDat } from './data/stageLoader';
+import {
+  BattleDefinition,
+  BattleManager,
+  OFFICIAL_BATTLE_ID,
+  PersistedCustomBattle,
+  STORAGE_CUSTOM_BATTLES,
+  createBattleProvider,
+} from './data/battleManager';
 import {
   DEFAULT_OPTIONS,
   GameEngine,
@@ -73,17 +80,32 @@ async function bootstrap(): Promise<void> {
   await sound.preload(manifest.audio);
 
   setProgress(92, tr().loadingText);
-  let stages: StageData[] = [];
-  let customPackName: string | null = null;
-  try {
-    const resp = await fetch('/assets/data/Stage.dat');
-    if (resp.ok) {
-      const ab = await resp.arrayBuffer();
-      stages = parseStageDat(ab);
-    }
-  } catch (err) {
-    console.error('Failed to load Stage.dat', err);
-  }
+  const battleManager = new BattleManager();
+  await battleManager.loadBuiltInBattles();
+  battleManager.loadCustomBattlesFromList(
+    loadJson<PersistedCustomBattle[]>(STORAGE_CUSTOM_BATTLES, [])
+  );
+
+  const getBattleName = (battle: BattleDefinition): string => {
+    const t = tr();
+    return battle.nameKey ? t[battle.nameKey] : battle.name;
+  };
+
+  const getBattleNameById = (battleId?: string, fallback?: string): string => {
+    const id = battleId || OFFICIAL_BATTLE_ID;
+    const def = battleManager.getBattle(id);
+    if (def) return getBattleName(def);
+    return fallback || tr().battleMissing;
+  };
+
+  const getBattleDesc = (battle: BattleDefinition): string => {
+    const t = tr();
+    if (battle.descriptionKey) return t[battle.descriptionKey];
+    if (battle.description) return battle.description;
+    return battle.mode === 'random' || battle.mode === 'roguelike'
+      ? t.stageEndlessHint
+      : t.battleStageCount(battle.stageCount);
+  };
 
   const savedOpts: GameOptions = { ...DEFAULT_OPTIONS, ...loadJson<Partial<GameOptions>>(STORAGE_OPTIONS, {}) };
   const savedScores = loadJson<HighScoreEntry[]>(STORAGE_HISCORE, []);
@@ -94,6 +116,8 @@ async function bootstrap(): Promise<void> {
   );
   let autoSaveSlot: SaveSlotData | null = loadJson<SaveSlotData | null>(STORAGE_AUTOSAVE, null);
   let onlineAutoSave: SaveSlotData | null = loadJson<SaveSlotData | null>(STORAGE_ONLINE_AUTOSAVE, null);
+  let activeManualSlotIdx: number | null = null;
+  let inspectedBattleId: string = OFFICIAL_BATTLE_ID;
 
   const input = new InputManager();
   const renderer = new Renderer(canvas, assets);
@@ -106,9 +130,10 @@ async function bootstrap(): Promise<void> {
   const modalOptions = document.getElementById('modal-options') as HTMLElement;
   const modalHelp = document.getElementById('modal-help') as HTMLElement;
   const modalSaveLoad = document.getElementById('modal-saveload') as HTMLElement;
+  const modalNewGame = document.getElementById('modal-new-game') as HTMLElement;
   const modalStage = document.getElementById('modal-stage') as HTMLElement;
   const modalOnline = document.getElementById('modal-online') as HTMLElement;
-  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalStage, modalOnline];
+  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalNewGame, modalStage, modalOnline];
 
   let pauseMenuOpen = false;
   let wasPausedBeforeModal = false;
@@ -125,19 +150,25 @@ async function bootstrap(): Promise<void> {
 
   const anyModalOpen = () => allModals.some((m) => !m.classList.contains('hidden'));
 
-  const engine = new GameEngine(stages, {
+  const defaultBattle = battleManager.getDefaultBattle();
+  const engine = new GameEngine(defaultBattle.stages, {
     onPlaySfx: (name) => sound.play(name),
     onStateChange: (state) => {
       if (state === 'hiscore' && !isOnlinePlaying()) {
         saveJson(STORAGE_HISCORE, engine.highScores);
       }
       if (state === 'stage_intro' && engine.hasActiveRun) {
+        const snap = engine.exportSaveSlot(getBattleNameById(engine.battleId));
         if (isOnlinePlaying()) {
-          onlineAutoSave = engine.exportSaveSlot();
+          onlineAutoSave = snap;
           saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
         } else {
-          autoSaveSlot = engine.exportSaveSlot();
+          autoSaveSlot = snap;
           saveJson(STORAGE_AUTOSAVE, autoSaveSlot);
+          if (activeManualSlotIdx !== null && activeManualSlotIdx >= 0 && activeManualSlotIdx < MANUAL_SLOT_COUNT) {
+            saveSlots[activeManualSlotIdx] = snap;
+            saveJson(STORAGE_SAVES, saveSlots);
+          }
         }
       }
       if (engine.currentStage?.bgBitmap) void assets.ensureMapImage(engine.currentStage.bgBitmap);
@@ -146,10 +177,22 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  engine.options = savedOpts;
+  engine.setBattle(defaultBattle);
+  engine.splashStageFallback = battleManager.getOfficialSplashStage();
+  engine.options = { ...savedOpts, startStage: 1, randomStages: false };
   engine.highScores = savedScores;
   sound.setVolume(savedOpts.volume / 100);
   canvas.style.imageRendering = engine.options.crispScaling ? 'pixelated' : 'auto';
+
+  const loadSlotIntoEngine = (slot: SaveSlotData, manualIdx: number | null): boolean => {
+    const battleId = slot.battleId || OFFICIAL_BATTLE_ID;
+    const battle = battleManager.getBattle(battleId);
+    if (!battle) return false;
+    activeManualSlotIdx = manualIdx;
+    engine.setBattle(battle);
+    engine.loadSaveSlot(slot);
+    return true;
+  };
 
   const unlockOnce = () => {
     void sound.unlock();
@@ -164,7 +207,6 @@ async function bootstrap(): Promise<void> {
   const optDiff = document.getElementById('opt-difficulty') as HTMLSelectElement;
   const optCredits = document.getElementById('opt-credits') as HTMLSelectElement;
   const optSpeed = document.getElementById('opt-speed') as HTMLSelectElement;
-  const optStartStage = document.getElementById('opt-start-stage') as HTMLInputElement;
   const optP1Name = document.getElementById('opt-p1-name') as HTMLInputElement;
   const optP2Name = document.getElementById('opt-p2-name') as HTMLInputElement;
   const optShadow = document.getElementById('opt-shadow') as HTMLInputElement;
@@ -174,8 +216,13 @@ async function bootstrap(): Promise<void> {
   const optMute = document.getElementById('opt-mute') as HTMLInputElement;
   const optFriendly = document.getElementById('opt-friendly-fire') as HTMLInputElement;
   const optShowFps = document.getElementById('opt-show-fps') as HTMLInputElement;
-  const optRandom = document.getElementById('opt-random-stages') as HTMLInputElement;
   const optCrisp = document.getElementById('opt-crt-filter') as HTMLInputElement;
+
+  const newGameBattleSel = document.getElementById('new-game-battle') as HTMLSelectElement;
+  const newGameBattleDesc = document.getElementById('new-game-battle-desc') as HTMLElement;
+  const newGameSlotSel = document.getElementById('new-game-slot') as HTMLSelectElement;
+  const newGamePlayersSel = document.getElementById('new-game-players') as HTMLSelectElement;
+  const newGameDiffSel = document.getElementById('new-game-diff') as HTMLSelectElement;
 
   function applyLanguage(): void {
     const t = tr();
@@ -200,6 +247,13 @@ async function bootstrap(): Promise<void> {
     const lastCred = optCredits.options[optCredits.options.length - 1];
     if (lastCred) lastCred.textContent = t.creditsUnlimited;
 
+    // Update localized option labels inside New Game modal
+    Array.from(newGameDiffSel.options).forEach((o, i) => {
+      o.textContent = t.difficulties[i] ?? o.textContent;
+    });
+    if (newGamePlayersSel.options[0]) newGamePlayersSel.options[0].textContent = t.newGame1P;
+    if (newGamePlayersSel.options[1]) newGamePlayersSel.options[1].textContent = t.newGame2P;
+
     // Update localized labels inside Online Lobby selects & placeholders
     Array.from(onlineOptDiff.options).forEach((o, i) => {
       o.textContent = t.difficulties[i] ?? o.textContent;
@@ -216,7 +270,8 @@ async function bootstrap(): Promise<void> {
     refreshStartMenuContent();
     if (pauseMenuOpen) refreshPauseMenuContent();
     if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
-    if (!modalStage.classList.contains('hidden')) renderStageGrid();
+    if (!modalNewGame.classList.contains('hidden')) populateNewGameModal();
+    if (!modalStage.classList.contains('hidden')) renderBattlesModal();
   }
 
   // ---------- Start Menu & Pause Menu State ----------
@@ -244,10 +299,12 @@ async function bootstrap(): Promise<void> {
     const t = tr();
     if (engine.canContinueFromTitle()) {
       menuBtnContinue.classList.remove('hidden');
-      continueMeta.textContent = `(${t.slotStage(engine.stageNumber)})`;
-    } else if (autoSaveSlot) {
+      const bName = getBattleNameById(engine.battleId);
+      continueMeta.textContent = `(${bName} · ${t.slotStage(engine.stageNumber)})`;
+    } else if (autoSaveSlot && battleManager.getBattle(autoSaveSlot.battleId || OFFICIAL_BATTLE_ID)) {
       menuBtnContinue.classList.remove('hidden');
-      continueMeta.textContent = `(${t.slotStage(autoSaveSlot.stageNumber)})`;
+      const bName = getBattleNameById(autoSaveSlot.battleId, autoSaveSlot.battleName);
+      continueMeta.textContent = `(${bName} · ${t.slotStage(autoSaveSlot.stageNumber)})`;
     } else {
       menuBtnContinue.classList.add('hidden');
     }
@@ -258,7 +315,8 @@ async function bootstrap(): Promise<void> {
     const t = tr();
     const info = document.getElementById('pause-stage-info') as HTMLElement;
     const diffName = t.difficulties[engine.difficulty] ?? '';
-    info.textContent = `${t.slotStage(engine.stageNumber)} · ${diffName}`;
+    const bName = getBattleNameById(engine.battleId);
+    info.textContent = `${bName} · ${t.slotStage(engine.stageNumber)} · ${diffName}`;
 
     // In online mode, Save is allowed (Load is disabled in-match); Restart Stage is Host-only
     const online = isOnlinePlaying();
@@ -376,7 +434,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // ---------- Start Menu Actions ----------
-  function executeStartMenuAction(action: string): void {
+  function executeStartMenuAction(action: string, twoPlayers = false): void {
     void sound.unlock();
     sound.play('Select');
     switch (action) {
@@ -384,20 +442,13 @@ async function bootstrap(): Promise<void> {
         if (engine.canContinueFromTitle()) {
           engine.startOrContinueFromTitle(1);
         } else if (autoSaveSlot) {
-          engine.loadSaveSlot(autoSaveSlot);
+          loadSlotIntoEngine(autoSaveSlot, null);
         }
         syncOverlaysWithEngineState();
         canvas.focus();
         break;
-      case 'start-1p':
-        engine.startNewGame(false);
-        syncOverlaysWithEngineState();
-        canvas.focus();
-        break;
-      case 'start-2p':
-        engine.startNewGame(true);
-        syncOverlaysWithEngineState();
-        canvas.focus();
+      case 'start-local':
+        openNewGameModal(twoPlayers);
         break;
       case 'open-online':
         openOnlineModal();
@@ -407,7 +458,7 @@ async function bootstrap(): Promise<void> {
         openModal(modalSaveLoad);
         break;
       case 'open-stages':
-        renderStageGrid();
+        renderBattlesModal();
         openModal(modalStage);
         break;
       case 'show-hiscore':
@@ -510,8 +561,6 @@ async function bootstrap(): Promise<void> {
     optDiff.value = String(o.difficulty);
     optCredits.value = String(o.credits);
     optSpeed.value = String(o.gameSpeed);
-    optStartStage.max = String(Math.max(1, engine.stages.length));
-    optStartStage.value = String(o.startStage);
     optP1Name.value = o.p1Name;
     optP2Name.value = o.p2Name;
     optShadow.value = String(o.shadowAlpha);
@@ -521,7 +570,6 @@ async function bootstrap(): Promise<void> {
     optMute.checked = sound.muted;
     optFriendly.checked = o.friendlyFire;
     optShowFps.checked = o.showFps;
-    optRandom.checked = o.randomStages;
     optCrisp.checked = o.crispScaling;
   };
 
@@ -558,14 +606,14 @@ async function bootstrap(): Promise<void> {
       difficulty: Number(optDiff.value),
       credits: Number(optCredits.value),
       gameSpeed: Number(optSpeed.value),
-      startStage: Math.max(1, Math.min(Math.max(1, engine.stages.length), Number(optStartStage.value) || 1)),
+      startStage: 1,
       p1Name: optP1Name.value.trim() || 'Player 1',
       p2Name: optP2Name.value.trim() || 'Player 2',
       shadowAlpha: Number(optShadow.value),
       volume: Number(optVolume.value),
       friendlyFire: optFriendly.checked,
       showFps: optShowFps.checked,
-      randomStages: optRandom.checked,
+      randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
       crispScaling: optCrisp.checked,
     };
     sound.setVolume(engine.options.volume / 100);
@@ -619,7 +667,8 @@ async function bootstrap(): Promise<void> {
     isAuto: boolean,
     onSave?: () => void,
     onLoad?: () => void,
-    onDelete?: () => void
+    onDelete?: () => void,
+    onNew?: () => void
   ): HTMLElement => {
     const t = tr();
     const row = document.createElement('div');
@@ -636,11 +685,25 @@ async function bootstrap(): Promise<void> {
     nameSpan.textContent = label;
     head.append(nameSpan);
 
+    let battleAvailable = true;
     if (slot) {
+      const battleId = slot.battleId || OFFICIAL_BATTLE_ID;
+      const battleDef = battleManager.getBattle(battleId);
+      battleAvailable = Boolean(battleDef);
+
+      const battleBadge = document.createElement('span');
+      battleBadge.className = `slot-battle-tag${battleAvailable ? '' : ' slot-battle-missing'}`;
+      battleBadge.textContent = getBattleNameById(battleId, slot.battleName);
+      head.append(battleBadge);
+
       const diffName = t.difficulties[slot.difficulty] ?? '';
       const titleSpan = document.createElement('span');
       titleSpan.className = 'slot-title';
-      titleSpan.textContent = `${t.slotStage(slot.stageNumber)} · ${diffName} · ${t.slotCredits(slot.creditsLeft)}`;
+      const unlockedCount = slot.unlockedStages?.length ?? 1;
+      const progressStr = battleDef && battleDef.mode === 'campaign' && battleDef.stageCount > 0
+        ? ` (${t.slotUnlocked(unlockedCount, battleDef.stageCount)})`
+        : '';
+      titleSpan.textContent = `${t.slotStage(slot.stageNumber)}${progressStr} · ${diffName} · ${t.slotCredits(slot.creditsLeft)}`;
       head.append(titleSpan);
 
       const meta = document.createElement('div');
@@ -662,6 +725,14 @@ async function bootstrap(): Promise<void> {
     const actions = document.createElement('div');
     actions.className = 'save-slot-actions';
 
+    if (onNew && !slot && !canCurrentlySave()) {
+      const newBtn = document.createElement('button');
+      newBtn.className = 'game-btn game-btn-gold';
+      newBtn.textContent = t.btnNewSlot;
+      newBtn.addEventListener('click', onNew);
+      actions.append(newBtn);
+    }
+
     if (onSave) {
       const saveBtn = document.createElement('button');
       saveBtn.className = 'game-btn';
@@ -675,7 +746,7 @@ async function bootstrap(): Promise<void> {
       const loadBtn = document.createElement('button');
       loadBtn.className = 'game-btn game-btn-gold';
       loadBtn.textContent = t.btnLoad;
-      loadBtn.disabled = !slot || isOnlinePlaying();
+      loadBtn.disabled = !slot || !battleAvailable || isOnlinePlaying();
       loadBtn.addEventListener('click', onLoad);
       actions.append(loadBtn);
     }
@@ -709,8 +780,9 @@ async function bootstrap(): Promise<void> {
           reopenPauseMenuAfterModal = false;
           pauseMenuOpen = false;
           renderer.hideCanvasPauseBanner = false;
-          engine.loadSaveSlot(autoSaveSlot);
-          closeAllModals();
+          if (loadSlotIntoEngine(autoSaveSlot, null)) {
+            closeAllModals();
+          }
         }
       )
     );
@@ -723,7 +795,8 @@ async function bootstrap(): Promise<void> {
           `${t.slotPrefix} ${i + 1}`,
           false,
           () => {
-            saveSlots[i] = engine.exportSaveSlot();
+            activeManualSlotIdx = i;
+            saveSlots[i] = engine.exportSaveSlot(getBattleNameById(engine.battleId));
             saveJson(STORAGE_SAVES, saveSlots);
             sound.play('Select');
             renderSaveSlots();
@@ -735,15 +808,21 @@ async function bootstrap(): Promise<void> {
             reopenPauseMenuAfterModal = false;
             pauseMenuOpen = false;
             renderer.hideCanvasPauseBanner = false;
-            engine.loadSaveSlot(slot);
-            closeAllModals();
+            if (loadSlotIntoEngine(slot, i)) {
+              closeAllModals();
+            }
           },
           () => {
             saveSlots[i] = null;
+            if (activeManualSlotIdx === i) activeManualSlotIdx = null;
             saveJson(STORAGE_SAVES, saveSlots);
             sound.play('Select');
             renderSaveSlots();
             refreshStartMenuContent();
+          },
+          () => {
+            sound.play('Select');
+            openNewGameModal(false, i);
           }
         )
       );
@@ -789,60 +868,232 @@ async function bootstrap(): Promise<void> {
     fileImportSaves.value = '';
   });
 
-  // ---------- Stage Select ----------
-  const renderStageGrid = () => {
-    const t = tr();
-    const playableCount = Math.max(0, engine.stages.length - 1);
-    const info = document.getElementById('stage-pack-info') as HTMLElement;
-    info.textContent = `(${customPackName ?? t.stagePackOfficial} · ${playableCount})`;
-    const grid = document.getElementById('stage-grid') as HTMLElement;
-    grid.innerHTML = '';
-    engine.stages.forEach((st, idx) => {
-      if (idx === 0 && engine.stages.length > 1) return;
-      const btn = document.createElement('button');
-      btn.className = 'stage-btn';
-      btn.innerHTML = `<span class="stage-num">${t.stageMapNum(idx)}</span><span class="stage-cap">${(st.caption || '-').replace(/\n/g, ' ')}</span>`;
-      btn.addEventListener('click', () => {
-        void sound.unlock();
-        engine.options.randomStages = false;
-        const allowedDiff = ((st.difficultyExcludeMask >> engine.options.difficulty) & 1) === 0
-          ? engine.options.difficulty
-          : [0, 1, 2, 3, 4, 5].find((d) => ((st.difficultyExcludeMask >> d) & 1) === 0) ?? engine.options.difficulty;
-        const prevDiff = engine.options.difficulty;
-        engine.options.difficulty = allowedDiff;
-        reopenPauseMenuAfterModal = false;
-        pauseMenuOpen = false;
-        renderer.hideCanvasPauseBanner = false;
-        engine.startNewGame(engine.twoPlayerMode, idx);
-        engine.options.difficulty = prevDiff;
-        closeAllModals();
-      });
-      grid.append(btn);
-    });
+  // ---------- New Battle / Create Save Slot Modal ----------
+  const updateNewGameBattleDesc = () => {
+    const battle = battleManager.getBattle(newGameBattleSel.value) ?? battleManager.getDefaultBattle();
+    newGameBattleDesc.textContent = getBattleDesc(battle);
   };
 
-  document.getElementById('btn-random-now')!.addEventListener('click', () => {
+  const populateNewGameModal = (preferredBattleId?: string, preferredSlot?: number | 'auto') => {
+    const t = tr();
+    const prevBattle = preferredBattleId ?? newGameBattleSel.value;
+    const prevSlot = preferredSlot !== undefined ? String(preferredSlot) : newGameSlotSel.value;
+
+    newGameBattleSel.innerHTML = '';
+    for (const b of battleManager.getAllBattles()) {
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      const tag = b.mode === 'random' || b.mode === 'roguelike'
+        ? t.battleEndlessTag
+        : t.battleStageCount(b.stageCount);
+      opt.textContent = `${getBattleName(b)} (${tag})`;
+      newGameBattleSel.append(opt);
+    }
+    if (Array.from(newGameBattleSel.options).some((o) => o.value === prevBattle)) {
+      newGameBattleSel.value = prevBattle;
+    } else {
+      newGameBattleSel.value = OFFICIAL_BATTLE_ID;
+    }
+
+    newGameSlotSel.innerHTML = '';
+    let firstEmptySlot: string | null = null;
+    for (let i = 0; i < MANUAL_SLOT_COUNT; i++) {
+      const opt = document.createElement('option');
+      opt.value = String(i);
+      const baseLabel = `${t.slotPrefix} ${i + 1}`;
+      if (saveSlots[i]) {
+        opt.textContent = t.newGameSlotOverwrite(`${baseLabel} · ${getBattleNameById(saveSlots[i]!.battleId, saveSlots[i]!.battleName)}`);
+      } else {
+        opt.textContent = `${baseLabel} (${t.slotEmpty})`;
+        if (firstEmptySlot === null) firstEmptySlot = String(i);
+      }
+      newGameSlotSel.append(opt);
+    }
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = t.newGameSlotAutoOnly;
+    newGameSlotSel.append(autoOpt);
+
+    if (preferredSlot !== undefined) {
+      newGameSlotSel.value = String(preferredSlot);
+    } else if (prevSlot && Array.from(newGameSlotSel.options).some((o) => o.value === prevSlot)) {
+      newGameSlotSel.value = prevSlot;
+    } else {
+      newGameSlotSel.value = firstEmptySlot ?? 'auto';
+    }
+
+    updateNewGameBattleDesc();
+  };
+
+  function openNewGameModal(twoPlayers: boolean, targetSlot?: number | 'auto'): void {
+    newGamePlayersSel.value = twoPlayers ? '2' : '1';
+    newGameDiffSel.value = String(engine.options.difficulty);
+    populateNewGameModal(engine.battleId, targetSlot);
+    openModal(modalNewGame);
+  }
+
+  newGameBattleSel.addEventListener('change', updateNewGameBattleDesc);
+
+  document.getElementById('btn-new-game-import')!.addEventListener('click', () => {
+    fileInput.click();
+  });
+
+  document.getElementById('btn-new-game-start')!.addEventListener('click', () => {
     void sound.unlock();
-    engine.options.randomStages = true;
+    sound.play('Select');
+    const battle = battleManager.getBattle(newGameBattleSel.value) ?? battleManager.getDefaultBattle();
+    const twoPlayers = newGamePlayersSel.value === '2';
+    const diff = Number(newGameDiffSel.value);
+    const slotVal = newGameSlotSel.value;
+
+    engine.options.difficulty = diff;
+    engine.options.startStage = battle.hasSplashRecord ? 1 : 0;
+    saveJson(STORAGE_OPTIONS, engine.options);
+
+    activeManualSlotIdx = slotVal === 'auto' ? null : Number(slotVal);
+    engine.setBattle(battle);
+
     reopenPauseMenuAfterModal = false;
     pauseMenuOpen = false;
     renderer.hideCanvasPauseBanner = false;
-    engine.startNewGame(engine.twoPlayerMode, 1);
+    engine.startNewGame(twoPlayers, battle.hasSplashRecord ? 1 : 0);
     closeAllModals();
   });
+
+  // ---------- Battles Manager & Read-Only Stage Progression ----------
+  const getUnlockedSetForBattle = (battleId: string): { unlocked: Set<number>; currentIdx: number | null } => {
+    const unlocked = new Set<number>();
+    let currentIdx: number | null = null;
+    if (engine.hasActiveRun && engine.battleId === battleId) {
+      for (const idx of engine.unlockedStages) unlocked.add(idx);
+      currentIdx = engine.stageIndex;
+    }
+    const checkSlot = (s: SaveSlotData | null) => {
+      if (!s || (s.battleId || OFFICIAL_BATTLE_ID) !== battleId) return;
+      if (Array.isArray(s.unlockedStages)) {
+        for (const idx of s.unlockedStages) unlocked.add(idx);
+      }
+      unlocked.add(s.stageIndex);
+    };
+    checkSlot(autoSaveSlot);
+    for (const s of saveSlots) checkSlot(s);
+    return { unlocked, currentIdx };
+  };
+
+  const renderBattlesModal = () => {
+    const t = tr();
+    const allBattles = battleManager.getAllBattles();
+    if (!battleManager.getBattle(inspectedBattleId)) {
+      inspectedBattleId = OFFICIAL_BATTLE_ID;
+    }
+    const selected = battleManager.getBattle(inspectedBattleId) ?? battleManager.getDefaultBattle();
+
+    const info = document.getElementById('stage-pack-info') as HTMLElement;
+    const countLabel = selected.mode === 'random' || selected.mode === 'roguelike'
+      ? t.battleEndlessTag
+      : t.battleStageCount(selected.stageCount);
+    info.textContent = `(${getBattleName(selected)} · ${countLabel})`;
+
+    const listEl = document.getElementById('battle-list') as HTMLElement;
+    listEl.innerHTML = '';
+    for (const b of allBattles) {
+      const card = document.createElement('div');
+      card.className = `battle-card${b.id === selected.id ? ' active' : ''}`;
+      card.addEventListener('click', () => {
+        sound.play('Select');
+        inspectedBattleId = b.id;
+        renderBattlesModal();
+      });
+
+      const head = document.createElement('div');
+      head.className = 'battle-card-head';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'battle-card-name';
+      nameEl.textContent = getBattleName(b);
+      head.append(nameEl);
+
+      if (b.source === 'custom') {
+        const delBtn = document.createElement('button');
+        delBtn.className = 'battle-card-del';
+        delBtn.textContent = t.btnDelete;
+        delBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          sound.play('Select');
+          battleManager.deleteCustomBattle(b.id);
+          saveJson(STORAGE_CUSTOM_BATTLES, battleManager.exportCustomBattlesForStorage());
+          if (inspectedBattleId === b.id) inspectedBattleId = OFFICIAL_BATTLE_ID;
+          renderBattlesModal();
+          if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
+        });
+        head.append(delBtn);
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'battle-card-meta';
+
+      const badge = document.createElement('span');
+      badge.className = `battle-badge${b.source === 'custom' ? ' battle-badge-custom' : ''}`;
+      badge.textContent = b.source === 'custom' ? t.battleSourceCustom : t.battleSourceBuiltin;
+      meta.append(badge);
+
+      const countSpan = document.createElement('span');
+      countSpan.textContent = b.mode === 'random' || b.mode === 'roguelike'
+        ? t.battleEndlessTag
+        : t.battleStageCount(b.stageCount);
+      meta.append(countSpan);
+
+      card.append(head, meta);
+      listEl.append(card);
+    }
+
+    const hintEl = document.getElementById('battle-detail-hint') as HTMLElement;
+    const grid = document.getElementById('stage-grid') as HTMLElement;
+    grid.innerHTML = '';
+
+    if (selected.mode === 'random' || selected.mode === 'roguelike') {
+      hintEl.textContent = t.stageEndlessHint;
+      return;
+    }
+
+    hintEl.textContent = t.stageProgressHint;
+    const provider = createBattleProvider(selected);
+    const playable = provider.getPlayableStages();
+    const { unlocked, currentIdx } = getUnlockedSetForBattle(selected.id);
+
+    for (const entry of playable) {
+      const isCurrent = currentIdx === entry.recordIndex;
+      const isUnlocked = unlocked.has(entry.recordIndex);
+      const cell = document.createElement('div');
+      cell.className = `stage-btn ${isCurrent ? 'stage-current' : isUnlocked ? 'stage-unlocked' : 'stage-locked'}`;
+      const statusIcon = isCurrent ? '▶' : isUnlocked ? '✓' : '🔒';
+      const cap = (entry.stage.caption || '-').replace(/\n/g, ' ');
+      cell.innerHTML = `<span class="stage-num"><span>${t.stageMapNum(entry.displayNum)}</span><span>${statusIcon}</span></span><span class="stage-cap">${isUnlocked ? cap : t.stageLocked}</span>`;
+      grid.append(cell);
+    }
+  };
 
   const fileInput = document.getElementById('file-stage-dat') as HTMLInputElement;
   document.getElementById('btn-load-dat')!.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    const parsed = parseStageDat(await file.arrayBuffer());
-    if (parsed.length > 0) {
-      engine.stages = parsed;
-      customPackName = file.name;
-      engine.options.startStage = 1;
+    try {
+      const ab = await file.arrayBuffer();
+      const defaultName = file.name.replace(/\.dat$/i, '') || 'Custom Battle';
+      const entered = window.prompt(tr().importBattlePrompt, defaultName);
+      if (entered === null) {
+        fileInput.value = '';
+        return;
+      }
+      const created = battleManager.importCustomBattle(entered.trim() || defaultName, ab);
+      saveJson(STORAGE_CUSTOM_BATTLES, battleManager.exportCustomBattlesForStorage());
+      inspectedBattleId = created.id;
       sound.play('Select');
-      renderStageGrid();
+      if (!modalStage.classList.contains('hidden')) renderBattlesModal();
+      if (!modalNewGame.classList.contains('hidden')) populateNewGameModal(created.id);
+    } catch {
+      window.alert(tr().importBattleInvalid);
     }
     fileInput.value = '';
   });
@@ -871,26 +1122,23 @@ async function bootstrap(): Promise<void> {
   const onlineOptDiff = document.getElementById('online-opt-diff') as HTMLSelectElement;
   const onlineOptSpeed = document.getElementById('online-opt-speed') as HTMLSelectElement;
   const onlineOptCredits = document.getElementById('online-opt-credits') as HTMLSelectElement;
-  const onlineOptStage = document.getElementById('online-opt-stage') as HTMLInputElement;
+  const onlineOptBattle = document.getElementById('online-opt-battle') as HTMLSelectElement;
   const onlineOptDelay = document.getElementById('online-opt-delay') as HTMLSelectElement;
   const onlineOptFriendly = document.getElementById('online-opt-friendly') as HTMLInputElement;
-  const onlineOptRandom = document.getElementById('online-opt-random') as HTMLInputElement;
   const onlineOptSave = document.getElementById('online-opt-save') as HTMLSelectElement;
   const onlineLobbySavePreview = document.getElementById('online-lobby-save-preview') as HTMLElement;
   const onlineLobbyInputs = [
     onlineOptDiff,
     onlineOptSpeed,
     onlineOptCredits,
-    onlineOptStage,
+    onlineOptBattle,
     onlineOptDelay,
     onlineOptFriendly,
-    onlineOptRandom,
   ];
   const onlineSaveLockedInputs = [
     onlineOptDiff,
     onlineOptCredits,
-    onlineOptStage,
-    onlineOptRandom,
+    onlineOptBattle,
   ];
 
   const btnOnlineBack = document.getElementById('btn-online-back') as HTMLButtonElement;
@@ -1010,6 +1258,22 @@ async function bootstrap(): Promise<void> {
     return { slot: null, summary: null };
   }
 
+  function populateOnlineBattleSelect(): void {
+    const prev = onlineOptBattle.value;
+    onlineOptBattle.innerHTML = '';
+    for (const b of battleManager.getAllBattles()) {
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      opt.textContent = getBattleName(b);
+      onlineOptBattle.append(opt);
+    }
+    if (Array.from(onlineOptBattle.options).some((o) => o.value === prev)) {
+      onlineOptBattle.value = prev;
+    } else {
+      onlineOptBattle.value = engine.battleId || OFFICIAL_BATTLE_ID;
+    }
+  }
+
   function syncHostSaveSelectionUI(): void {
     const t = tr();
     const { slot } = getSelectedOnlineSave();
@@ -1017,8 +1281,7 @@ async function bootstrap(): Promise<void> {
     if (slot) {
       onlineOptDiff.value = String(slot.difficulty);
       onlineOptCredits.value = String(slot.creditsLeft);
-      onlineOptStage.value = String(slot.stageIndex);
-      onlineOptRandom.checked = false;
+      onlineOptBattle.value = slot.battleId || OFFICIAL_BATTLE_ID;
     }
     for (const el of onlineSaveLockedInputs) {
       el.disabled = !isHost || Boolean(slot);
@@ -1028,13 +1291,15 @@ async function bootstrap(): Promise<void> {
 
   function readLobbyConfigFromUI(): OnlineLobbyConfig {
     const { summary } = getSelectedOnlineSave();
+    const battle = battleManager.getBattle(onlineOptBattle.value) ?? battleManager.getDefaultBattle();
     return {
+      battleId: battle.id,
       difficulty: Number(onlineOptDiff.value),
       credits: Number(onlineOptCredits.value),
       gameSpeed: Number(onlineOptSpeed.value),
-      startStage: Math.max(1, Math.min(Math.max(1, engine.stages.length), Number(onlineOptStage.value) || 1)),
+      startStage: battle.hasSplashRecord ? 1 : 0,
       friendlyFire: onlineOptFriendly.checked,
-      randomStages: onlineOptRandom.checked,
+      randomStages: battle.mode === 'random' || battle.mode === 'roguelike',
       inputDelayTicks: Number(onlineOptDelay.value) || 3,
       saveSlotSummary: summary,
     };
@@ -1044,9 +1309,10 @@ async function bootstrap(): Promise<void> {
     onlineOptDiff.value = String(cfg.difficulty);
     onlineOptCredits.value = String(cfg.credits);
     onlineOptSpeed.value = String(cfg.gameSpeed);
-    onlineOptStage.value = String(cfg.startStage);
+    if (cfg.battleId && Array.from(onlineOptBattle.options).some((o) => o.value === cfg.battleId)) {
+      onlineOptBattle.value = cfg.battleId;
+    }
     onlineOptFriendly.checked = cfg.friendlyFire;
-    onlineOptRandom.checked = cfg.randomStages;
     onlineOptDelay.value = String(cfg.inputDelayTicks);
     if (onlineSession?.role === 'guest') {
       onlineLobbySavePreview.textContent = cfg.saveSlotSummary ?? tr().onlineNewGameOpt;
@@ -1151,7 +1417,13 @@ async function bootstrap(): Promise<void> {
         onlineStageMismatch.classList.toggle('hidden', stageCount === engine.stages.length);
       },
       onLobbyConfig: (cfg) => {
-        if (role === 'guest') applyLobbyConfigToUI(cfg);
+        if (role === 'guest') {
+          if (cfg.battleId) {
+            const b = battleManager.getBattle(cfg.battleId);
+            if (b) engine.setBattle(b);
+          }
+          applyLobbyConfigToUI(cfg);
+        }
       },
       onMatchStarted: () => {
         void sound.unlock();
@@ -1196,7 +1468,7 @@ async function bootstrap(): Promise<void> {
           engine.state === 'stage_score';
         if (wasPlaying) {
           if (engine.hasActiveRun) {
-            onlineAutoSave = engine.exportSaveSlot();
+            onlineAutoSave = engine.exportSaveSlot(getBattleNameById(engine.battleId));
             saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
           }
           onlineDisconnectedInMatch = true;
@@ -1213,15 +1485,16 @@ async function bootstrap(): Promise<void> {
     onlineSession = session;
 
     // Populate lobby UI
-    onlineOptStage.max = String(Math.max(1, engine.stages.length));
+    populateOnlineBattleSelect();
     populateOnlineSaveSelect();
     applyLobbyConfigToUI({
+      battleId: engine.battleId,
       difficulty: engine.options.difficulty,
       credits: engine.options.credits,
       gameSpeed: engine.options.gameSpeed,
-      startStage: engine.options.startStage,
+      startStage: engine.hasSplashRecord ? 1 : 0,
       friendlyFire: engine.options.friendlyFire,
-      randomStages: engine.options.randomStages,
+      randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
       inputDelayTicks: 3,
       saveSlotSummary: null,
     });
@@ -1354,6 +1627,10 @@ async function bootstrap(): Promise<void> {
   for (const el of onlineLobbyInputs) {
     el.addEventListener('change', () => {
       if (onlineSession?.role === 'host' && onlineSession.phase === 'lobby') {
+        if (el === onlineOptBattle) {
+          const b = battleManager.getBattle(onlineOptBattle.value);
+          if (b) engine.setBattle(b);
+        }
         onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
       }
     });
@@ -1371,15 +1648,19 @@ async function bootstrap(): Promise<void> {
     sound.play('Select');
     const lobby = readLobbyConfigFromUI();
     const { slot } = getSelectedOnlineSave();
+    const battleId = slot?.battleId || lobby.battleId || OFFICIAL_BATTLE_ID;
+    const chosenBattle = battleManager.getBattle(battleId) ?? battleManager.getDefaultBattle();
+    engine.setBattle(chosenBattle);
     const seed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
     const config: OnlineMatchConfig = {
       seed,
+      battleId: chosenBattle.id,
       difficulty: lobby.difficulty,
       credits: lobby.credits,
       gameSpeed: lobby.gameSpeed,
-      startStage: lobby.startStage,
+      startStage: chosenBattle.hasSplashRecord ? 1 : 0,
       friendlyFire: lobby.friendlyFire,
-      randomStages: lobby.randomStages,
+      randomStages: chosenBattle.mode === 'random' || chosenBattle.mode === 'roguelike',
       p1Name: onlineSession.localName,
       p2Name: onlineSession.peerName,
     };
@@ -1587,9 +1868,9 @@ async function bootstrap(): Promise<void> {
           sound.play('Select');
           startMenuFocusIdx = applyMenuFocus(startMenuOverlay, '.title-menu-item', startMenuFocusIdx + 1);
         } else if (direct1P) {
-          executeStartMenuAction('start-1p');
+          executeStartMenuAction('start-local');
         } else if (direct2P) {
-          executeStartMenuAction('start-2p');
+          executeStartMenuAction('start-local', true);
         } else if (navConfirm) {
           const items = getVisibleMenuButtons(startMenuOverlay, '.title-menu-item');
           if (items[startMenuFocusIdx]) {

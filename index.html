@@ -20,13 +20,9 @@
               <span class="label" data-i18n="menuContinue">Continue</span>
               <span id="continue-meta" class="meta"></span>
             </button>
-            <button id="menu-btn-1p" class="title-menu-item" data-menu-action="start-1p">
+            <button id="menu-btn-local" class="title-menu-item" data-menu-action="start-local">
               <span class="cursor">▶</span>
-              <span class="label" data-i18n="menu1P">1P Start</span>
-            </button>
-            <button id="menu-btn-2p" class="title-menu-item" data-menu-action="start-2p">
-              <span class="cursor">▶</span>
-              <span class="label" data-i18n="menu2P">2P Co-op</span>
+              <span class="label" data-i18n="menuLocal">Local Game</span>
             </button>
             <button id="menu-btn-online" class="title-menu-item" data-menu-action="open-online">
               <span class="cursor">▶</span>
@@ -141,20 +137,6 @@
                     </select>
                   </label>
                   <label>
-                    <span data-i18n="optStartStage">Start Stage</span>
-                    <input id="opt-start-stage" type="number" min="1" max="52" value="1" />
-                  </label>
-                  <div class="checkbox-stack">
-                    <label class="check-row">
-                      <input id="opt-friendly-fire" type="checkbox" />
-                      <span data-i18n="optFriendlyFire">Friendly Fire</span>
-                    </label>
-                    <label class="check-row">
-                      <input id="opt-random-stages" type="checkbox" />
-                      <span data-i18n="optRandomStages">Random Stages</span>
-                    </label>
-                  </div>
-                  <label>
                     <span data-i18n="optP1Name">P1 Name</span>
                     <input id="opt-p1-name" type="text" maxlength="15" value="Player 1" />
                   </label>
@@ -162,6 +144,16 @@
                     <span data-i18n="optP2Name">P2 Name</span>
                     <input id="opt-p2-name" type="text" maxlength="15" value="Player 2" />
                   </label>
+                  <div class="form-row-full check-group-row">
+                    <label class="check-row">
+                      <input id="opt-friendly-fire" type="checkbox" />
+                      <span data-i18n="optFriendlyFire">Friendly Fire</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="settings-action-row">
+                  <span class="settings-action-label" data-i18n="menuHiscore">High Scores</span>
+                  <button type="button" id="btn-reset-hiscore" class="game-btn" data-i18n="optResetHiscore">Reset High Scores</button>
                 </div>
               </div>
 
@@ -175,22 +167,24 @@
                     <span><span data-i18n="optShadow">Shadow Opacity</span> (<em id="opt-shadow-val">50%</em>)</span>
                     <input id="opt-shadow" type="range" min="0" max="255" value="128" />
                   </label>
-                  <label class="check-row">
-                    <input id="opt-mute" type="checkbox" />
-                    <span data-i18n="optMute">Mute Audio</span>
-                  </label>
-                  <label class="check-row">
-                    <input id="opt-crt-filter" type="checkbox" />
-                    <span data-i18n="optCrisp">Crisp Pixels</span>
-                  </label>
-                  <label class="check-row">
-                    <input id="opt-show-fps" type="checkbox" />
-                    <span data-i18n="optShowFps">Show FPS</span>
-                  </label>
-                  <label>
-                    <span data-i18n="optFullscreen">Display</span>
-                    <button type="button" id="btn-opt-fullscreen" class="game-btn" data-i18n="optFullscreenToggle">Toggle Fullscreen (F4)</button>
-                  </label>
+                  <div class="form-row-full check-group-row">
+                    <label class="check-row">
+                      <input id="opt-mute" type="checkbox" />
+                      <span data-i18n="optMute">Mute Audio</span>
+                    </label>
+                    <label class="check-row">
+                      <input id="opt-crt-filter" type="checkbox" />
+                      <span data-i18n="optCrisp">Crisp Pixels</span>
+                    </label>
+                    <label class="check-row">
+                      <input id="opt-show-fps" type="checkbox" />
+                      <span data-i18n="optShowFps">Show FPS</span>
+                    </label>
+                  </div>
+                </div>
+                <div class="settings-action-row">
+                  <span class="settings-action-label" data-i18n="optFullscreen">Display</span>
+                  <button type="button" id="btn-opt-fullscreen" class="game-btn" data-i18n="optFullscreenToggle">Toggle Fullscreen (F4)</button>
                 </div>
               </div>
 
@@ -213,7 +207,6 @@
             </div>
             <div class="game-divider"></div>
             <div class="game-panel-footer">
-              <button id="btn-reset-hiscore" class="game-btn game-btn-danger" data-i18n="optResetHiscore">Reset High Scores</button>
               <div class="spacer"></div>
               <button class="game-btn" data-close="modal-options" data-i18n="btnCancel">Cancel</button>
               <button id="btn-save-options" class="game-btn game-btn-gold" data-i18n="btnApply">Apply</button>
@@ -243,22 +236,78 @@
           </div>
         </div>
 
-        <!-- Stage Select Dialog -->
-        <div id="modal-stage" class="dialog-backdrop hidden" role="dialog" aria-modal="true">
-          <div class="game-panel modal-panel modal-panel-wide">
+        <!-- New Battle / Create Save Slot Dialog -->
+        <div id="modal-new-game" class="dialog-backdrop hidden" role="dialog" aria-modal="true">
+          <div class="game-panel modal-panel">
             <div class="game-panel-header modal-head-row">
-              <h2><span data-i18n="stageSelectTitle">Stage Select</span> <span id="stage-pack-info" class="head-sub"></span></h2>
-              <button class="game-close-btn" data-close="modal-stage">&times;</button>
+              <h2 data-i18n="newGameTitle">New Battle</h2>
+              <button class="game-close-btn" data-close="modal-new-game">&times;</button>
             </div>
             <div class="game-divider"></div>
             <div class="game-panel-body">
-              <div id="stage-grid" class="stage-grid"></div>
+              <div class="new-game-form">
+                <label class="new-game-field">
+                  <span data-i18n="newGameBattleLabel">Battle</span>
+                  <select id="new-game-battle"></select>
+                </label>
+                <div id="new-game-battle-desc" class="battle-desc-box"></div>
+                <div class="form-grid">
+                  <label>
+                    <span data-i18n="newGameSlotLabel">Save Slot</span>
+                    <select id="new-game-slot"></select>
+                  </label>
+                  <label>
+                    <span data-i18n="newGamePlayersLabel">Players</span>
+                    <select id="new-game-players">
+                      <option value="1">1P Solo</option>
+                      <option value="2">2P Co-op</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span data-i18n="optDifficulty">Difficulty</span>
+                    <select id="new-game-diff">
+                      <option value="0">Very Easy</option>
+                      <option value="1">Easy</option>
+                      <option value="2" selected>Normal</option>
+                      <option value="3">Hard</option>
+                      <option value="4">Evil</option>
+                      <option value="5">Hell</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
             </div>
             <div class="game-divider"></div>
             <div class="game-panel-footer">
-              <button id="btn-load-dat" class="game-btn" data-i18n="btnLoadDat">Load Stage.dat</button>
+              <button id="btn-new-game-import" class="game-btn" data-i18n="btnImportBattle">Import .dat</button>
+              <div class="spacer"></div>
+              <button class="game-btn" data-close="modal-new-game" data-i18n="btnCancel">Cancel</button>
+              <button id="btn-new-game-start" class="game-btn game-btn-gold" data-i18n="btnStartBattle">Start Battle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Battles & Stage Progression Dialog -->
+        <div id="modal-stage" class="dialog-backdrop hidden" role="dialog" aria-modal="true">
+          <div class="game-panel modal-panel modal-panel-wide">
+            <div class="game-panel-header modal-head-row">
+              <h2><span data-i18n="battlesTitle">Battles</span> <span id="stage-pack-info" class="head-sub"></span></h2>
+              <button class="game-close-btn" data-close="modal-stage">&times;</button>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-body battles-layout">
+              <div id="battle-list" class="battle-list"></div>
+              <div class="battle-detail">
+                <div id="battle-detail-hint" class="battle-progress-hint" data-i18n="stageProgressHint">
+                  Levels unlock one-by-one as you clear them in game.
+                </div>
+                <div id="stage-grid" class="stage-grid"></div>
+              </div>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-footer">
+              <button id="btn-load-dat" class="game-btn" data-i18n="btnImportBattle">Import .dat</button>
               <input id="file-stage-dat" type="file" accept=".dat" hidden />
-              <button id="btn-random-now" class="game-btn" data-i18n="btnRandomStage">Random Stage</button>
               <div class="spacer"></div>
               <button class="game-btn game-btn-gold" data-close="modal-stage" data-i18n="btnClose">Close</button>
             </div>
@@ -433,8 +482,8 @@
                     </select>
                   </label>
                   <label>
-                    <span data-i18n="optStartStage">Start Stage</span>
-                    <input id="online-opt-stage" type="number" min="1" max="52" value="1" />
+                    <span data-i18n="onlineBattleLabel">Battle</span>
+                    <select id="online-opt-battle"></select>
                   </label>
                   <label>
                     <span data-i18n="onlineInputDelay">Input Delay</span>
@@ -452,10 +501,6 @@
                     <label class="check-row">
                       <input id="online-opt-friendly" type="checkbox" />
                       <span data-i18n="optFriendlyFire">Friendly Fire</span>
-                    </label>
-                    <label class="check-row">
-                      <input id="online-opt-random" type="checkbox" />
-                      <span data-i18n="optRandomStages">Random Stages</span>
                     </label>
                   </div>
                 </div>
