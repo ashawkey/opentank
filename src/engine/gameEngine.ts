@@ -1019,91 +1019,169 @@ export class GameEngine {
       tank.y = ny;
       tank.trackPhase += dist;
     } else {
+      // Exact TTankSprite.DoMove (0x492586): blocked movement zeros speed; enemy AI immediately re-steers on next 25Hz tick
       tank.speed = 0;
-      if (!tank.isPlayer) {
-        tank.aiDecisionTimer = Math.min(tank.aiDecisionTimer, 4);
+    }
+  }
+
+  /** Exact Enemy AI from TEnemyTank.Control (0x494c38..0x495080, 25Hz) */
+  private controlEnemyTank(tank: TankEntity): void {
+    const diffCfg = DIFFICULTIES[this.difficulty];
+    tank.onIce = checkTankOnIce(tank, this.map);
+
+    // 0x494d22..0x494d54: Red (odd spriteCol) uses aiDecisionPeriod; non-red uses trunc(period * 3 / 2)
+    const period = tank.isRed
+      ? diffCfg.aiDecisionPeriod
+      : Math.trunc((diffCfg.aiDecisionPeriod * 3) / 2);
+
+    // 0x494d54..0x494d7c: Round(x / 16), Round(y / 16), inc(aiTickCounter)
+    const tx = Math.round(tank.x / TILE_SIZE);
+    const ty = Math.round(tank.y / TILE_SIZE);
+    tank.aiTickCounter++;
+
+    // 0x494d7c..0x494fa5: Movement direction selection (Flag-seeking vs Random wander)
+    let runWander = true;
+    if (tank.aiSeekFlag && tank.hitFlashMs <= 0) {
+      let readyToSteer: boolean;
+      if (tank.speed === 0) {
+        readyToSteer = true;
+      } else {
+        switch (tank.dir) {
+          case Direction.Up:
+            readyToSteer = ty * TILE_SIZE <= tank.y;
+            break;
+          case Direction.Right:
+            readyToSteer = tx * TILE_SIZE >= tank.x;
+            break;
+          case Direction.Down:
+            readyToSteer = ty * TILE_SIZE >= tank.y;
+            break;
+          case Direction.Left:
+            readyToSteer = tx * TILE_SIZE <= tank.x;
+            break;
+        }
+      }
+
+      if (!readyToSteer) {
+        // Still crossing previous tile: keep current aiMoveDir without wandering (je 0x494fa5)
+        runWander = false;
+      } else {
+        const mode: 0 | 1 | 2 =
+          tank.auxItem === AuxItem.AmphiTank ? 1 : tank.auxItem === AuxItem.AntiSkid ? 2 : 0;
+        const curDist = this.map.get2x2Distance(mode, tx, ty);
+        if (curDist < 400000) {
+          // 0x494e59..0x494eb8: pick neighbor with strictly smaller 2x2 distance, or tie-break with Random(3) === 0
+          let bestDir: Direction | 4 = 4; // Stop if already at local minimum
+          let bestDist = curDist;
+          for (let d = 0; d < 4; d++) {
+            const nd = this.map.get2x2Distance(mode, tx + DIR_DX[d], ty + DIR_DY[d]);
+            if (nd < bestDist) {
+              bestDist = nd;
+              bestDir = d as Direction;
+            } else if (nd === bestDist && this.rng.random(3) === 0) {
+              bestDir = d as Direction;
+            }
+          }
+          tank.aiMoveDir = bestDir;
+          runWander = false;
+        }
+        // Else curDist >= 400000 (unreachable): fall through to random wander (jge 0x494ebd)
+      }
+    }
+
+    if (runWander) {
+      // 0x494ebd..0x494f15: allowed direction bitmask (bits 0..3 = Up/Right/Down/Left, bit 4 = Stop)
+      let mask = 0x1f;
+      if (tx <= 1) mask &= ~0x08;       // disallow Left at left border
+      else if (tx >= 39) mask &= ~0x02; // disallow Right at right border
+      if (ty <= 1) mask &= ~0x01;       // disallow Up at top border
+      else if (ty >= 29) mask &= ~0x04; // disallow Down at bottom border
+
+      // 0x494f15..0x494fa5: hold heading while hit-flashing; otherwise repick if stopped, blocked by border, or periodic roll hits
+      if (tank.hitFlashMs <= 0) {
+        const dirAllowed = (mask & (1 << tank.dir)) !== 0;
+        const shouldRepick =
+          tank.speed === 0 ||
+          !dirAllowed ||
+          this.rng.random(period) === (tank.aiTickCounter % period);
+
+        if (shouldRepick) {
+          let chosen: Direction | 4 = 4;
+          for (let tries = 0; tries < 64; tries++) {
+            const b = this.rng.random(5) as Direction | 4;
+            if ((mask & (1 << b)) === 0) continue;
+            if (b !== 4) {
+              const rev = (tank.aiMoveDir + 2) & 3;
+              if (b !== rev || b === Direction.Down) {
+                chosen = b;
+                break;
+              }
+            } else if (tank.aiMoveDir !== 4) {
+              chosen = 4;
+              break;
+            }
+          }
+          tank.aiMoveDir = chosen;
+        }
+      }
+    }
+
+    // 0x494fa5..0x494fb2: Command(aiMoveDir) — supports 0..3 (Move/Turn) and 4 (Stop/Decelerate)
+    if (tank.aiMoveDir === 4) {
+      tank.moving = false;
+      this.decelerateTank25Hz(tank);
+    } else if (tank.aiMoveDir !== tank.dir) {
+      this.applyTurnCommand(tank, tank.aiMoveDir);
+    } else {
+      tank.moving = true;
+      this.accelerateTank25Hz(tank);
+    }
+
+    // 0x494fb2..0x49507a: Exact Normal vs Special attack cadence & escalating burst state machine
+    let firePeriod = period;
+    if (tank.hitFlashMs > 0) {
+      firePeriod = Math.max(1, Math.trunc(firePeriod / 2));
+    }
+
+    if (this.rng.random(firePeriod) === (tank.aiTickCounter % firePeriod)) {
+      // 0x494fe0..0x494ff5: Command(5) (Normal cannon) & reset special-fire period to firePeriod * 3
+      this.issueEnemyFireCommand(tank, 5);
+      tank.aiSpecialFirePeriod = firePeriod * 3;
+    } else {
+      // 0x494ffa..0x49507a: Special attack roll using aiSpecialFirePeriod ([+0x130])
+      const specPeriod = Math.max(1, tank.aiSpecialFirePeriod);
+      if (this.rng.random(specPeriod) === (tank.aiTickCounter % specPeriod)) {
+        // 0x495016..0x495041: Mine enemies fire Normal 4/5 of the time on special trigger, Mine only 1/5
+        if (tank.specialWeapon === WeaponType.Mine && this.rng.random(5) !== 0) {
+          this.issueEnemyFireCommand(tank, 5);
+        } else {
+          this.issueEnemyFireCommand(tank, 6);
+        }
+
+        // 0x495041..0x49507a: State transition of aiSpecialFirePeriod
+        // < 2              -> burst finished; return to calm period (firePeriod * 3)
+        // < firePeriod * 3 -> mid-burst (or initial 120 < 3*period); accelerate by decrementing 1
+        // >= firePeriod * 3 -> calm -> enter burst starting at fireDelayBonus + 6 (4..9 across Diff 0..5)
+        if (tank.aiSpecialFirePeriod < 2) {
+          tank.aiSpecialFirePeriod = firePeriod * 3;
+        } else if (tank.aiSpecialFirePeriod < firePeriod * 3) {
+          tank.aiSpecialFirePeriod--;
+        } else {
+          tank.aiSpecialFirePeriod = diffCfg.fireDelayBonus + 6;
+        }
       }
     }
   }
 
-  /** Exact Enemy AI from 0x494c38..0x495080 (25Hz) */
-  private controlEnemyTank(tank: TankEntity): void {
-    const diffCfg = DIFFICULTIES[this.difficulty];
-    tank.onIce = checkTankOnIce(tank, this.map);
-    tank.aiDecisionTimer--;
-
-    const alignedX = Math.abs(tank.x - Math.round(tank.x / TILE_SIZE) * TILE_SIZE) < 2;
-    const alignedY = Math.abs(tank.y - Math.round(tank.y / TILE_SIZE) * TILE_SIZE) < 2;
-
-    if (tank.aiDecisionTimer <= 0 || (tank.speed === 0 && this.rng.random(5) === 0)) {
-      // Exact 0x494c38: halved period when hit-flashing, 1.5x period for non-red enemies
-      let basePeriod = diffCfg.aiDecisionPeriod;
-      if (!tank.isRed) basePeriod = Math.trunc((basePeriod * 3) / 2);
-      if (tank.hitFlashMs > 0) basePeriod = Math.trunc(basePeriod / 2);
-      tank.aiDecisionTimer = Math.max(4, Math.trunc(basePeriod * (0.6 + this.rng.randomFloat() * 0.8)));
-
-      const tx = Math.round(tank.x / TILE_SIZE);
-      const ty = Math.round(tank.y / TILE_SIZE);
-
-      if (tank.aiSeekFlag && alignedX && alignedY) {
-        const mode: 0 | 1 | 2 =
-          tank.auxItem === AuxItem.AmphiTank ? 1 : tank.auxItem === AuxItem.AntiSkid ? 2 : 0;
-        let bestDir = tank.dir;
-        let bestScore = this.map.get2x2Distance(mode, tx, ty) + 2;
-        const dirs = [Direction.Up, Direction.Right, Direction.Down, Direction.Left];
-        for (const d of dirs) {
-          const nx = tx + DIR_DX[d];
-          const ny = ty + DIR_DY[d];
-          const score = this.map.get2x2Distance(mode, nx, ny) + this.rng.random(3);
-          if (score < bestScore) {
-            bestScore = score;
-            bestDir = d;
-          }
-        }
-        if (bestDir !== tank.dir) this.applyTurnCommand(tank, bestDir);
-      } else {
-        const reverseDir = ((tank.dir + 2) & 3) as Direction;
-        const candidates: Direction[] = [];
-        for (let d = 0; d < 4; d++) {
-          if (d === reverseDir && this.rng.random(4) !== 0) continue;
-          const nx = tx + DIR_DX[d];
-          const ny = ty + DIR_DY[d];
-          if (nx < 1 || nx > MAP_COLS - 3 || ny < 1 || ny > MAP_ROWS - 3) continue;
-          candidates.push(d as Direction);
-        }
-        if (candidates.length > 0) {
-          const chosen = candidates[this.rng.random(candidates.length)];
-          if (chosen !== tank.dir) this.applyTurnCommand(tank, chosen);
-        } else {
-          this.applyTurnCommand(tank, reverseDir);
-        }
-      }
+  /** Exact TTankSprite.Command (0x491946..0x49197a) for Command 5 (Normal) and Command 6 (Special) */
+  private issueEnemyFireCommand(tank: TankEntity, cmd: 5 | 6): void {
+    if (tank.activeSlots >= getTankMaxSlots(tank) || tank.fireCooldownMs > 0) {
+      return;
     }
-
-    tank.moving = true;
-    this.accelerateTank25Hz(tank);
-
-    // Exact firing cadence from 0x494f80..0x495080 (no line-of-sight auto-fire; uses fireDelayBonus + 6 & aiBurstTimer)
-    if (tank.fireCooldownMs <= 0) {
-      const burstWindow = Math.max(1, diffCfg.fireDelayBonus + 6);
-      if (tank.aiBurstTimer > 0) {
-        tank.aiBurstTimer--;
-        const w = tank.specialAmmo > 0 ? tank.specialWeapon : WeaponType.Normal;
-        this.tryFireWeapon(tank, w);
-      } else if (tank.specialWeapon === WeaponType.Mine && tank.specialAmmo > 0) {
-        if (this.rng.random(5) === 0) {
-          this.tryFireWeapon(tank, WeaponType.Mine);
-        } else if (this.rng.random(12) === 0) {
-          this.tryFireWeapon(tank, WeaponType.Normal);
-        }
-      } else {
-        // Probabilistic fire burst modulated by difficulty fireDelayBonus + 6 (0x49506c)
-        const period = Math.max(6, Math.trunc(diffCfg.aiDecisionPeriod / 2));
-        if (this.rng.random(period) < burstWindow) {
-          const w = tank.specialAmmo > 0 ? tank.specialWeapon : WeaponType.Normal;
-          this.tryFireWeapon(tank, w);
-        }
-      }
+    if (cmd === 5 || tank.specialAmmo <= 0) {
+      this.tryFireWeapon(tank, WeaponType.Normal);
+    } else {
+      this.tryFireWeapon(tank, tank.specialWeapon);
     }
   }
 
@@ -1413,15 +1491,18 @@ export class GameEngine {
 
           // Exact 0x4951f0: 1:1 damage & bullet life consumption = min(target.armor, bullet.life)
           const dmg = Math.max(1, Math.min(tank.armor, b.life));
-          // Enemy hit turns toward shooter (50% normal, 100% Shield of Moon) & red enemy enters 6-shot burst (0x4939e0)
-          if (!tank.isPlayer) {
-            if (tank.isRed) tank.aiBurstTimer = 6;
+          this.damageTank(tank, dmg, b.team, b.ownerId);
+
+          // Exact 0x493968..0x4939ea: surviving enemy turns toward shooter (100% ShieldOfMoon, 50% otherwise);
+          // if it turns AND is Red, sets aiSpecialFirePeriod = 6 to trigger counter-burst!
+          if (!tank.isPlayer && !tank.dead && tank.armor > 0) {
             if (tank.auxItem === AuxItem.ShieldOfMoon || this.rng.random(2) === 0) {
-              this.turnTank(tank, ((b.dir + 2) & 3) as Direction);
+              tank.aiMoveDir = ((b.dir + 2) & 3) as Direction;
+              if (tank.isRed) {
+                tank.aiSpecialFirePeriod = 6;
+              }
             }
           }
-
-          this.damageTank(tank, dmg, b.team, b.ownerId);
 
           if (b.weapon === WeaponType.Armor) {
             b.life -= dmg;
@@ -2094,35 +2175,37 @@ export class GameEngine {
           t.specialWeapon = newWeapon;
         }
       }
-      const w = t.specialWeapon === WeaponType.Normal ? WeaponType.Rapid : t.specialWeapon;
-      t.specialWeapon = w;
-      const base = WEAPONS[w].ammoBase;
+      // Exact 0x495d3f..0x495d56: adds AMMO_BASE[specialWeapon] capped at 5x without mutating Normal -> Rapid
+      const base = WEAPONS[t.specialWeapon].ammoBase;
       t.specialAmmo = Math.min(base * 5, t.specialAmmo + base);
     };
 
     if (tank.isPlayer) {
       const p = this.players[tank.playerNum - 1];
-      // Exact 0x4959c0: +100 base score AND +1000ms invulnerability on EVERY player cookie pickup!
+      // Exact 0x4960a8: +100 base score for player cookie pickup
       this.addScore(p, 100);
-      tank.invulnMs += 1000;
 
       switch (cookie) {
         case CookieType.SpeedUp:
+          tank.slowed = false; // Exact 0x495a1d: cookies 0..3 clear Mine slowed status
           tank.speedLvl = Math.min(3, tank.speedLvl + 1);
           break;
         case CookieType.ArmorUp:
-          tank.armor = Math.min(tank.maxArmor, tank.armor + 1);
+          tank.slowed = false;
+          tank.armor = Math.min(8, tank.armor + 1);
           break;
         case CookieType.PowerUp:
+          tank.slowed = false;
           tank.powerLvl = Math.min(3, tank.powerLvl + 1);
           break;
         case CookieType.LevelUp:
+          tank.slowed = false;
           tank.speedLvl = Math.min(3, tank.speedLvl + 1);
           tank.powerLvl = Math.min(3, tank.powerLvl + 1);
-          tank.armor = Math.min(tank.maxArmor, tank.armor + 1);
+          tank.armor = Math.min(8, tank.armor + 1);
           break;
         case CookieType.MaxSpeedPower:
-          // Exact 0x495d60: buffs ALL alive players (+1 spd, +1 pwr, +MemoryOfSea if none, clears slowed), then maxes collector!
+          // Exact 0x495e44..0x495ef7: buffs ALL alive players (+1 spd, +1 pwr, +MemoryOfSea if none, clears slowed), then maxes collector!
           for (const ally of this.tanks) {
             if (ally.isPlayer && !ally.dead && ally.spawnAnimMs <= 0) {
               ally.slowed = false;
@@ -2165,18 +2248,18 @@ export class GameEngine {
           this.addScore(p, 1900); // +100 base + 1900 = exact 2000
           break;
         case CookieType.Helmet:
-          // Exact 0x495b00: <= 12500 -> 25000, else +12500
+          // Exact 0x495b18..0x495b45: <= 12500 -> 25000, else +12500 (followed by shared +1000ms at 0x4960ba)
           tank.invulnMs = tank.invulnMs <= 12500 ? 25000 : tank.invulnMs + 12500;
           break;
         case CookieType.FlagGuard:
           this.guardFlag(false);
           break;
         case CookieType.HoldEnemy:
-          // Exact 0x495b9d: <= 10000 ? 20000 : +10000
+          // Exact 0x495b9b: <= 10000 ? 20000 : +10000
           this.holdEnemyMs = this.holdEnemyMs <= 10000 ? 20000 : this.holdEnemyMs + 10000;
           break;
         case CookieType.Bomb:
-          // Exact 0x495bc8: SetLife(0) directly — bypasses invuln, awards NO kill score / combos / stageKills!
+          // Exact 0x495c2b: SetLife(0) directly — bypasses invuln, awards NO kill score / combos / stageKills!
           for (const e of this.tanks) {
             if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
               this.killTankDirectly(e);
@@ -2188,23 +2271,19 @@ export class GameEngine {
           this.playSfx('UpRest');
           break;
         case CookieType.MaxCaissonArmor: {
-          // Exact 0x495e70: buffs ALL alive players (+2 armor, +1x ammo, clears slowed), then maxes collector!
+          // Exact 0x495fdb..0x496096: buffs ALL alive players (+2 armor capped at 8, +1x ammo, clears slowed), then maxes collector!
           for (const ally of this.tanks) {
             if (ally.isPlayer && !ally.dead && ally.spawnAnimMs <= 0) {
               ally.slowed = false;
-              ally.armor = Math.min(ally.maxArmor, ally.armor + 2);
-              const aw = ally.specialWeapon === WeaponType.Normal ? WeaponType.Rapid : ally.specialWeapon;
-              ally.specialWeapon = aw;
-              const abase = WEAPONS[aw].ammoBase;
+              ally.armor = Math.min(8, ally.armor + 2);
+              const abase = WEAPONS[ally.specialWeapon].ammoBase;
               ally.specialAmmo = Math.min(abase * 5, ally.specialAmmo + abase);
               this.syncProfileFromTank(ally);
             }
           }
           tank.slowed = false;
-          tank.armor = tank.maxArmor;
-          const w = tank.specialWeapon === WeaponType.Normal ? WeaponType.Rapid : tank.specialWeapon;
-          tank.specialWeapon = w;
-          tank.specialAmmo = WEAPONS[w].ammoBase * 5;
+          tank.armor = 8;
+          tank.specialAmmo = WEAPONS[tank.specialWeapon].ammoBase * 5;
           break;
         }
         case CookieType.Caisson:
@@ -2216,38 +2295,46 @@ export class GameEngine {
           applyWeaponOrCaisson(tank, cookie);
           break;
       }
+      // Exact 0x4960ba..0x4960c8: shared +1000ms invulnerability after applying cookie effect
+      tank.invulnMs += 1000;
       this.syncProfileFromTank(tank);
     } else {
       // Exact ENEMY pickup effects from 0x4959c0..0x4960d4!
       switch (cookie) {
         case CookieType.SpeedUp:
+          tank.slowed = false; // Exact 0x495a1d
           tank.speedLvl = Math.min(4, tank.speedLvl + 1);
           break;
         case CookieType.ArmorUp:
-          tank.armor += 1; // Exact +1 armor
+          tank.slowed = false;
+          tank.armor = Math.min(8, tank.armor + 1); // Exact 0x4951bc: SetLife caps ALL tanks at 8
           break;
         case CookieType.PowerUp:
+          tank.slowed = false;
           tank.powerLvl = Math.min(3, tank.powerLvl + 1);
           break;
         case CookieType.LevelUp:
+          tank.slowed = false;
           tank.speedLvl = Math.min(4, tank.speedLvl + 1);
           tank.powerLvl = Math.min(3, tank.powerLvl + 1);
-          tank.armor += 1;
+          tank.armor = Math.min(8, tank.armor + 1);
           break;
         case CookieType.MaxSpeedPower:
-          // Exact 0x495d60: buffs ALL alive enemies (+1 spd, +1 pwr, red, MemoryOfSea if none, clears slowed), then maxes collector
+          // Exact 0x495d60..0x495e3f: buffs ALL alive non-spawning enemies (+1 spd, +1 pwr, turns even spriteCol red,
+          // MemoryOfSea if none, clears slowed); does NOT max collector to 4/3 (only players get 0x495edf!)
           for (const e of this.tanks) {
             if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
+              if ((e.spriteCol & 1) === 0) {
+                e.spriteCol++;
+                e.archetypeId = e.spriteCol - 4;
+                e.isRed = true;
+              }
               e.slowed = false;
               e.speedLvl = Math.min(4, e.speedLvl + 1);
               e.powerLvl = Math.min(3, e.powerLvl + 1);
-              e.isRed = true;
               if (e.auxItem === AuxItem.None) e.auxItem = AuxItem.MemoryOfSea;
             }
           }
-          tank.slowed = false;
-          tank.speedLvl = 4;
-          tank.powerLvl = 3;
           break;
         case CookieType.AmphiTank:
           tank.auxItem = AuxItem.AmphiTank;
@@ -2284,7 +2371,7 @@ export class GameEngine {
           this.holdPlayerMs = 10000;
           break;
         case CookieType.Bomb:
-          // Exact 0x495bc8: SetLife(0) bypasses player invulnerability!
+          // Exact 0x495bc5: SetLife(0) bypasses player invulnerability!
           for (const pt of this.tanks) {
             if (pt.isPlayer && !pt.dead && pt.spawnAnimMs <= 0) {
               this.killTankDirectly(pt);
@@ -2303,21 +2390,20 @@ export class GameEngine {
           break;
         }
         case CookieType.MaxCaissonArmor:
-          // Exact 0x495e70: buffs all alive enemies (+2 armor, +1x ammo, red, clears slowed), then maxes collector
+          // Exact 0x495efc..0x495fd6: buffs ALL alive non-spawning enemies (+2 armor capped at 8, +1x ammo, turns even
+          // spriteCol red, clears slowed); does NOT max collector to 5x (only players get 0x496071!)
           for (const e of this.tanks) {
             if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-              e.slowed = false;
-              e.armor += 2;
-              e.isRed = true;
-              if (e.specialWeapon !== WeaponType.Normal) {
-                const base = WEAPONS[e.specialWeapon].ammoBase;
-                e.specialAmmo = Math.min(base * 5, e.specialAmmo + base);
+              if ((e.spriteCol & 1) === 0) {
+                e.spriteCol++;
+                e.archetypeId = e.spriteCol - 4;
+                e.isRed = true;
               }
+              e.slowed = false;
+              e.armor = Math.min(8, e.armor + 2);
+              const base = WEAPONS[e.specialWeapon].ammoBase;
+              e.specialAmmo = Math.min(base * 5, e.specialAmmo + base);
             }
-          }
-          tank.slowed = false;
-          if (tank.specialWeapon !== WeaponType.Normal) {
-            tank.specialAmmo = WEAPONS[tank.specialWeapon].ammoBase * 5;
           }
           break;
         case CookieType.Caisson:
@@ -2329,6 +2415,8 @@ export class GameEngine {
           applyWeaponOrCaisson(tank, cookie);
           break;
       }
+      // Exact 0x4960ba..0x4960c8: enemies ALSO gain +1000ms invulnerability on every cookie pickup!
+      tank.invulnMs += 1000;
     }
   }
 

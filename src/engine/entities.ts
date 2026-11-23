@@ -71,12 +71,11 @@ export interface TankEntity {
   spawnAnimMs: number;  // >0 while spawning (Tank_Out animation)
   hitFlashMs: number;
 
-  // Enemy AI fields
-  aiSeekFlag: boolean;
-  aiDecisionTimer: number;
-  aiMoveDir: Direction;
-  aiWantFire: boolean;
-  aiBurstTimer: number; // special-fire burst counter (0x4939e0, 0x49506c)
+  // Enemy AI fields (exact TEnemyTank layout: +0x130, +0x134, +0x138, +0x13c)
+  aiSeekFlag: boolean;         // [+0x13c] whether enemy navigates toward Flag via 2x2 distance field
+  aiMoveDir: Direction | 4;    // [+0x134] desired move command: 0=Up, 1=Right, 2=Down, 3=Left, 4=Stop
+  aiTickCounter: number;       // [+0x138] incremented every 25Hz control tick (0x494d76)
+  aiSpecialFirePeriod: number; // [+0x130] special-attack probability denominator (starts 120, burst 4..9 -> 1, calm 3*period)
 
   dead: boolean;
 }
@@ -128,10 +127,9 @@ export function createPlayerTank(
     spawnAnimMs: 900,
     hitFlashMs: 0,
     aiSeekFlag: false,
-    aiDecisionTimer: 0,
     aiMoveDir: Direction.Up,
-    aiWantFire: false,
-    aiBurstTimer: 0,
+    aiTickCounter: 0,
+    aiSpecialFirePeriod: 120,
     dead: false,
   };
 }
@@ -148,18 +146,22 @@ export function createEnemyTank(
   const powerLvl = Math.max(0, Math.min(3, arch.powerLvl + diff.enemyPowerBonus));
   let specialAmmo = 0;
   if (arch.weapon !== WeaponType.Normal) {
+    // Exact 0x499f74..0x499ffa: Round(ammoBase * enemyAmmoPct / 100), then * 2 for Red enemies
     const baseAmmo = WEAPONS[arch.weapon].ammoBase;
-    const redMult = arch.isRed ? 2 : 1;
-    specialAmmo = Math.max(1, Math.trunc((baseAmmo * redMult * diff.enemyAmmoPct) / 100));
+    const scaled = Math.round((baseAmmo * diff.enemyAmmoPct) / 100);
+    specialAmmo = arch.isRed ? scaled * 2 : scaled;
   }
 
-  // Exact 0x499fff..0x49a082: Mine enemies scale seekFlagPct by 1/3, Fire enemies by 2/3
+  // Exact 0x499fff..0x49a082: Mine enemies scale seekFlagPct by 1/3, Fire enemies by 2/3, uses <= (setle)
   let effectiveSeekPct = diff.seekFlagPct;
   if (arch.weapon === WeaponType.Mine) {
     effectiveSeekPct = Math.trunc(effectiveSeekPct / 3);
   } else if (arch.weapon === WeaponType.Fire) {
     effectiveSeekPct = Math.trunc((effectiveSeekPct * 2) / 3);
   }
+
+  // Exact TEnemyTank.Create (0x494b4f..0x494b69): aiMoveDir = Random(4) + 1 (1..4: Right/Down/Left/Stop), aiSpecialFirePeriod = 120 (0x78)
+  const initialMoveDir = (rng.random(4) + 1) as Direction | 4;
 
   return {
     id: allocId(),
@@ -173,7 +175,7 @@ export function createEnemyTank(
     y,
     dir: Direction.Down,
     speed: 0,
-    moving: true,
+    moving: false,
     onIce: false,
     trackPhase: 0,
     speedLvl,
@@ -194,11 +196,10 @@ export function createEnemyTank(
     slowed: false,
     spawnAnimMs: 1000,
     hitFlashMs: 0,
-    aiSeekFlag: rng.random(100) < effectiveSeekPct,
-    aiDecisionTimer: rng.random(Math.max(5, diff.aiDecisionPeriod)),
-    aiMoveDir: Direction.Down,
-    aiWantFire: false,
-    aiBurstTimer: 0,
+    aiSeekFlag: rng.random(100) <= effectiveSeekPct,
+    aiMoveDir: initialMoveDir,
+    aiTickCounter: 0,
+    aiSpecialFirePeriod: 120,
     dead: false,
   };
 }

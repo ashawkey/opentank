@@ -73,10 +73,10 @@ export interface DifficultyConfig {
   enemyAmmoPct: number;      // +0x04: % enemy ammo & StageScore reward scaling
   enemyCountPct: number;     // +0x08: % multiplier for stage enemy counts
   maxAppearPct: number;      // +0x0C: % multiplier for max concurrent enemies
-  aiDecisionPeriod: number;  // +0x10: AI decision interval ticks
+  aiDecisionPeriod: number;  // +0x10: base AI period in 25Hz ticks (red = this, non-red = trunc(this*3/2))
   enemyPowerBonus: number;   // +0x14: added to enemy power level
   enemySpeedBonus: number;   // +0x18: added to enemy speed level
-  fireDelayBonus: number;    // +0x1C: added to fire cooldown factor (base 6 + this)
+  fireDelayBonus: number;    // +0x1C: special-attack burst countdown start offset (start = 6 + this, i.e. 4..9 in 0x49506c)
 }
 
 export const DIFFICULTIES: readonly DifficultyConfig[] = [

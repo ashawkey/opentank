@@ -730,11 +730,11 @@ describe('1:1 Fidelity — Disassembly Audit Fixes (Fire Rate, Memory of Sea, AP
     expect(engine.players[0].score - scoreBefore).toBe(200);
     expect(p1.invulnMs).toBe(1000);
 
-    // Helmet gives 25,000ms (or +12,500ms if > 12,500ms, on top of +1,000ms base cookie pickup invuln)
+    // Helmet gives 25,000ms (or +12,500ms if > 12,500ms) followed by shared +1,000ms cookie invuln at 0x4960ba!
     engine.applyCookieEffect(p1, CookieType.Helmet);
-    expect(p1.invulnMs).toBe(25000);
+    expect(p1.invulnMs).toBe(26000);
     engine.applyCookieEffect(p1, CookieType.Helmet);
-    expect(p1.invulnMs).toBe(38500);
+    expect(p1.invulnMs).toBe(39500);
 
     // Enemy pickup eligibility: no enemy picks up Score; non-red enemy picks up matching weapon
     const normalRapidEnemy = createEnemyTank(4, 100, 100, DIFFICULTIES[2], engine.rng);
@@ -779,5 +779,231 @@ describe('1:1 Fidelity — Disassembly Audit Fixes (Fire Rate, Memory of Sea, AP
     expect(engine.map.computeShadowTile(10, 10)).toBe(-1);
     engine.map.set1(9, 9, 39, false); // BL quarter brick does NOT cast TL diagonal shadow
     expect(engine.map.computeShadowTile(10, 10)).toBe(-1);
+  });
+});
+
+describe('1:1 Fidelity — Exact TEnemyTank AI & Special Attack Frequency (0x494c38..0x495080)', () => {
+  it('initializes enemy AI state to exact Tank.exe defaults (aiSpecialFirePeriod=120, aiMoveDir in 1..4, aiTickCounter=0)', () => {
+    const { engine } = startPlaying(2);
+    for (let i = 0; i < 40; i++) {
+      const e = createEnemyTank(16, 10 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+      expect(e.aiSpecialFirePeriod).toBe(120);
+      expect(e.aiTickCounter).toBe(0);
+      expect(e.aiMoveDir).toBeGreaterThanOrEqual(1);
+      expect(e.aiMoveDir).toBeLessThanOrEqual(4);
+    }
+  });
+
+  it('fires mostly Normal shots with periodic escalating Special bursts scaling monotonically across Difficulties 0..5', () => {
+    // Archetype 16 = non-red Explose enemy (weapon=4), archetype 17 = red Explose enemy
+    const simulateEnemy = (difficulty: number, archetypeId: number, controlTicks: number) => {
+      const { engine, p1 } = startPlaying(difficulty, 777 + difficulty * 31 + archetypeId);
+      engine.map.clear();
+      // Wall off Flag with crystal (tile 60) so enemy never suicides on invulnerable Flag or destroys it
+      for (let x = 19; x <= 22; x++) engine.map.set1(x, 28, 60, false);
+      engine.map.set1(19, 29, 60, false);
+      engine.map.set1(19, 30, 60, false);
+      engine.map.set1(22, 29, 60, false);
+      engine.map.set1(22, 30, 60, false);
+      // Keep player out of the way and prevent enemy spawner / stage end
+      p1.x = 38 * TILE_SIZE;
+      p1.y = 28 * TILE_SIZE;
+      p1.invulnMs = 999999;
+      engine.enemyPool = [0];
+      engine.enemiesRemainingToSpawn = 1;
+      engine.enemySpawnTimerMs = 999999;
+
+      const enemy = createEnemyTank(archetypeId, 10 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[difficulty], engine.rng);
+      enemy.spawnAnimMs = 0;
+      enemy.invulnMs = 0;
+      enemy.specialAmmo = 10000;
+      enemy.aiSeekFlag = false;
+      engine.tanks.push(enemy);
+
+      let normalShots = 0;
+      let specialShots = 0;
+      let seenBurstStart = false;
+      const expectedBurstStart = DIFFICULTIES[difficulty].fireDelayBonus + 6;
+
+      for (let t = 0; t < controlTicks * 2; t++) {
+        const prevCount = engine.bullets.length;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+        if (enemy.aiSpecialFirePeriod === expectedBurstStart) {
+          seenBurstStart = true;
+        }
+        for (let b = prevCount; b < engine.bullets.length; b++) {
+          const bul = engine.bullets[b];
+          if (bul.ownerId === enemy.id) {
+            if (bul.weapon === WeaponType.Normal) normalShots++;
+            else specialShots++;
+            bul.dead = true;
+            enemy.activeSlots = Math.max(0, enemy.activeSlots - bul.slotCost);
+          }
+        }
+      }
+      expect(enemy.dead).toBe(false);
+      return { normalShots, specialShots, seenBurstStart };
+    };
+
+    const specialRates: number[] = [];
+    for (let diff = 0; diff <= 5; diff++) {
+      // 3000 control ticks = 120 seconds of gameplay per difficulty (Rapid enemy arch 4 shows full escalating bursts)
+      const res = simulateEnemy(diff, 4, 3000);
+      // Enemy MUST fire Normal shots even while holding plenty of specialAmmo (0x494fe0 Command 5)!
+      expect(res.normalShots).toBeGreaterThan(15);
+      expect(res.specialShots).toBeGreaterThan(0);
+      expect(res.seenBurstStart).toBe(true);
+      // Even Rapid enemy fires far fewer special shots than old 24%/tick bug (which fired ~400+ in 120s on Normal)
+      if (diff <= 2) {
+        expect(res.specialShots).toBeLessThan(150);
+      }
+      specialRates.push(res.specialShots);
+    }
+
+    // Hell (diff 5) must fire special attacks dramatically more often than Very Easy (diff 0)
+    expect(specialRates[5]).toBeGreaterThan(specialRates[0] * 3);
+
+    // Explose enemy (arch 16) fires mostly Normal shots & sparse Explose shots (old bug fired 0 Normal & ~70+ Explose)
+    const exploseNormal = simulateEnemy(2, 16, 3000);
+    expect(exploseNormal.normalShots).toBeGreaterThan(20);
+    expect(exploseNormal.specialShots).toBeGreaterThan(0);
+    expect(exploseNormal.specialShots).toBeLessThan(exploseNormal.normalShots);
+
+    // Red enemy (archetype 17) uses 1.0x period vs non-red 1.5x period -> fires more often than non-red (archetype 16)
+    const red = simulateEnemy(2, 17, 3000);
+    expect(red.normalShots + red.specialShots).toBeGreaterThan(exploseNormal.normalShots + exploseNormal.specialShots);
+  });
+
+  it('makes Mine enemies fire mostly Normal bullets and lay Mines rarely (~1/5 of special triggers, 0x495016)', () => {
+    const { engine, p1 } = startPlaying(2, 4242);
+    engine.map.clear();
+    for (let x = 19; x <= 22; x++) engine.map.set1(x, 28, 60, false);
+    engine.map.set1(19, 29, 60, false);
+    engine.map.set1(19, 30, 60, false);
+    engine.map.set1(22, 29, 60, false);
+    engine.map.set1(22, 30, 60, false);
+    p1.x = 38 * TILE_SIZE;
+    p1.y = 28 * TILE_SIZE;
+    p1.invulnMs = 999999;
+    engine.enemyPool = [0];
+    engine.enemiesRemainingToSpawn = 1;
+    engine.enemySpawnTimerMs = 999999;
+
+    // Archetype 20 = non-red Mine enemy
+    const enemy = createEnemyTank(20, 10 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    enemy.invulnMs = 0;
+    enemy.specialAmmo = 500;
+    enemy.aiSeekFlag = false;
+    engine.tanks.push(enemy);
+
+    let normalShots = 0;
+    let minesLaid = 0;
+    for (let t = 0; t < 4000; t++) {
+      const prevBullets = engine.bullets.length;
+      const prevMines = engine.mines.length;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      for (let b = prevBullets; b < engine.bullets.length; b++) {
+        if (engine.bullets[b].ownerId === enemy.id && engine.bullets[b].weapon === WeaponType.Normal) {
+          normalShots++;
+          engine.bullets[b].dead = true;
+          enemy.activeSlots = Math.max(0, enemy.activeSlots - engine.bullets[b].slotCost);
+        }
+      }
+      if (engine.mines.length > prevMines) {
+        minesLaid += engine.mines.length - prevMines;
+        engine.mines.length = 0;
+      }
+    }
+
+    expect(enemy.dead).toBe(false);
+    // Over 80 seconds (2000 25Hz ticks) on Normal: ~27 Normal shots from 1/75 + ~15 from 4/5 of special triggers; only ~2..12 mines!
+    expect(normalShots).toBeGreaterThan(minesLaid * 3);
+    expect(minesLaid).toBeLessThan(25);
+  });
+
+  it('triggers Red counter-burst (aiSpecialFirePeriod=6) and counter-turn aiMoveDir ONLY on surviving hit (0x493990..0x4939ea)', () => {
+    const { engine, p1 } = startPlaying(2, 555);
+    engine.map.clear();
+    engine.holdEnemyMs = 5000;
+
+    // Archetype 11 = Red Fire enemy with ShieldOfMoon (100% turn check on hit) and armor=3
+    const enemy = createEnemyTank(11, 10 * TILE_SIZE, 8 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    enemy.invulnMs = 0;
+    enemy.dir = Direction.Up; // facing away from P1 so shield doesn't block shot from below
+    enemy.aiMoveDir = Direction.Up;
+    enemy.aiSpecialFirePeriod = 150;
+    engine.tanks.push(enemy);
+
+    p1.x = 10 * TILE_SIZE;
+    p1.y = 11 * TILE_SIZE;
+    p1.dir = Direction.Up;
+    p1.fireCooldownMs = 0;
+    engine.tryFireWeapon(p1, WeaponType.Normal);
+
+    for (let i = 0; i < 20; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      if (enemy.armor < 3) break;
+    }
+    expect(enemy.armor).toBe(2);
+    expect(enemy.aiMoveDir).toBe(Direction.Down); // opposite of bullet dir Up (0 -> 2)
+    expect(enemy.aiSpecialFirePeriod).toBe(6);    // exact 0x4939e0 counter-burst!
+  });
+
+  it('matches exact enemy cookie effects: cap armor at 8, +1000ms invuln, clear slow on 0..3, no Normal->Rapid on Caisson, and exact Max cookie behavior', () => {
+    const { engine } = startPlaying(2, 888);
+    engine.map.clear();
+
+    // 1. Normal-weapon enemy (arch 0) picking up Caisson (19): stays Normal (does NOT become Rapid!) and gets +1000ms invuln
+    const normalEnemy = createEnemyTank(0, 10 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng);
+    normalEnemy.spawnAnimMs = 0;
+    normalEnemy.invulnMs = 0;
+    expect(engine.canTankPickupCookie(normalEnemy, CookieType.Caisson)).toBe(true);
+    engine.applyCookieEffect(normalEnemy, CookieType.Caisson);
+    expect(normalEnemy.specialWeapon).toBe(WeaponType.Normal);
+    expect(normalEnemy.invulnMs).toBe(1000);
+
+    // 2. Cookies 0..3 clear permanent Mine slowed status (0x495a1d) and ArmorUp caps enemy HP at 8 (0x4951bc)
+    const heavyEnemy = createEnemyTank(15, 14 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng); // arch 15: armor 6, red
+    heavyEnemy.spawnAnimMs = 0;
+    heavyEnemy.invulnMs = 0;
+    heavyEnemy.slowed = true;
+    engine.applyCookieEffect(heavyEnemy, CookieType.SpeedUp);
+    expect(heavyEnemy.slowed).toBe(false);
+    expect(heavyEnemy.invulnMs).toBe(1000);
+
+    engine.applyCookieEffect(heavyEnemy, CookieType.ArmorUp); // 6 -> 7
+    engine.applyCookieEffect(heavyEnemy, CookieType.ArmorUp); // 7 -> 8
+    engine.applyCookieEffect(heavyEnemy, CookieType.ArmorUp); // capped at 8!
+    expect(heavyEnemy.armor).toBe(8);
+
+    // 3. Enemy picking up MaxSpeedPower (4) turns even spriteCol enemies visually Red (+1 spriteCol) and does NOT max collector to 4/3
+    const greyEnemy = createEnemyTank(16, 18 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng); // arch 16: spriteCol 20 (even)
+    greyEnemy.spawnAnimMs = 0;
+    greyEnemy.invulnMs = 0;
+    greyEnemy.speedLvl = -1;
+    greyEnemy.powerLvl = 0;
+    const redCollector = createEnemyTank(17, 22 * TILE_SIZE, 10 * TILE_SIZE, DIFFICULTIES[2], engine.rng); // arch 17: spriteCol 21 (odd)
+    redCollector.spawnAnimMs = 0;
+    redCollector.invulnMs = 0;
+    redCollector.speedLvl = -1;
+    redCollector.powerLvl = 1;
+    engine.tanks.push(greyEnemy, redCollector);
+
+    engine.applyCookieEffect(redCollector, CookieType.MaxSpeedPower);
+    expect(greyEnemy.spriteCol).toBe(21); // visually turned Red!
+    expect(greyEnemy.isRed).toBe(true);
+    expect(greyEnemy.auxItem).toBe(AuxItem.MemoryOfSea);
+    expect(redCollector.speedLvl).toBe(0); // +1 only (NOT maxed to 4!)
+    expect(redCollector.powerLvl).toBe(2); // +1 only (NOT maxed to 3!)
+    expect(redCollector.invulnMs).toBe(1000);
+
+    // 4. Enemy picking up MaxCaissonArmor (18) gives +2 armor (capped at 8) and +1x ammo only (NOT 5x max!)
+    const ammoBefore = redCollector.specialAmmo;
+    redCollector.armor = 7;
+    engine.applyCookieEffect(redCollector, CookieType.MaxCaissonArmor);
+    expect(redCollector.armor).toBe(8);
+    expect(redCollector.specialAmmo).toBe(ammoBefore + WEAPONS[redCollector.specialWeapon].ammoBase);
   });
 });

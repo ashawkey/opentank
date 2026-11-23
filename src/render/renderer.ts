@@ -92,6 +92,10 @@ export function getArmorBarGlyphs(armor: number): number[] {
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private assets: AssetLoader;
+  /** When true, omits hardcoded F-key prompts on Title.jpg so the modern Start Menu overlay renders cleanly. */
+  public hideLegacyTitleText = false;
+  /** When true, omits the canvas PAUSED bitmap text while the modern Pause Menu overlay is open. */
+  public hideCanvasPauseBanner = false;
 
   constructor(canvas: HTMLCanvasElement, assets: AssetLoader) {
     const ctx = canvas.getContext('2d');
@@ -123,7 +127,7 @@ export class Renderer {
       case 'playing':
         this.renderPlayfield(engine);
         this.renderHud(engine);
-        if (engine.paused) this.renderPauseBanner();
+        if (engine.paused && !this.hideCanvasPauseBanner) this.renderPauseBanner();
         break;
       case 'stage_out':
         this.renderPlayfield(engine);
@@ -211,6 +215,10 @@ export class Renderer {
     const bg = this.assets.getMapImageSync('title.jpg');
     if (bg) {
       ctx.drawImage(bg, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    }
+
+    if (this.hideLegacyTitleText) {
+      return;
     }
 
     // Exact pulsing main prompt in Text3 at y=180 (0x4ca526..0x4ca596)
