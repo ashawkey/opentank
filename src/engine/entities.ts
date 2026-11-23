@@ -22,6 +22,10 @@ export function allocId(): number {
   return nextEntityId++;
 }
 
+export function resetEntityIdCounter(): void {
+  nextEntityId = 1;
+}
+
 export interface Rect {
   x: number;
   y: number;

@@ -4,11 +4,15 @@ import {
   GameEngine,
   GameOptions,
   HighScoreEntry,
+  OnlineMatchConfig,
   PlayerProfile,
   SaveSlotData,
 } from './engine/gameEngine';
 import { SoundManager } from './audio/soundManager';
 import { InputManager, emptyInput } from './input/inputManager';
+import { LockstepSession } from './net/lockstepSession';
+import { OnlineLobbyConfig } from './net/protocol';
+import { WebRtcTransport } from './net/webrtcTransport';
 import { AssetLoader } from './render/assetLoader';
 import { Renderer } from './render/renderer';
 import { I18N, Lang } from './i18n';
@@ -17,6 +21,7 @@ const STORAGE_OPTIONS = 'tank1d22_options_v1';
 const STORAGE_HISCORE = 'tank1d22_hiscore_v1';
 const STORAGE_SAVES = 'tank1d22_saves_v1';
 const STORAGE_AUTOSAVE = 'tank1d22_autosave_v1';
+const STORAGE_ONLINE_AUTOSAVE = 'tank1d22_online_autosave_v1';
 const STORAGE_LANG = 'tank1d22_lang_v1';
 const MANUAL_SLOT_COUNT = 6;
 
@@ -88,6 +93,7 @@ async function bootstrap(): Promise<void> {
     (_, i) => rawSlots[i] ?? null
   );
   let autoSaveSlot: SaveSlotData | null = loadJson<SaveSlotData | null>(STORAGE_AUTOSAVE, null);
+  let onlineAutoSave: SaveSlotData | null = loadJson<SaveSlotData | null>(STORAGE_ONLINE_AUTOSAVE, null);
 
   const input = new InputManager();
   const renderer = new Renderer(canvas, assets);
@@ -101,23 +107,38 @@ async function bootstrap(): Promise<void> {
   const modalHelp = document.getElementById('modal-help') as HTMLElement;
   const modalSaveLoad = document.getElementById('modal-saveload') as HTMLElement;
   const modalStage = document.getElementById('modal-stage') as HTMLElement;
-  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalStage];
+  const modalOnline = document.getElementById('modal-online') as HTMLElement;
+  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalStage, modalOnline];
 
   let pauseMenuOpen = false;
   let wasPausedBeforeModal = false;
   let reopenPauseMenuAfterModal = false;
+
+  // ---------- Online Co-op State ----------
+  let onlineSession: LockstepSession | null = null;
+  let pendingTransport: WebRtcTransport | null = null;
+  let savedLocalOptionsBeforeOnline: GameOptions | null = null;
+  let onlineDisconnectedInMatch = false;
+
+  const isOnlinePlaying = () => Boolean(onlineSession && onlineSession.phase === 'playing');
+  const isOnlineActive = () => Boolean(onlineSession && onlineSession.phase !== 'disconnected');
 
   const anyModalOpen = () => allModals.some((m) => !m.classList.contains('hidden'));
 
   const engine = new GameEngine(stages, {
     onPlaySfx: (name) => sound.play(name),
     onStateChange: (state) => {
-      if (state === 'hiscore') {
+      if (state === 'hiscore' && !isOnlinePlaying()) {
         saveJson(STORAGE_HISCORE, engine.highScores);
       }
       if (state === 'stage_intro' && engine.hasActiveRun) {
-        autoSaveSlot = engine.exportSaveSlot();
-        saveJson(STORAGE_AUTOSAVE, autoSaveSlot);
+        if (isOnlinePlaying()) {
+          onlineAutoSave = engine.exportSaveSlot();
+          saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
+        } else {
+          autoSaveSlot = engine.exportSaveSlot();
+          saveJson(STORAGE_AUTOSAVE, autoSaveSlot);
+        }
       }
       if (engine.currentStage?.bgBitmap) void assets.ensureMapImage(engine.currentStage.bgBitmap);
       if (engine.currentStage?.siBitmap) void assets.ensureMapImage(engine.currentStage.siBitmap);
@@ -179,6 +200,19 @@ async function bootstrap(): Promise<void> {
     const lastCred = optCredits.options[optCredits.options.length - 1];
     if (lastCred) lastCred.textContent = t.creditsUnlimited;
 
+    // Update localized labels inside Online Lobby selects & placeholders
+    Array.from(onlineOptDiff.options).forEach((o, i) => {
+      o.textContent = t.difficulties[i] ?? o.textContent;
+    });
+    Array.from(onlineOptSpeed.options).forEach((o, i) => {
+      o.textContent = t.speeds[i] ?? o.textContent;
+    });
+    if (onlineOptCredits.options[0]) onlineOptCredits.options[0].textContent = t.creditsZero;
+    const lastOnlineCred = onlineOptCredits.options[onlineOptCredits.options.length - 1];
+    if (lastOnlineCred) lastOnlineCred.textContent = t.creditsUnlimited;
+    onlineHostAnswer.placeholder = t.onlinePasteReplyPlaceholder;
+    onlineJoinOffer.placeholder = t.onlinePasteOfferPlaceholder;
+
     refreshStartMenuContent();
     if (pauseMenuOpen) refreshPauseMenuContent();
     if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
@@ -225,12 +259,22 @@ async function bootstrap(): Promise<void> {
     const info = document.getElementById('pause-stage-info') as HTMLElement;
     const diffName = t.difficulties[engine.difficulty] ?? '';
     info.textContent = `${t.slotStage(engine.stageNumber)} · ${diffName}`;
+
+    // In online mode, Save is allowed (Load is disabled in-match); Restart Stage is Host-only
+    const online = isOnlinePlaying();
+    const restartBtn = pauseMenuOverlay.querySelector<HTMLButtonElement>('[data-pause-action="restart"]');
+    if (restartBtn) restartBtn.classList.toggle('hidden', online && onlineSession?.role !== 'host');
+
     pauseMenuFocusIdx = applyMenuFocus(pauseMenuOverlay, '.pause-menu-item', pauseMenuFocusIdx);
   }
 
   function openPauseMenu(): void {
     if (engine.state !== 'playing' && engine.state !== 'stage_intro') return;
-    engine.paused = true;
+    if (isOnlinePlaying()) {
+      onlineSession?.requestPause();
+    } else {
+      engine.paused = true;
+    }
     pauseMenuOpen = true;
     renderer.hideCanvasPauseBanner = true;
     pauseMenuFocusIdx = 0;
@@ -243,7 +287,11 @@ async function bootstrap(): Promise<void> {
     renderer.hideCanvasPauseBanner = false;
     pauseMenuOverlay.classList.add('hidden');
     if (resumeGame && (engine.state === 'playing' || engine.state === 'stage_intro')) {
-      engine.paused = false;
+      if (isOnlinePlaying()) {
+        onlineSession?.requestResume();
+      } else {
+        engine.paused = false;
+      }
     }
     canvas.focus();
   }
@@ -351,6 +399,9 @@ async function bootstrap(): Promise<void> {
         syncOverlaysWithEngineState();
         canvas.focus();
         break;
+      case 'open-online':
+        openOnlineModal();
+        break;
       case 'open-load':
         renderSaveSlots();
         openModal(modalSaveLoad);
@@ -401,7 +452,11 @@ async function bootstrap(): Promise<void> {
         break;
       case 'restart':
         closePauseMenu(true);
-        engine.beginStage();
+        if (isOnlinePlaying()) {
+          onlineSession?.hostRestartStage();
+        } else {
+          engine.beginStage();
+        }
         syncOverlaysWithEngineState();
         canvas.focus();
         break;
@@ -414,8 +469,12 @@ async function bootstrap(): Promise<void> {
         break;
       case 'quit-title':
         closePauseMenu(false);
-        engine.returnToTitle();
-        syncOverlaysWithEngineState();
+        if (isOnlineActive() || onlineDisconnectedInMatch) {
+          cleanupOnlineSession(true);
+        } else {
+          engine.returnToTitle();
+          syncOverlaysWithEngineState();
+        }
         break;
     }
   }
@@ -616,7 +675,7 @@ async function bootstrap(): Promise<void> {
       const loadBtn = document.createElement('button');
       loadBtn.className = 'game-btn game-btn-gold';
       loadBtn.textContent = t.btnLoad;
-      loadBtn.disabled = !slot;
+      loadBtn.disabled = !slot || isOnlinePlaying();
       loadBtn.addEventListener('click', onLoad);
       actions.append(loadBtn);
     }
@@ -788,12 +847,593 @@ async function bootstrap(): Promise<void> {
     fileInput.value = '';
   });
 
+  // ---------- Online Co-op Modal & Lockstep Wiring ----------
+  const onlineViewMode = document.getElementById('online-view-mode') as HTMLElement;
+  const onlineViewHost = document.getElementById('online-view-host') as HTMLElement;
+  const onlineViewJoin = document.getElementById('online-view-join') as HTMLElement;
+  const onlineViewLobby = document.getElementById('online-view-lobby') as HTMLElement;
+
+  const onlineLocalName = document.getElementById('online-local-name') as HTMLInputElement;
+  const onlineHostOffer = document.getElementById('online-host-offer') as HTMLTextAreaElement;
+  const onlineHostAnswer = document.getElementById('online-host-answer') as HTMLTextAreaElement;
+  const onlineHostStatus = document.getElementById('online-host-status') as HTMLElement;
+  const onlineJoinOffer = document.getElementById('online-join-offer') as HTMLTextAreaElement;
+  const onlineJoinStep2 = document.getElementById('online-join-step2') as HTMLElement;
+  const onlineJoinAnswer = document.getElementById('online-join-answer') as HTMLTextAreaElement;
+  const onlineJoinStatus = document.getElementById('online-join-status') as HTMLElement;
+
+  const onlineLobbyPing = document.getElementById('online-lobby-ping') as HTMLElement;
+  const onlineLobbyP1 = document.getElementById('online-lobby-p1') as HTMLElement;
+  const onlineLobbyP2 = document.getElementById('online-lobby-p2') as HTMLElement;
+  const onlineStageMismatch = document.getElementById('online-stage-mismatch') as HTMLElement;
+  const onlineGuestWait = document.getElementById('online-guest-wait') as HTMLElement;
+
+  const onlineOptDiff = document.getElementById('online-opt-diff') as HTMLSelectElement;
+  const onlineOptSpeed = document.getElementById('online-opt-speed') as HTMLSelectElement;
+  const onlineOptCredits = document.getElementById('online-opt-credits') as HTMLSelectElement;
+  const onlineOptStage = document.getElementById('online-opt-stage') as HTMLInputElement;
+  const onlineOptDelay = document.getElementById('online-opt-delay') as HTMLSelectElement;
+  const onlineOptFriendly = document.getElementById('online-opt-friendly') as HTMLInputElement;
+  const onlineOptRandom = document.getElementById('online-opt-random') as HTMLInputElement;
+  const onlineOptSave = document.getElementById('online-opt-save') as HTMLSelectElement;
+  const onlineLobbySavePreview = document.getElementById('online-lobby-save-preview') as HTMLElement;
+  const onlineLobbyInputs = [
+    onlineOptDiff,
+    onlineOptSpeed,
+    onlineOptCredits,
+    onlineOptStage,
+    onlineOptDelay,
+    onlineOptFriendly,
+    onlineOptRandom,
+  ];
+  const onlineSaveLockedInputs = [
+    onlineOptDiff,
+    onlineOptCredits,
+    onlineOptStage,
+    onlineOptRandom,
+  ];
+
+  const btnOnlineBack = document.getElementById('btn-online-back') as HTMLButtonElement;
+  const btnOnlineDisconnect = document.getElementById('btn-online-disconnect') as HTMLButtonElement;
+  const btnOnlineConnect = document.getElementById('btn-online-connect') as HTMLButtonElement;
+  const btnOnlineStart = document.getElementById('btn-online-start') as HTMLButtonElement;
+  const btnOnlineCancel = document.getElementById('btn-online-cancel') as HTMLButtonElement;
+  const btnCopyOffer = document.getElementById('btn-copy-offer') as HTMLButtonElement;
+  const btnCopyAnswer = document.getElementById('btn-copy-answer') as HTMLButtonElement;
+  const btnGenerateAnswer = document.getElementById('btn-generate-answer') as HTMLButtonElement;
+
+  const onlineHudPill = document.getElementById('online-hud-pill') as HTMLElement;
+  const onlineBanner = document.getElementById('online-banner') as HTMLElement;
+  const onlineBannerText = document.getElementById('online-banner-text') as HTMLElement;
+  const btnOnlineBannerSolo = document.getElementById('btn-online-banner-solo') as HTMLButtonElement;
+  const btnOnlineBannerQuit = document.getElementById('btn-online-banner-quit') as HTMLButtonElement;
+
+  type OnlineView = 'mode' | 'host' | 'join' | 'lobby';
+
+  function setOnlineStatus(el: HTMLElement, text: string, isError = false): void {
+    el.textContent = text;
+    el.classList.toggle('error', isError);
+  }
+
+  function formatOnlineError(err: unknown): string {
+    const t = tr();
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg === 'WRONG_CODE_TYPE') return t.onlineErrWrongType;
+    if (msg === 'INVALID_FORMAT' || msg === 'INVALID_SDP') return t.onlineErrInvalidCode;
+    return t.onlineErrFailed;
+  }
+
+  async function copyTextareaValue(ta: HTMLTextAreaElement, btn: HTMLButtonElement): Promise<void> {
+    const text = ta.value.trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+    }
+    const t = tr();
+    btn.textContent = t.onlineCopied;
+    setTimeout(() => {
+      btn.textContent = tr().onlineCopy;
+    }, 1400);
+  }
+
+  function showOnlineView(view: OnlineView): void {
+    onlineViewMode.classList.toggle('hidden', view !== 'mode');
+    onlineViewHost.classList.toggle('hidden', view !== 'host');
+    onlineViewJoin.classList.toggle('hidden', view !== 'join');
+    onlineViewLobby.classList.toggle('hidden', view !== 'lobby');
+
+    btnOnlineBack.classList.toggle('hidden', view !== 'host' && view !== 'join');
+    btnOnlineDisconnect.classList.toggle('hidden', view !== 'lobby');
+    btnOnlineConnect.classList.toggle('hidden', view !== 'host');
+    btnOnlineStart.classList.toggle('hidden', !(view === 'lobby' && onlineSession?.role === 'host'));
+    btnOnlineCancel.classList.toggle('hidden', view === 'lobby');
+  }
+
+  function formatSaveSelectLabel(prefix: string, slot: SaveSlotData): string {
+    const t = tr();
+    const diffName = t.difficulties[slot.difficulty] ?? '';
+    return `${prefix} · ${t.slotStage(slot.stageNumber)} · ${diffName} · ${t.slotCredits(slot.creditsLeft)}`;
+  }
+
+  function populateOnlineSaveSelect(): void {
+    const t = tr();
+    const prev = onlineOptSave.value;
+    onlineOptSave.innerHTML = '';
+
+    const optNew = document.createElement('option');
+    optNew.value = '';
+    optNew.textContent = t.onlineNewGameOpt;
+    onlineOptSave.append(optNew);
+
+    if (onlineAutoSave) {
+      const opt = document.createElement('option');
+      opt.value = 'online_auto';
+      opt.textContent = formatSaveSelectLabel(t.onlineAutoSaveLabel, onlineAutoSave);
+      onlineOptSave.append(opt);
+    }
+    if (autoSaveSlot) {
+      const opt = document.createElement('option');
+      opt.value = 'auto';
+      opt.textContent = formatSaveSelectLabel(t.onlineLocalAutoLabel, autoSaveSlot);
+      onlineOptSave.append(opt);
+    }
+    for (let i = 0; i < MANUAL_SLOT_COUNT; i++) {
+      const slot = saveSlots[i];
+      if (!slot) continue;
+      const opt = document.createElement('option');
+      opt.value = `slot_${i}`;
+      opt.textContent = formatSaveSelectLabel(`${t.slotPrefix} ${i + 1}`, slot);
+      onlineOptSave.append(opt);
+    }
+
+    if (Array.from(onlineOptSave.options).some((o) => o.value === prev)) {
+      onlineOptSave.value = prev;
+    } else {
+      onlineOptSave.value = '';
+    }
+  }
+
+  function getSelectedOnlineSave(): { slot: SaveSlotData | null; summary: string | null } {
+    const val = onlineOptSave.value;
+    const selectedText = onlineOptSave.selectedOptions[0]?.textContent ?? null;
+    if (val === 'online_auto' && onlineAutoSave) return { slot: onlineAutoSave, summary: selectedText };
+    if (val === 'auto' && autoSaveSlot) return { slot: autoSaveSlot, summary: selectedText };
+    if (val.startsWith('slot_')) {
+      const idx = Number(val.slice(5));
+      const slot = saveSlots[idx] ?? null;
+      if (slot) return { slot, summary: selectedText };
+    }
+    return { slot: null, summary: null };
+  }
+
+  function syncHostSaveSelectionUI(): void {
+    const t = tr();
+    const { slot } = getSelectedOnlineSave();
+    const isHost = onlineSession?.role === 'host';
+    if (slot) {
+      onlineOptDiff.value = String(slot.difficulty);
+      onlineOptCredits.value = String(slot.creditsLeft);
+      onlineOptStage.value = String(slot.stageIndex);
+      onlineOptRandom.checked = false;
+    }
+    for (const el of onlineSaveLockedInputs) {
+      el.disabled = !isHost || Boolean(slot);
+    }
+    btnOnlineStart.textContent = slot ? t.onlineResumeBtn : t.onlineStartMatch;
+  }
+
+  function readLobbyConfigFromUI(): OnlineLobbyConfig {
+    const { summary } = getSelectedOnlineSave();
+    return {
+      difficulty: Number(onlineOptDiff.value),
+      credits: Number(onlineOptCredits.value),
+      gameSpeed: Number(onlineOptSpeed.value),
+      startStage: Math.max(1, Math.min(Math.max(1, engine.stages.length), Number(onlineOptStage.value) || 1)),
+      friendlyFire: onlineOptFriendly.checked,
+      randomStages: onlineOptRandom.checked,
+      inputDelayTicks: Number(onlineOptDelay.value) || 3,
+      saveSlotSummary: summary,
+    };
+  }
+
+  function applyLobbyConfigToUI(cfg: OnlineLobbyConfig): void {
+    onlineOptDiff.value = String(cfg.difficulty);
+    onlineOptCredits.value = String(cfg.credits);
+    onlineOptSpeed.value = String(cfg.gameSpeed);
+    onlineOptStage.value = String(cfg.startStage);
+    onlineOptFriendly.checked = cfg.friendlyFire;
+    onlineOptRandom.checked = cfg.randomStages;
+    onlineOptDelay.value = String(cfg.inputDelayTicks);
+    if (onlineSession?.role === 'guest') {
+      onlineLobbySavePreview.textContent = cfg.saveSlotSummary ?? tr().onlineNewGameOpt;
+    }
+  }
+
+  function updateOnlineHud(): void {
+    const t = tr();
+    if (onlineDisconnectedInMatch) {
+      onlineHudPill.classList.add('hidden');
+      onlineBanner.classList.remove('hidden');
+      onlineBanner.classList.add('error');
+      onlineBannerText.textContent = t.onlineDisconnectedBanner;
+      btnOnlineBannerSolo.classList.remove('hidden');
+      btnOnlineBannerQuit.classList.remove('hidden');
+      return;
+    }
+
+    if (!onlineSession || onlineSession.phase !== 'playing') {
+      onlineHudPill.classList.add('hidden');
+      onlineBanner.classList.add('hidden');
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.add('hidden');
+      return;
+    }
+
+    const pingStr = onlineSession.pingMs !== null ? `${onlineSession.pingMs}ms` : '--ms';
+    onlineHudPill.textContent = `ONLINE · P${onlineSession.localPlayerNum} · ${pingStr}`;
+    onlineHudPill.classList.remove('hidden');
+
+    if (onlineSession.desynced) {
+      onlineBanner.classList.remove('hidden');
+      onlineBanner.classList.add('error');
+      onlineBannerText.textContent = t.onlineDesyncWarn;
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.add('hidden');
+    } else if (onlineSession.pausedBy !== null && !pauseMenuOpen) {
+      onlineBanner.classList.remove('hidden');
+      onlineBanner.classList.remove('error');
+      onlineBannerText.textContent = t.onlinePausedBy(onlineSession.pausedBy);
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.add('hidden');
+    } else if (onlineSession.stalled) {
+      onlineBanner.classList.remove('hidden');
+      onlineBanner.classList.remove('error');
+      onlineBannerText.textContent = t.onlineWaitingPartner;
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.add('hidden');
+    } else {
+      onlineBanner.classList.add('hidden');
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.add('hidden');
+    }
+  }
+
+  function cleanupOnlineSession(returnTitle = false): void {
+    pendingTransport?.close();
+    pendingTransport = null;
+    onlineSession?.disconnect();
+    onlineSession = null;
+    onlineDisconnectedInMatch = false;
+
+    if (savedLocalOptionsBeforeOnline) {
+      engine.options = { ...savedLocalOptionsBeforeOnline };
+      savedLocalOptionsBeforeOnline = null;
+    }
+
+    onlineHudPill.classList.add('hidden');
+    onlineBanner.classList.add('hidden');
+    btnOnlineBannerSolo.classList.add('hidden');
+    btnOnlineBannerQuit.classList.add('hidden');
+
+    if (returnTitle) {
+      pauseMenuOpen = false;
+      renderer.hideCanvasPauseBanner = false;
+      pauseMenuOverlay.classList.add('hidden');
+      for (const m of allModals) m.classList.add('hidden');
+      engine.returnToTitle();
+      syncOverlaysWithEngineState();
+      canvas.focus();
+    }
+  }
+
+  function attachConnectedSession(role: 'host' | 'guest', transport: WebRtcTransport): void {
+    pendingTransport = null;
+    const myName = onlineLocalName.value.trim() || (role === 'host' ? 'Player 1' : 'Player 2');
+
+    if (!savedLocalOptionsBeforeOnline) {
+      savedLocalOptionsBeforeOnline = { ...engine.options };
+    }
+
+    const session = new LockstepSession(role, transport, engine, myName, {
+      onPeerHello: (peerName, stageCount) => {
+        if (role === 'host') {
+          onlineLobbyP1.textContent = session.localName;
+          onlineLobbyP2.textContent = peerName;
+          session.sendLobbyConfig(readLobbyConfigFromUI());
+        } else {
+          onlineLobbyP1.textContent = peerName;
+          onlineLobbyP2.textContent = session.localName;
+        }
+        onlineStageMismatch.classList.toggle('hidden', stageCount === engine.stages.length);
+      },
+      onLobbyConfig: (cfg) => {
+        if (role === 'guest') applyLobbyConfigToUI(cfg);
+      },
+      onMatchStarted: () => {
+        void sound.unlock();
+        onlineDisconnectedInMatch = false;
+        reopenPauseMenuAfterModal = false;
+        pauseMenuOpen = false;
+        renderer.hideCanvasPauseBanner = false;
+        for (const m of allModals) m.classList.add('hidden');
+        syncOverlaysWithEngineState();
+        updateOnlineHud();
+        canvas.focus();
+      },
+      onPauseChanged: (pausedBy) => {
+        if (pausedBy === null && pauseMenuOpen) {
+          pauseMenuOpen = false;
+          renderer.hideCanvasPauseBanner = false;
+          pauseMenuOverlay.classList.add('hidden');
+          canvas.focus();
+        }
+        updateOnlineHud();
+      },
+      onReturnLobby: () => {
+        pauseMenuOpen = false;
+        renderer.hideCanvasPauseBanner = false;
+        pauseMenuOverlay.classList.add('hidden');
+        showOnlineView('lobby');
+        openModal(modalOnline);
+        updateOnlineHud();
+      },
+      onPingUpdate: (pingMs) => {
+        onlineLobbyPing.textContent = `${pingMs} ms`;
+        updateOnlineHud();
+      },
+      onDesync: () => {
+        updateOnlineHud();
+      },
+      onDisconnect: () => {
+        const wasPlaying =
+          engine.state === 'playing' ||
+          engine.state === 'stage_intro' ||
+          engine.state === 'stage_out' ||
+          engine.state === 'stage_score';
+        if (wasPlaying) {
+          if (engine.hasActiveRun) {
+            onlineAutoSave = engine.exportSaveSlot();
+            saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
+          }
+          onlineDisconnectedInMatch = true;
+          engine.paused = true;
+          updateOnlineHud();
+        } else {
+          cleanupOnlineSession(false);
+          showOnlineView('mode');
+          setOnlineStatus(onlineHostStatus, tr().onlineDisconnectedBanner, true);
+        }
+      },
+    });
+
+    onlineSession = session;
+
+    // Populate lobby UI
+    onlineOptStage.max = String(Math.max(1, engine.stages.length));
+    populateOnlineSaveSelect();
+    applyLobbyConfigToUI({
+      difficulty: engine.options.difficulty,
+      credits: engine.options.credits,
+      gameSpeed: engine.options.gameSpeed,
+      startStage: engine.options.startStage,
+      friendlyFire: engine.options.friendlyFire,
+      randomStages: engine.options.randomStages,
+      inputDelayTicks: 3,
+      saveSlotSummary: null,
+    });
+    const isHost = role === 'host';
+    for (const el of onlineLobbyInputs) el.disabled = !isHost;
+    onlineOptSave.parentElement?.classList.toggle('hidden', !isHost);
+    onlineLobbySavePreview.classList.toggle('hidden', isHost);
+    onlineLobbySavePreview.textContent = tr().onlineNewGameOpt;
+    if (isHost) syncHostSaveSelectionUI();
+
+    onlineGuestWait.classList.toggle('hidden', isHost);
+    onlineLobbyP1.textContent = isHost ? myName : 'Player 1';
+    onlineLobbyP2.textContent = isHost ? 'Player 2' : myName;
+    onlineLobbyPing.textContent = '-- ms';
+    onlineStageMismatch.classList.add('hidden');
+
+    showOnlineView('lobby');
+    session.sendHello();
+    if (isHost) {
+      session.sendLobbyConfig(readLobbyConfigFromUI());
+    }
+  }
+
+  function openOnlineModal(): void {
+    onlineLocalName.value = engine.options.p1Name || 'Player 1';
+    setOnlineStatus(onlineHostStatus, '');
+    setOnlineStatus(onlineJoinStatus, '');
+    if (onlineSession && onlineSession.phase === 'lobby') {
+      showOnlineView('lobby');
+    } else {
+      showOnlineView('mode');
+    }
+    openModal(modalOnline);
+  }
+
+  document.getElementById('btn-online-host')!.addEventListener('click', async () => {
+    sound.play('Select');
+    pendingTransport?.close();
+    const transport = new WebRtcTransport();
+    pendingTransport = transport;
+
+    onlineHostOffer.value = tr().onlineGathering;
+    onlineHostAnswer.value = '';
+    btnCopyOffer.disabled = true;
+    btnOnlineConnect.disabled = true;
+    setOnlineStatus(onlineHostStatus, '');
+    showOnlineView('host');
+
+    try {
+      const offerCode = await transport.createHostOffer();
+      if (pendingTransport !== transport) return;
+      onlineHostOffer.value = offerCode;
+      btnCopyOffer.disabled = false;
+      btnOnlineConnect.disabled = false;
+    } catch (err) {
+      if (pendingTransport !== transport) return;
+      onlineHostOffer.value = '';
+      setOnlineStatus(onlineHostStatus, formatOnlineError(err), true);
+    }
+  });
+
+  document.getElementById('btn-online-join')!.addEventListener('click', () => {
+    sound.play('Select');
+    pendingTransport?.close();
+    pendingTransport = null;
+    onlineJoinOffer.value = '';
+    onlineJoinAnswer.value = '';
+    onlineJoinStep2.classList.add('hidden');
+    btnGenerateAnswer.disabled = false;
+    setOnlineStatus(onlineJoinStatus, '');
+    showOnlineView('join');
+  });
+
+  btnCopyOffer.addEventListener('click', () => void copyTextareaValue(onlineHostOffer, btnCopyOffer));
+  btnCopyAnswer.addEventListener('click', () => void copyTextareaValue(onlineJoinAnswer, btnCopyAnswer));
+
+  btnOnlineConnect.addEventListener('click', async () => {
+    const transport = pendingTransport;
+    if (!transport) return;
+    const answerCode = onlineHostAnswer.value.trim();
+    if (!answerCode) {
+      setOnlineStatus(onlineHostStatus, tr().onlineErrInvalidCode, true);
+      return;
+    }
+    sound.play('Select');
+    btnOnlineConnect.disabled = true;
+    setOnlineStatus(onlineHostStatus, tr().onlineConnecting);
+    try {
+      await transport.completeHostHandshake(answerCode);
+      await transport.waitForOpen(20000);
+      if (pendingTransport !== transport) return;
+      attachConnectedSession('host', transport);
+    } catch (err) {
+      if (pendingTransport !== transport) return;
+      btnOnlineConnect.disabled = false;
+      setOnlineStatus(onlineHostStatus, formatOnlineError(err), true);
+    }
+  });
+
+  btnGenerateAnswer.addEventListener('click', async () => {
+    const offerCode = onlineJoinOffer.value.trim();
+    if (!offerCode) {
+      setOnlineStatus(onlineJoinStatus, tr().onlineErrInvalidCode, true);
+      return;
+    }
+    sound.play('Select');
+    pendingTransport?.close();
+    const transport = new WebRtcTransport();
+    pendingTransport = transport;
+
+    btnGenerateAnswer.disabled = true;
+    setOnlineStatus(onlineJoinStatus, tr().onlineGathering);
+    try {
+      const answerCode = await transport.acceptOfferAndCreateAnswer(offerCode);
+      if (pendingTransport !== transport) return;
+      onlineJoinAnswer.value = answerCode;
+      onlineJoinStep2.classList.remove('hidden');
+      setOnlineStatus(onlineJoinStatus, tr().onlineWaitingHostConnect);
+
+      await transport.waitForOpen(120000);
+      if (pendingTransport !== transport) return;
+      attachConnectedSession('guest', transport);
+    } catch (err) {
+      if (pendingTransport !== transport) return;
+      btnGenerateAnswer.disabled = false;
+      setOnlineStatus(onlineJoinStatus, formatOnlineError(err), true);
+    }
+  });
+
+  for (const el of onlineLobbyInputs) {
+    el.addEventListener('change', () => {
+      if (onlineSession?.role === 'host' && onlineSession.phase === 'lobby') {
+        onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+      }
+    });
+  }
+
+  onlineOptSave.addEventListener('change', () => {
+    if (onlineSession?.role === 'host' && onlineSession.phase === 'lobby') {
+      syncHostSaveSelectionUI();
+      onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+    }
+  });
+
+  btnOnlineStart.addEventListener('click', () => {
+    if (!onlineSession || onlineSession.role !== 'host' || onlineSession.phase !== 'lobby') return;
+    sound.play('Select');
+    const lobby = readLobbyConfigFromUI();
+    const { slot } = getSelectedOnlineSave();
+    const seed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+    const config: OnlineMatchConfig = {
+      seed,
+      difficulty: lobby.difficulty,
+      credits: lobby.credits,
+      gameSpeed: lobby.gameSpeed,
+      startStage: lobby.startStage,
+      friendlyFire: lobby.friendlyFire,
+      randomStages: lobby.randomStages,
+      p1Name: onlineSession.localName,
+      p2Name: onlineSession.peerName,
+    };
+    onlineSession.hostStartMatch(config, lobby.inputDelayTicks, slot ?? undefined);
+  });
+
+  btnOnlineBack.addEventListener('click', () => {
+    sound.play('Select');
+    pendingTransport?.close();
+    pendingTransport = null;
+    showOnlineView('mode');
+  });
+
+  const closeOnlineModalAndReset = () => {
+    sound.play('Select');
+    cleanupOnlineSession(false);
+    closeAllModals();
+  };
+
+  btnOnlineDisconnect.addEventListener('click', closeOnlineModalAndReset);
+  btnOnlineCancel.addEventListener('click', closeOnlineModalAndReset);
+  document.getElementById('btn-online-close')!.addEventListener('click', closeOnlineModalAndReset);
+  btnOnlineBannerSolo.addEventListener('click', () => {
+    sound.play('Select');
+    cleanupOnlineSession(false);
+    engine.paused = false;
+    canvas.focus();
+  });
+  btnOnlineBannerQuit.addEventListener('click', () => {
+    sound.play('Select');
+    cleanupOnlineSession(true);
+  });
+
   // Finish loading & initialize language
   applyLanguage();
   setProgress(100, '');
   loadingOverlay.classList.add('hidden');
   syncOverlaysWithEngineState();
   canvas.focus();
+
+  // Background-tab lockstep ticker: browsers pause requestAnimationFrame in hidden tabs,
+  // but keep setInterval running when WebRTC is active so switching tabs won't stall your partner.
+  let bgLastTime = performance.now();
+  window.setInterval(() => {
+    const now = performance.now();
+    const dt = now - bgLastTime;
+    bgLastTime = now;
+    if (!document.hidden) return;
+    if (onlineSession && onlineSession.phase === 'playing') {
+      onlineSession.update(dt, emptyInput());
+    } else if (onlineSession && onlineSession.phase === 'lobby') {
+      onlineSession.update(dt, emptyInput());
+    }
+  }, 20);
 
   // ---------- Main RAF Loop ----------
   let lastTime = performance.now();
@@ -838,6 +1478,9 @@ async function bootstrap(): Promise<void> {
       handledEscape = true;
       sound.play('Select');
       if (anyModalOpen()) {
+        if (!modalOnline.classList.contains('hidden')) {
+          cleanupOnlineSession(false);
+        }
         const persistedLang = detectDefaultLang();
         if (currentLang !== persistedLang) {
           currentLang = persistedLang;
@@ -849,8 +1492,16 @@ async function bootstrap(): Promise<void> {
       } else if (engine.state === 'playing' || engine.state === 'stage_intro') {
         openPauseMenu();
       } else if (engine.state !== 'title') {
-        engine.returnToTitle();
+        if (isOnlineActive() || onlineDisconnectedInMatch) {
+          cleanupOnlineSession(true);
+        } else {
+          engine.returnToTitle();
+        }
       }
+    }
+
+    if (onlineSession && onlineSession.phase === 'lobby') {
+      onlineSession.update(dt, emptyInput());
     }
 
     // Pause Menu keyboard navigation
@@ -876,12 +1527,26 @@ async function bootstrap(): Promise<void> {
       } else if (input.consumeJustPressed('KeyP')) {
         closePauseMenu(true);
       }
-      engine.update(0, emptyInput(), emptyInput());
+      if (isOnlinePlaying()) {
+        onlineSession!.update(dt, emptyInput());
+      } else {
+        engine.update(0, emptyInput(), emptyInput());
+      }
     } else if (!anyModalOpen() && !pauseMenuOpen && !handledEscape) {
       const p1 = input.getP1Input();
       const p2 = input.getP2Input();
 
-      if (engine.state === 'splash' || engine.state === 'hiscore') {
+      if (isOnlinePlaying()) {
+        if (input.consumeJustPressed('KeyP') && engine.state === 'playing') {
+          if (onlineSession!.pausedBy === null) onlineSession!.requestPause();
+          else onlineSession!.requestResume();
+        }
+        // Both Host (P1) and Guest (P2) use standard P1 controls in online mode
+        onlineSession!.update(dt, p1);
+        updateOnlineHud();
+      } else if (onlineDisconnectedInMatch) {
+        updateOnlineHud();
+      } else if (engine.state === 'splash' || engine.state === 'hiscore') {
         if (
           p1.fireNormal || p1.fireSpecial || p2.fireNormal || p2.fireSpecial ||
           input.consumeJustPressed('Enter') ||

@@ -63,6 +63,7 @@ import {
   getTankHitbox,
   getTankMaxSlots,
   rectsOverlap,
+  resetEntityIdCounter,
 } from './entities';
 
 export type GameScreenState =
@@ -188,6 +189,18 @@ export interface SaveSlotData {
   creditsLeft: number;
   twoPlayerMode: boolean;
   players: [PlayerProfile, PlayerProfile];
+}
+
+export interface OnlineMatchConfig {
+  seed: number;
+  difficulty: number;
+  credits: number;
+  gameSpeed: number;
+  startStage: number;
+  friendlyFire: boolean;
+  randomStages: boolean;
+  p1Name: string;
+  p2Name: string;
 }
 
 export interface EngineCallbacks {
@@ -442,6 +455,117 @@ export class GameEngine {
 
     this.playSfx('SignIn');
     this.beginStage();
+  }
+
+  /** Deterministic entry point for online 2P lockstep matches (new game or resume from save slot) */
+  startOnlineMatch(config: OnlineMatchConfig, saveSlot?: SaveSlotData): void {
+    resetEntityIdCounter();
+    this.rng.setSeed(config.seed >>> 0);
+    this.tickCount = 0;
+    this.accMs = 0;
+    this.pathRebuildTick = 240;
+    this.prevJoin = [false, false];
+
+    const p1Name = config.p1Name || saveSlot?.players[0]?.name || 'Player 1';
+    const p2Name = config.p2Name || saveSlot?.players[1]?.name || 'Player 2';
+
+    this.options = {
+      ...this.options,
+      difficulty: saveSlot ? saveSlot.difficulty : config.difficulty,
+      credits: saveSlot ? saveSlot.creditsLeft : config.credits,
+      gameSpeed: config.gameSpeed,
+      startStage: saveSlot ? saveSlot.stageIndex : config.startStage,
+      friendlyFire: config.friendlyFire,
+      randomStages: saveSlot ? false : config.randomStages,
+      p1Name,
+      p2Name,
+    };
+
+    if (saveSlot) {
+      const cloned: SaveSlotData = {
+        ...saveSlot,
+        twoPlayerMode: true,
+        players: [
+          JSON.parse(JSON.stringify(saveSlot.players[0])),
+          JSON.parse(JSON.stringify(saveSlot.players[1])),
+        ],
+      };
+      cloned.players[0].name = p1Name;
+      cloned.players[1].name = p2Name;
+      this.difficulty = cloned.difficulty;
+      // Ensure both players are active if resuming a 1P save into 2P co-op
+      for (const pl of cloned.players) {
+        if (!pl.joined || pl.lives <= 0) {
+          pl.joined = true;
+          pl.lives = 4;
+          pl.savedMemory = null;
+          this.applyFreshSpawnLoadout(pl, false);
+        }
+      }
+      this.playSfx('SignIn');
+      this.loadSaveSlot(cloned);
+      return;
+    }
+
+    this.startNewGame(true, config.startStage);
+  }
+
+  /** Fast 32-bit FNV-1a checksum of core simulation state for lockstep desync detection */
+  computeSyncHash(): number {
+    let h = 2166136261 >>> 0;
+    const mix = (v: number) => {
+      h ^= v >>> 0;
+      h = Math.imul(h, 16777619) >>> 0;
+    };
+
+    mix(this.tickCount);
+    mix(this.rng.getSeed());
+    mix(this.stageIndex);
+    mix(this.stageNumber);
+    mix(this.difficulty);
+    mix(this.creditsLeft);
+    mix(this.holdEnemyMs);
+    mix(this.holdPlayerMs);
+    mix(this.flag.alive ? 1 : 0);
+    mix(this.flag.invulnMs);
+    mix(this.enemiesRemainingToSpawn);
+
+    for (const p of this.players) {
+      mix(p.joined ? 1 : 0);
+      mix(p.lives);
+      mix(p.score);
+      mix(p.armor);
+      mix(p.speedLvl);
+      mix(p.powerLvl);
+      mix(p.specialWeapon);
+      mix(p.specialAmmo);
+      mix(p.auxItem);
+    }
+
+    mix(this.tanks.length);
+    for (const t of this.tanks) {
+      mix(t.isPlayer ? 1 : 0);
+      mix(t.playerNum);
+      mix(t.archetypeId + 1);
+      mix(Math.round(t.x * 16));
+      mix(Math.round(t.y * 16));
+      mix(t.dir);
+      mix(t.armor);
+      mix(t.dead ? 1 : 0);
+    }
+
+    mix(this.bullets.length);
+    for (const b of this.bullets) {
+      mix(b.team);
+      mix(b.weapon);
+      mix(Math.round(b.x * 16));
+      mix(Math.round(b.y * 16));
+      mix(b.dir);
+    }
+
+    mix(this.cookies.length);
+    mix(this.mines.length);
+    return h >>> 0;
   }
 
   /** State 1: Live animated Splash Stage demo (Record 0 "TANK" map, exact 0x4c988c) */

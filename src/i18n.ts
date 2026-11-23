@@ -9,6 +9,7 @@ export interface Translations {
   menuContinue: string;
   menu1P: string;
   menu2P: string;
+  menuOnline: string;
   menuLoad: string;
   menuStages: string;
   menuHiscore: string;
@@ -97,6 +98,48 @@ export interface Translations {
   // Weapons & Aux (for Save Slot summary)
   weapons: readonly string[];
   auxItems: readonly string[];
+
+  // Online Co-op (Serverless WebRTC)
+  onlineTitle: string;
+  onlineYourName: string;
+  onlineHostBtn: string;
+  onlineJoinBtn: string;
+  onlineModeHint: string;
+  onlineStep1Host: string;
+  onlineStep2Host: string;
+  onlineStep1Join: string;
+  onlineStep2Join: string;
+  onlineGathering: string;
+  onlineCopy: string;
+  onlineCopied: string;
+  onlinePasteReplyPlaceholder: string;
+  onlinePasteOfferPlaceholder: string;
+  onlineConnectBtn: string;
+  onlineGenerateReplyBtn: string;
+  onlineConnecting: string;
+  onlineWaitingHostConnect: string;
+  onlineBack: string;
+  onlineDisconnect: string;
+  onlineLobbyTitle: string;
+  onlineInputDelay: string;
+  onlineStartMatch: string;
+  onlineWaitingHostStart: string;
+  onlineControlsHint: string;
+  onlineErrInvalidCode: string;
+  onlineErrWrongType: string;
+  onlineErrFailed: string;
+  onlineStageMismatch: string;
+  onlineWaitingPartner: string;
+  onlinePausedBy: (playerNum: 1 | 2) => string;
+  onlineDesyncWarn: string;
+  onlineDisconnectedBanner: string;
+  onlineContinueSoloBtn: string;
+  onlineReturnTitleBtn: string;
+  onlineStartModeLabel: string;
+  onlineNewGameOpt: string;
+  onlineAutoSaveLabel: string;
+  onlineLocalAutoLabel: string;
+  onlineResumeBtn: string;
 }
 
 export const I18N: Record<Lang, Translations> = {
@@ -107,6 +150,7 @@ export const I18N: Record<Lang, Translations> = {
     menuContinue: 'Continue',
     menu1P: '1P Start',
     menu2P: '2P Co-op',
+    menuOnline: 'Online Co-op',
     menuLoad: 'Load Game',
     menuStages: 'Stage Select',
     menuHiscore: 'High Scores',
@@ -188,6 +232,47 @@ export const I18N: Record<Lang, Translations> = {
 
     weapons: ['Normal', 'Rapid', 'Fire', 'AP', 'Explose', 'Mine'],
     auxItems: ['', 'AmphiTank', 'AntiSkid', 'Shield', 'Memory'],
+
+    onlineTitle: 'Online 2P Co-op (P2P)',
+    onlineYourName: 'Your Name',
+    onlineHostBtn: 'Host Game (P1)',
+    onlineJoinBtn: 'Join Game (P2)',
+    onlineModeHint: 'Direct P2P via WebRTC — no server needed. Exchange Invite & Reply codes via chat.',
+    onlineStep1Host: '1. Copy this Invite Code and send it to P2:',
+    onlineStep2Host: '2. Paste P2’s Reply Code below and connect:',
+    onlineStep1Join: '1. Paste P1’s Invite Code below:',
+    onlineStep2Join: '2. Copy this Reply Code and send it back to P1:',
+    onlineGathering: 'Generating code...',
+    onlineCopy: 'Copy',
+    onlineCopied: 'Copied!',
+    onlinePasteReplyPlaceholder: 'Paste Reply Code (T2:...) here',
+    onlinePasteOfferPlaceholder: 'Paste Invite Code (T1:...) here',
+    onlineConnectBtn: 'Connect',
+    onlineGenerateReplyBtn: 'Generate Reply',
+    onlineConnecting: 'Connecting P2P...',
+    onlineWaitingHostConnect: 'Waiting for Host (P1) to paste your Reply Code...',
+    onlineBack: 'Back',
+    onlineDisconnect: 'Disconnect',
+    onlineLobbyTitle: 'P2P Connected — Lobby',
+    onlineInputDelay: 'Input Delay',
+    onlineStartMatch: 'Start Co-op Match',
+    onlineWaitingHostStart: 'Waiting for Host to start the match...',
+    onlineControlsHint: 'Both P1 and P2 use WASD + U / I (or J / Space / K).',
+    onlineErrInvalidCode: 'Invalid or incomplete code. Please copy the entire code.',
+    onlineErrWrongType: 'Wrong code type! Invite codes start with T1:, Reply codes start with T2:.',
+    onlineErrFailed: 'P2P connection failed (may be blocked by strict NAT/firewall).',
+    onlineStageMismatch: 'Warning: stage packs differ between peers. Use default stages to avoid desync.',
+    onlineWaitingPartner: 'Waiting for partner...',
+    onlinePausedBy: (n) => `Paused by P${n}`,
+    onlineDesyncWarn: 'Sync mismatch detected!',
+    onlineDisconnectedBanner: 'Partner disconnected (progress auto-saved).',
+    onlineContinueSoloBtn: 'Continue Solo',
+    onlineReturnTitleBtn: 'Return to Title',
+    onlineStartModeLabel: 'Start / Resume Save',
+    onlineNewGameOpt: 'New Game',
+    onlineAutoSaveLabel: 'Online Auto',
+    onlineLocalAutoLabel: 'Local Auto',
+    onlineResumeBtn: 'Resume Saved Match',
   },
 
   zh: {
@@ -197,6 +282,7 @@ export const I18N: Record<Lang, Translations> = {
     menuContinue: '继续游戏',
     menu1P: '单人游戏',
     menu2P: '双人合作',
+    menuOnline: '在线联机',
     menuLoad: '读取存档',
     menuStages: '选择关卡',
     menuHiscore: '高分榜',
@@ -278,5 +364,46 @@ export const I18N: Record<Lang, Translations> = {
 
     weapons: ['普通', '连发', '火焰', '穿甲', '爆破', '地雷'],
     auxItems: ['', '两栖', '防滑', '月盾', '海忆'],
+
+    onlineTitle: '在线双人联机 (P2P)',
+    onlineYourName: '你的昵称',
+    onlineHostBtn: '创建房间 (P1 房主)',
+    onlineJoinBtn: '加入房间 (P2 客机)',
+    onlineModeHint: '无服务器 WebRTC 直连 — 通过聊天软件互发邀请码与回复码即可联机。',
+    onlineStep1Host: '1. 复制下方邀请码发送给 P2：',
+    onlineStep2Host: '2. 粘贴 P2 发回的回复码并连接：',
+    onlineStep1Join: '1. 粘贴 P1 发来的邀请码：',
+    onlineStep2Join: '2. 复制下方回复码发回给 P1：',
+    onlineGathering: '正在生成联机码...',
+    onlineCopy: '复制',
+    onlineCopied: '已复制!',
+    onlinePasteReplyPlaceholder: '在此粘贴回复码 (T2:...)',
+    onlinePasteOfferPlaceholder: '在此粘贴邀请码 (T1:...)',
+    onlineConnectBtn: '建立连接',
+    onlineGenerateReplyBtn: '生成回复码',
+    onlineConnecting: '正在建立 P2P 连接...',
+    onlineWaitingHostConnect: '等待房主 (P1) 粘贴你的回复码...',
+    onlineBack: '返回',
+    onlineDisconnect: '断开连接',
+    onlineLobbyTitle: 'P2P 已连接 — 联机大厅',
+    onlineInputDelay: '输入延迟缓冲',
+    onlineStartMatch: '开始联机游戏',
+    onlineWaitingHostStart: '等待房主开始游戏...',
+    onlineControlsHint: '在线模式下 P1 与 P2 均使用标准 P1 按键 (WASD + U / I / J / 空格)。',
+    onlineErrInvalidCode: '联机码无效或不完整，请确认已完整复制。',
+    onlineErrWrongType: '联机码类型错误！邀请码以 T1: 开头，回复码以 T2: 开头。',
+    onlineErrFailed: 'P2P 连接失败（可能受严格 NAT/防火墙限制）。',
+    onlineStageMismatch: '注意：双方关卡包不一致，请使用默认官方关卡以防不同步。',
+    onlineWaitingPartner: '正在等待队友响应...',
+    onlinePausedBy: (n) => `P${n} 暂停了游戏`,
+    onlineDesyncWarn: '检测到联机状态不同步！',
+    onlineDisconnectedBanner: '队友已断开连接（进度已自动保存）。',
+    onlineContinueSoloBtn: '单人继续',
+    onlineReturnTitleBtn: '返回标题',
+    onlineStartModeLabel: '开局 / 读取存档',
+    onlineNewGameOpt: '开始新游戏',
+    onlineAutoSaveLabel: '联机自动存档',
+    onlineLocalAutoLabel: '本地自动存档',
+    onlineResumeBtn: '从存档继续联机',
   },
 };

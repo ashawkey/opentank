@@ -28,6 +28,10 @@
               <span class="cursor">▶</span>
               <span class="label" data-i18n="menu2P">2P Co-op</span>
             </button>
+            <button id="menu-btn-online" class="title-menu-item" data-menu-action="open-online">
+              <span class="cursor">▶</span>
+              <span class="label" data-i18n="menuOnline">Online Co-op</span>
+            </button>
             <button id="menu-btn-load" class="title-menu-item" data-menu-action="open-load">
               <span class="cursor">▶</span>
               <span class="label" data-i18n="menuLoad">Load Game</span>
@@ -310,6 +314,173 @@
               <button class="game-btn game-btn-gold" data-close="modal-help" data-i18n="btnClose">Close</button>
             </div>
           </div>
+        </div>
+
+        <!-- Online Co-op Dialog (Serverless WebRTC) -->
+        <div id="modal-online" class="dialog-backdrop hidden" role="dialog" aria-modal="true">
+          <div class="game-panel modal-panel">
+            <div class="game-panel-header modal-head-row">
+              <h2 data-i18n="onlineTitle">Online 2P Co-op (P2P)</h2>
+              <button class="game-close-btn" id="btn-online-close">&times;</button>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-body">
+              <!-- View 1: Mode Select -->
+              <div id="online-view-mode" class="online-view">
+                <p class="online-hint" data-i18n="onlineModeHint">Direct P2P via WebRTC — no server needed.</p>
+                <div class="online-name-row">
+                  <label>
+                    <span data-i18n="onlineYourName">Your Name</span>
+                    <input id="online-local-name" type="text" maxlength="15" value="Player 1" />
+                  </label>
+                </div>
+                <div class="online-mode-btns">
+                  <button id="btn-online-host" class="game-btn game-btn-gold online-big-btn" data-i18n="onlineHostBtn">Host Game (P1)</button>
+                  <button id="btn-online-join" class="game-btn online-big-btn" data-i18n="onlineJoinBtn">Join Game (P2)</button>
+                </div>
+              </div>
+
+              <!-- View 2: Host Handshake -->
+              <div id="online-view-host" class="online-view hidden">
+                <div class="online-step">
+                  <div class="online-step-label" data-i18n="onlineStep1Host">1. Copy this Invite Code and send it to P2:</div>
+                  <div class="online-code-row">
+                    <textarea id="online-host-offer" class="online-code-box" rows="3" readonly></textarea>
+                    <button id="btn-copy-offer" class="game-btn" data-i18n="onlineCopy">Copy</button>
+                  </div>
+                </div>
+                <div class="online-step">
+                  <div class="online-step-label" data-i18n="onlineStep2Host">2. Paste P2’s Reply Code below and connect:</div>
+                  <textarea id="online-host-answer" class="online-code-box" rows="3" placeholder="Paste Reply Code (T2:...) here"></textarea>
+                </div>
+                <div id="online-host-status" class="online-status-msg"></div>
+              </div>
+
+              <!-- View 3: Join Handshake -->
+              <div id="online-view-join" class="online-view hidden">
+                <div class="online-step">
+                  <div class="online-step-label" data-i18n="onlineStep1Join">1. Paste P1’s Invite Code below:</div>
+                  <textarea id="online-join-offer" class="online-code-box" rows="3" placeholder="Paste Invite Code (T1:...) here"></textarea>
+                  <div class="online-inline-actions">
+                    <button id="btn-generate-answer" class="game-btn game-btn-gold" data-i18n="onlineGenerateReplyBtn">Generate Reply</button>
+                  </div>
+                </div>
+                <div id="online-join-step2" class="online-step hidden">
+                  <div class="online-step-label" data-i18n="onlineStep2Join">2. Copy this Reply Code and send it back to P1:</div>
+                  <div class="online-code-row">
+                    <textarea id="online-join-answer" class="online-code-box" rows="3" readonly></textarea>
+                    <button id="btn-copy-answer" class="game-btn" data-i18n="onlineCopy">Copy</button>
+                  </div>
+                </div>
+                <div id="online-join-status" class="online-status-msg"></div>
+              </div>
+
+              <!-- View 4: Connected Lobby -->
+              <div id="online-view-lobby" class="online-view hidden">
+                <div class="online-lobby-header">
+                  <span class="online-lobby-badge" data-i18n="onlineLobbyTitle">P2P Connected — Lobby</span>
+                  <span id="online-lobby-ping" class="online-ping-tag">-- ms</span>
+                </div>
+                <div class="online-lobby-players">
+                  <div class="online-player-card">
+                    <span class="slot-name">P1</span>
+                    <span id="online-lobby-p1">Player 1</span>
+                  </div>
+                  <div class="online-player-card">
+                    <span class="slot-name">P2</span>
+                    <span id="online-lobby-p2">Player 2</span>
+                  </div>
+                </div>
+                <div id="online-stage-mismatch" class="online-warn hidden" data-i18n="onlineStageMismatch"></div>
+                <div class="online-save-row">
+                  <label>
+                    <span data-i18n="onlineStartModeLabel">Start / Resume Save</span>
+                    <select id="online-opt-save"></select>
+                  </label>
+                  <div id="online-lobby-save-preview" class="online-save-preview hidden"></div>
+                </div>
+                <div class="form-grid online-lobby-grid">
+                  <label>
+                    <span data-i18n="optDifficulty">Difficulty</span>
+                    <select id="online-opt-diff">
+                      <option value="0">Very Easy</option>
+                      <option value="1">Easy</option>
+                      <option value="2" selected>Normal</option>
+                      <option value="3">Hard</option>
+                      <option value="4">Evil</option>
+                      <option value="5">Hell</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span data-i18n="optSpeed">Game Speed</span>
+                    <select id="online-opt-speed">
+                      <option value="0">83%</option>
+                      <option value="1" selected>100%</option>
+                      <option value="2">117%</option>
+                      <option value="3">133%</option>
+                      <option value="4">150%</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span data-i18n="optCredits">Credits</span>
+                    <select id="online-opt-credits">
+                      <option value="0">0</option>
+                      <option value="1">1</option>
+                      <option value="3">3</option>
+                      <option value="5" selected>5</option>
+                      <option value="9">9</option>
+                      <option value="99">99</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span data-i18n="optStartStage">Start Stage</span>
+                    <input id="online-opt-stage" type="number" min="1" max="52" value="1" />
+                  </label>
+                  <label>
+                    <span data-i18n="onlineInputDelay">Input Delay</span>
+                    <select id="online-opt-delay">
+                      <option value="1">1 tick (20ms)</option>
+                      <option value="2">2 ticks (40ms)</option>
+                      <option value="3" selected>3 ticks (60ms)</option>
+                      <option value="4">4 ticks (80ms)</option>
+                      <option value="5">5 ticks (100ms)</option>
+                      <option value="6">6 ticks (120ms)</option>
+                      <option value="8">8 ticks (160ms)</option>
+                    </select>
+                  </label>
+                  <div class="checkbox-stack">
+                    <label class="check-row">
+                      <input id="online-opt-friendly" type="checkbox" />
+                      <span data-i18n="optFriendlyFire">Friendly Fire</span>
+                    </label>
+                    <label class="check-row">
+                      <input id="online-opt-random" type="checkbox" />
+                      <span data-i18n="optRandomStages">Random Stages</span>
+                    </label>
+                  </div>
+                </div>
+                <p class="online-hint" data-i18n="onlineControlsHint">Both P1 and P2 use WASD + U / I.</p>
+                <div id="online-guest-wait" class="online-status-msg hidden" data-i18n="onlineWaitingHostStart">Waiting for Host to start the match...</div>
+              </div>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-footer">
+              <button id="btn-online-back" class="game-btn hidden" data-i18n="onlineBack">Back</button>
+              <button id="btn-online-disconnect" class="game-btn game-btn-danger hidden" data-i18n="onlineDisconnect">Disconnect</button>
+              <div class="spacer"></div>
+              <button id="btn-online-connect" class="game-btn game-btn-gold hidden" data-i18n="onlineConnectBtn">Connect</button>
+              <button id="btn-online-start" class="game-btn game-btn-gold hidden" data-i18n="onlineStartMatch">Start Co-op Match</button>
+              <button id="btn-online-cancel" class="game-btn" data-i18n="btnClose">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- In-Game Online HUD Pill & Status Banner -->
+        <div id="online-hud-pill" class="online-hud-pill hidden"></div>
+        <div id="online-banner" class="online-banner hidden">
+          <span id="online-banner-text"></span>
+          <button id="btn-online-banner-solo" class="game-btn hidden" data-i18n="onlineContinueSoloBtn">Continue Solo</button>
+          <button id="btn-online-banner-quit" class="game-btn game-btn-gold hidden" data-i18n="onlineReturnTitleBtn">Return to Title</button>
         </div>
 
         <!-- Initial Asset Loading Overlay -->
