@@ -34,6 +34,8 @@ export function formatFloatingText(
       return t.floatingCombos(p.combos, p.pts, p.pct);
     case 'extra_life':
       return t.floatingExtraLife;
+    case 'localized':
+      return lang === 'zh' ? p.zh : p.en;
   }
 }
 
@@ -162,6 +164,23 @@ export class Renderer {
       }
     };
 
+    const renderHudWithHooks = () => {
+      let skipVanillaHud = false;
+      if (engine.hooks.has('beforeRenderHud')) {
+        const hudCtx = engine.hooks.emit('beforeRenderHud', {
+          engine,
+          ctx,
+          renderer: this,
+          cancel: false,
+        });
+        skipVanillaHud = hudCtx.cancel;
+      }
+      if (!skipVanillaHud) {
+        this.renderHud(engine);
+      }
+      emitHudHook();
+    };
+
     switch (engine.state) {
       case 'splash':
         this.renderPlayfield(engine);
@@ -182,15 +201,13 @@ export class Renderer {
       case 'playing':
         this.renderPlayfield(engine);
         emitPlayfieldHook();
-        this.renderHud(engine);
-        emitHudHook();
+        renderHudWithHooks();
         if (engine.paused && !this.hideCanvasPauseBanner) this.renderPauseBanner();
         break;
       case 'stage_out':
         this.renderPlayfield(engine);
         emitPlayfieldHook();
-        this.renderHud(engine);
-        emitHudHook();
+        renderHudWithHooks();
         this.renderStageOutOverlay(engine);
         break;
       case 'stage_score':
@@ -252,8 +269,13 @@ export class Renderer {
     }
   }
 
+  /** Draw a sprite from any loaded sheet (public helper for Mod HUD / Playfield overlays) */
+  drawSprite(sheetName: string, index: number, x: number, y: number, w?: number, h?: number): void {
+    this.assets.drawSprite(this.ctx, sheetName, index, x, y, w, h);
+  }
+
   /** Draw a 2-cell wide icon from Text.png (indices 0..25 or 128..137) */
-  private drawTextIcon(startIdx: number, x: number, y: number): void {
+  drawTextIcon(startIdx: number, x: number, y: number): void {
     this.assets.drawSprite(this.ctx, 'Text', startIdx, x, y);
     this.assets.drawSprite(this.ctx, 'Text', startIdx + 1, x + 12, y);
   }
@@ -263,7 +285,7 @@ export class Renderer {
    * Uses classic bitmap fonts for pure ASCII strings and crisp gradient+outlined CJK typography
    * whenever non-ASCII characters (e.g. Chinese UI or player names) are present.
    */
-  private drawArcadeText(
+  drawArcadeText(
     text: string,
     x: number,
     y: number,
@@ -369,7 +391,7 @@ export class Renderer {
     return maxW;
   }
 
-  private drawRoundedRect(x: number, y: number, w: number, h: number, r: number): void {
+  drawRoundedRect(x: number, y: number, w: number, h: number, r: number): void {
     const ctx = this.ctx;
     const radius = Math.min(r, w / 2, h / 2);
     ctx.beginPath();

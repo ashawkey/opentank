@@ -1,6 +1,6 @@
-import type { CookieType, WeaponType } from '../data/constants';
+import type { AuxItem, CookieType, WeaponType } from '../data/constants';
 import type { StageData } from '../data/stageLoader';
-import type { TankEntity } from '../engine/entities';
+import type { BulletEntity, FlagEntity, TankEntity } from '../engine/entities';
 import type {
   GameEngine,
   GameScreenState,
@@ -11,6 +11,74 @@ import type {
 import type { Renderer } from '../render/renderer';
 
 // ---------- Hook Context Definitions ----------
+
+export interface NewGameHookContext {
+  engine: GameEngine;
+  twoPlayers: boolean;
+  startingPlayer: 1 | 2;
+  /** Set to true to defer engine.beginStage() (e.g. open a Roguelike Chassis Picker / Sector Map first) */
+  cancelBeginStage: boolean;
+}
+
+export interface CheckTankAuxContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  aux: AuxItem;
+  /** Vanilla result (`tank.auxItem === aux`); set to true to grant stacked Aux capabilities */
+  hasAux: boolean;
+}
+
+export interface AfterBulletSpawnContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  bullet: BulletEntity;
+  weapon: WeaponType;
+}
+
+export interface BulletHitWallContext {
+  engine: GameEngine;
+  bullet: BulletEntity;
+  hitTiles: [number, number][];
+  maxWallCost: number;
+  /** Set to true to cancel vanilla life deduction & bullet destruction (e.g. ricochet) */
+  cancel: boolean;
+}
+
+export interface BulletKillContext {
+  engine: GameEngine;
+  bullet: BulletEntity;
+  spawnImpactFx: boolean;
+}
+
+export interface BeforeFlagDestroyContext {
+  engine: GameEngine;
+  flag: FlagEntity;
+  /** Set to true to cancel instant Flag destruction (e.g. multi-HP Flag or non-flag stage) */
+  cancel: boolean;
+}
+
+export interface BeforeEnemyAiControlContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  /** Set to true to override vanilla enemy AI with custom Boss/Elite AI */
+  cancel: boolean;
+}
+
+export interface PlayerDeathHookContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  profile: PlayerProfile;
+  /** Set to true to intercept vanilla life loss / death drops (e.g. death-defy relic or custom single-life flow) */
+  cancel: boolean;
+}
+
+export interface CheckStageOutcomeContext {
+  engine: GameEngine;
+  dt: number;
+  /** Set outcome and handled=true to drive custom win/lose rules (survival timer, boss kill, etc.) */
+  outcome: 'none' | 'win' | 'lose';
+  handled: boolean;
+}
 
 export interface BeforeStageGenerateContext {
   engine: GameEngine;
@@ -147,9 +215,15 @@ export interface RenderHookContext {
   renderer: Renderer;
 }
 
+export interface BeforeRenderHudContext extends RenderHookContext {
+  /** Set to true to suppress the vanilla HUD and render a custom Mod HUD instead */
+  cancel: boolean;
+}
+
 // ---------- Hook Name -> Context Map ----------
 
 export interface EngineHookMap {
+  onNewGame: NewGameHookContext;
   beforeStageGenerate: BeforeStageGenerateContext;
   afterStageLoad: AfterStageLoadContext;
   beforeStageAdvance: BeforeStageAdvanceContext;
@@ -157,17 +231,26 @@ export interface EngineHookMap {
   beforeTick: TickHookContext;
   afterTick: TickHookContext;
   onTankSpawn: TankSpawnHookContext;
+  checkTankAux: CheckTankAuxContext;
   computeTankMovementStats: ComputeTankMovementStatsContext;
   computeFireStats: ComputeFireStatsContext;
+  afterBulletSpawn: AfterBulletSpawnContext;
+  onBulletHitWall: BulletHitWallContext;
+  onBulletKill: BulletKillContext;
+  beforeEnemyAiControl: BeforeEnemyAiControlContext;
   beforeTankDamage: BeforeTankDamageContext;
   afterTankDamage: AfterTankDamageContext;
   onTankKilled: TankKilledHookContext;
+  onPlayerDeath: PlayerDeathHookContext;
+  beforeFlagDestroy: BeforeFlagDestroyContext;
+  checkStageOutcome: CheckStageOutcomeContext;
   beforeEnemyDrop: BeforeEnemyDropContext;
   beforeCookiePickup: BeforeCookiePickupContext;
   afterCookiePickup: AfterCookiePickupContext;
   onExportSave: SaveSlotHookContext;
   onLoadSave: SaveSlotHookContext;
   afterRenderPlayfield: RenderHookContext;
+  beforeRenderHud: BeforeRenderHudContext;
   afterRenderHud: RenderHookContext;
 }
 

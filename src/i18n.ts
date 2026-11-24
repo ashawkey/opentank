@@ -87,9 +87,12 @@ export interface Translations {
   battleMtDesc: string;
   battleRandomName: string;
   battleRandomDesc: string;
+  battleRoguelikeName: string;
+  battleRoguelikeDesc: string;
   battleSourceBuiltin: string;
   battleSourceCustom: string;
   battleEndlessTag: string;
+  battleRoguelikeTag: string;
   battleStageCount: (n: number) => string;
   btnImportBattle: string;
   btnNewSlot: string;
@@ -325,9 +328,12 @@ export const I18N: Record<Lang, Translations> = {
     battleMtDesc: 'Challenging 5-level MT custom map pack.',
     battleRandomName: 'Endless Random',
     battleRandomDesc: 'Infinite procedurally generated battlefields.',
+    battleRoguelikeName: 'Iron Protocol (Roguelike)',
+    battleRoguelikeDesc: '3-Act branching strategy Roguelike with tank chassis, weapon mods, relics, elites, events & bosses.',
     battleSourceBuiltin: 'Built-in',
     battleSourceCustom: 'Custom',
     battleEndlessTag: 'Endless',
+    battleRoguelikeTag: 'Roguelike',
     battleStageCount: (n) => `${n} Stages`,
     btnImportBattle: 'Import .dat',
     btnNewSlot: 'New',
@@ -583,9 +589,12 @@ export const I18N: Record<Lang, Translations> = {
     battleMtDesc: '高难度 5 关 MT 特色地图包。',
     battleRandomName: '无尽随机',
     battleRandomDesc: '无限程序化随机生成的战场。',
+    battleRoguelikeName: '铁血轮回 (Roguelike)',
+    battleRoguelikeDesc: '三幕分支策略肉鸽模式：坦克底盘、武器模组槽、无限遗物协同、精英词缀、奇遇事件与战区首领。',
     battleSourceBuiltin: '内置',
     battleSourceCustom: '自定义',
     battleEndlessTag: '无尽',
+    battleRoguelikeTag: '肉鸽',
     battleStageCount: (n) => `${n} 关`,
     btnImportBattle: '导入 .dat',
     btnNewSlot: '新建',
@@ -695,7 +704,7 @@ export const I18N: Record<Lang, Translations> = {
       '+ 500',
       '+1000',
       '+2000',
-      '无敌头盔',
+      '无敌护盾',
       '金鹰保护',
       '天网锁定',
       '超级炸弹 !!',

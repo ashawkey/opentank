@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { AuxItem, CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
 import { StageData } from '../../data/stageLoader';
 import { createEnemyTank } from '../../engine/entities';
 import { GameEngine, PlayerInputState } from '../../engine/gameEngine';
@@ -311,5 +311,141 @@ describe('GameEngine Hook integration (Roguelike Mod scenarios)', () => {
     engine.loadSaveSlot(slot);
     expect(loadHookCalled).toBe(true);
     expect(engine.getModData('roguelike')).toEqual({ gold: 50, relics: ['vampire'] });
+  });
+
+  it('supports Phase 0 hooks: onNewGame, checkTankAux, afterBulletSpawn, onBulletHitWall, onBulletKill, beforeFlagDestroy, beforeEnemyAiControl, onPlayerDeath, checkStageOutcome', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 2026);
+    let newGameDeferred = false;
+
+    engine.hooks.on('onNewGame', (ctx) => {
+      newGameDeferred = true;
+      ctx.cancelBeginStage = true;
+    });
+    engine.startNewGame(false);
+    expect(newGameDeferred).toBe(true);
+    expect(engine.state).toBe('title'); // beginStage deferred!
+
+    engine.beginStage();
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('playing');
+
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.spawnAnimMs = 0;
+    pTank.invulnMs = 0;
+
+    // 1. checkTankAux enables stacking multiple Aux capabilities simultaneously
+    engine.hooks.on('checkTankAux', (ctx) => {
+      if (ctx.tank.isPlayer && (ctx.aux === AuxItem.AmphiTank || ctx.aux === AuxItem.ShieldOfMoon)) {
+        ctx.hasAux = true;
+      }
+    });
+    expect(engine.hasTankAux(pTank, AuxItem.AmphiTank)).toBe(true);
+    expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(true);
+    expect(engine.hasTankAux(pTank, AuxItem.AntiSkid)).toBe(false);
+
+    // 2. afterBulletSpawn & spawnBullet (multi-shot)
+    let afterSpawnCount = 0;
+    engine.hooks.on('afterBulletSpawn', (ctx) => {
+      if (ctx.tank.isPlayer) {
+        afterSpawnCount++;
+        ctx.engine.spawnBullet({
+          weapon: WeaponType.Normal,
+          dir: ctx.bullet.dir,
+          team: ctx.bullet.team,
+          ownerId: ctx.bullet.ownerId,
+          x: ctx.bullet.x + 8,
+          y: ctx.bullet.y,
+        });
+      }
+    });
+    pTank.fireCooldownMs = 0;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    expect(afterSpawnCount).toBe(1);
+    expect(engine.bullets.length).toBe(2);
+
+    // 3. onBulletHitWall (ricochet) & onBulletKill
+    let wallRicocheted = false;
+    let bulletKilledCount = 0;
+    engine.hooks.on('onBulletHitWall', (ctx) => {
+      if (!wallRicocheted) {
+        wallRicocheted = true;
+        ctx.bullet.dir = ((ctx.bullet.dir + 2) & 3) as Direction;
+        ctx.cancel = true;
+      }
+    });
+    engine.hooks.on('onBulletKill', () => {
+      bulletKilledCount++;
+    });
+    // Place a brick directly above bullet[0]
+    const b0 = engine.bullets[0];
+    b0.dir = Direction.Up;
+    const tx = Math.trunc(b0.x / 16);
+    const ty = Math.trunc(b0.y / 16);
+    engine.map.set1(tx, Math.max(1, ty - 1), 60, false); // crystal wall
+    for (let i = 0; i < 12; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(wallRicocheted).toBe(true);
+    expect(b0.dir).toBe(Direction.Down);
+
+    // 4. beforeFlagDestroy (multi-HP Flag)
+    let flagHp = 2;
+    engine.flag.invulnMs = 0;
+    engine.hooks.on('beforeFlagDestroy', (ctx) => {
+      flagHp--;
+      if (flagHp > 0) ctx.cancel = true;
+    });
+    engine.spawnBullet({
+      weapon: WeaponType.Normal,
+      dir: Direction.Down,
+      team: 0,
+      ownerId: 999,
+      x: engine.flag.x + 8,
+      y: engine.flag.y - 4,
+    });
+    for (let i = 0; i < 6; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(flagHp).toBe(1);
+    expect(engine.flag.alive).toBe(true);
+    expect(bulletKilledCount).toBeGreaterThan(0);
+
+    // 5. beforeEnemyAiControl (Boss AI override)
+    let bossAiTicks = 0;
+    const boss = createEnemyTank(14, 160, 160, DIFFICULTIES[2], engine.rng);
+    boss.spawnAnimMs = 0;
+    engine.tanks.push(boss);
+    engine.hooks.on('beforeEnemyAiControl', (ctx) => {
+      if (ctx.tank.id === boss.id) {
+        bossAiTicks++;
+        ctx.engine.commandTank(ctx.tank, Direction.Right);
+        ctx.cancel = true;
+      }
+    });
+    for (let i = 0; i < 6; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(bossAiTicks).toBeGreaterThan(0);
+
+    // 6. onPlayerDeath (death-defy)
+    let deathDefied = false;
+    engine.hooks.on('onPlayerDeath', (ctx) => {
+      if (!deathDefied) {
+        deathDefied = true;
+        ctx.tank.dead = false;
+        ctx.tank.armor = 1;
+        ctx.tank.invulnMs = 3000;
+        ctx.cancel = true;
+      }
+    });
+    const livesBefore = engine.players[0].lives;
+    engine.damageTank(pTank, 99, 0, boss.id);
+    expect(deathDefied).toBe(true);
+    expect(pTank.dead).toBe(false);
+    expect(pTank.armor).toBe(1);
+    expect(engine.players[0].lives).toBe(livesBefore);
+
+    // 7. checkStageOutcome (custom instant win)
+    engine.hooks.on('checkStageOutcome', (ctx) => {
+      ctx.outcome = 'win';
+      ctx.handled = true;
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('stage_out');
+    expect(engine.stageOut?.won).toBe(true);
   });
 });

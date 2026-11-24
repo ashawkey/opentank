@@ -28,8 +28,10 @@ import {
   ModHost,
   PersistedCustomModScript,
   PersistedModState,
+  ROGUELIKE_MOD_ID,
   STORAGE_CUSTOM_MODS,
   STORAGE_MOD_STATE,
+  ironProtocolMod,
   resolveLocalizedText,
 } from './mods';
 
@@ -161,6 +163,7 @@ async function bootstrap(): Promise<void> {
   const isOnlinePlaying = () => Boolean(onlineSession && onlineSession.phase === 'playing');
   const isOnlineActive = () => Boolean(onlineSession && onlineSession.phase !== 'disconnected');
 
+  const isModOverlayOpen = () => !modOverlayRoot.classList.contains('hidden');
   const anyModalOpen = () => allModals.some((m) => !m.classList.contains('hidden'));
 
   const defaultBattle = battleManager.getDefaultBattle();
@@ -202,6 +205,7 @@ async function bootstrap(): Promise<void> {
     overlayContainer: modOverlayRoot,
     getLang: () => currentLang,
   });
+  modHost.register(ironProtocolMod);
   for (const builtinMod of BUILTIN_EXAMPLE_MODS) {
     modHost.register(builtinMod);
   }
@@ -214,17 +218,31 @@ async function bootstrap(): Promise<void> {
     }
   }
   modHost.applyPersistedState(loadJson<PersistedModState | null>(STORAGE_MOD_STATE, null));
+  // Linked Roguelike battle mode starts inactive until a Roguelike battle is launched or loaded
+  if (engine.battleMode !== 'roguelike' && modHost.get(ROGUELIKE_MOD_ID)?.enabled) {
+    modHost.setEnabled(ROGUELIKE_MOD_ID, false);
+  }
   modHost.onChange(() => {
     saveJson(STORAGE_MOD_STATE, modHost.exportPersistedState());
     refreshStartMenuContent();
     if (!modalMods.classList.contains('hidden')) renderModsModal();
   });
 
+  /** Dual-entry linking: automatically mount built-in Roguelike Mod for roguelike battles and unmount for vanilla campaigns */
+  const syncRoguelikeModForBattle = (battle: BattleDefinition): void => {
+    const shouldEnable = battle.mode === 'roguelike';
+    const current = modHost.get(ROGUELIKE_MOD_ID)?.enabled ?? false;
+    if (current !== shouldEnable) {
+      modHost.setEnabled(ROGUELIKE_MOD_ID, shouldEnable);
+    }
+  };
+
   const loadSlotIntoEngine = (slot: SaveSlotData, manualIdx: number | null): boolean => {
     const battleId = slot.battleId || OFFICIAL_BATTLE_ID;
     const battle = battleManager.getBattle(battleId);
     if (!battle) return false;
     activeManualSlotIdx = manualIdx;
+    syncRoguelikeModForBattle(battle);
     engine.setBattle(battle);
     engine.loadSaveSlot(slot);
     return true;
@@ -403,7 +421,7 @@ async function bootstrap(): Promise<void> {
       engine.state === 'stage_out' ||
       engine.state === 'stage_score';
 
-    if (isTitle && !anyModalOpen()) {
+    if (isTitle && !anyModalOpen() && !isModOverlayOpen()) {
       refreshStartMenuContent();
       startMenuOverlay.classList.remove('hidden');
     } else {
@@ -1132,9 +1150,12 @@ async function bootstrap(): Promise<void> {
     for (const b of battleManager.getAllBattles()) {
       const opt = document.createElement('option');
       opt.value = b.id;
-      const tag = b.mode === 'random' || b.mode === 'roguelike'
-        ? t.battleEndlessTag
-        : t.battleStageCount(b.stageCount);
+      const tag =
+        b.mode === 'roguelike'
+          ? t.battleRoguelikeTag
+          : b.mode === 'random'
+            ? t.battleEndlessTag
+            : t.battleStageCount(b.stageCount);
       opt.textContent = `${getBattleName(b)} (${tag})`;
       newGameBattleSel.append(opt);
     }
@@ -1200,13 +1221,15 @@ async function bootstrap(): Promise<void> {
     saveJson(STORAGE_OPTIONS, engine.options);
 
     activeManualSlotIdx = slotVal === 'auto' ? null : Number(slotVal);
+    syncRoguelikeModForBattle(battle);
     engine.setBattle(battle);
 
     reopenPauseMenuAfterModal = false;
     pauseMenuOpen = false;
     renderer.hideCanvasPauseBanner = false;
-    engine.startNewGame(twoPlayers, battle.hasSplashRecord ? 1 : 0);
     closeAllModals();
+    engine.startNewGame(twoPlayers, battle.hasSplashRecord ? 1 : 0);
+    syncOverlaysWithEngineState();
   });
 
   // ---------- Battles Manager & Read-Only Stage Progression ----------
@@ -1238,9 +1261,12 @@ async function bootstrap(): Promise<void> {
     const selected = battleManager.getBattle(inspectedBattleId) ?? battleManager.getDefaultBattle();
 
     const info = document.getElementById('stage-pack-info') as HTMLElement;
-    const countLabel = selected.mode === 'random' || selected.mode === 'roguelike'
-      ? t.battleEndlessTag
-      : t.battleStageCount(selected.stageCount);
+    const countLabel =
+      selected.mode === 'roguelike'
+        ? t.battleRoguelikeTag
+        : selected.mode === 'random'
+          ? t.battleEndlessTag
+          : t.battleStageCount(selected.stageCount);
     info.textContent = `(${getBattleName(selected)} · ${countLabel})`;
 
     const listEl = document.getElementById('battle-list') as HTMLElement;
@@ -1287,9 +1313,12 @@ async function bootstrap(): Promise<void> {
       meta.append(badge);
 
       const countSpan = document.createElement('span');
-      countSpan.textContent = b.mode === 'random' || b.mode === 'roguelike'
-        ? t.battleEndlessTag
-        : t.battleStageCount(b.stageCount);
+      countSpan.textContent =
+        b.mode === 'roguelike'
+          ? t.battleRoguelikeTag
+          : b.mode === 'random'
+            ? t.battleEndlessTag
+            : t.battleStageCount(b.stageCount);
       meta.append(countSpan);
 
       card.append(head, meta);
@@ -2129,6 +2158,8 @@ async function bootstrap(): Promise<void> {
           applyLanguage();
         }
         closeAllModals();
+      } else if (isModOverlayOpen()) {
+        // Keep active Mod UI overlays (e.g. Roguelike Sector Map / Shop / Draft) from being bypassed by ESC
       } else if (pauseMenuOpen) {
         closePauseMenu(true);
       } else if (engine.state === 'playing' || engine.state === 'stage_intro') {
@@ -2174,7 +2205,7 @@ async function bootstrap(): Promise<void> {
       } else {
         engine.update(0, emptyInput(), emptyInput());
       }
-    } else if (!anyModalOpen() && !pauseMenuOpen && !handledEscape) {
+    } else if (!anyModalOpen() && !pauseMenuOpen && !isModOverlayOpen() && !handledEscape) {
       const p1 = input.getP1Input();
       const p2 = input.getP2Input();
 

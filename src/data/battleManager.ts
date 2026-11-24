@@ -4,6 +4,7 @@ import { StageData, generateRandomStage, isStageExcluded, parseStageDat } from '
 export const OFFICIAL_BATTLE_ID = 'official';
 export const MT_BATTLE_ID = 'mt-pack';
 export const RANDOM_BATTLE_ID = 'random';
+export const ROGUELIKE_BATTLE_ID = 'roguelike';
 export const STORAGE_CUSTOM_BATTLES = 'tank1d22_custom_battles_v1';
 
 /**
@@ -20,9 +21,9 @@ export interface BattleDefinition {
   mode: BattleMode;
   source: BattleSource;
   name: string;
-  nameKey?: 'battleOfficialName' | 'battleMtName' | 'battleRandomName';
+  nameKey?: 'battleOfficialName' | 'battleMtName' | 'battleRandomName' | 'battleRoguelikeName';
   description?: string;
-  descriptionKey?: 'battleOfficialDesc' | 'battleMtDesc' | 'battleRandomDesc';
+  descriptionKey?: 'battleOfficialDesc' | 'battleMtDesc' | 'battleRandomDesc' | 'battleRoguelikeDesc';
   hasSplashRecord: boolean;
   stageCount: number;
   stages: StageData[];
@@ -268,6 +269,19 @@ export class BattleManager {
       nameKey: 'battleRandomName',
       description: 'Infinite procedurally generated battlefields.',
       descriptionKey: 'battleRandomDesc',
+      hasSplashRecord: false,
+      stageCount: 0,
+      stages: [],
+    });
+
+    this.battles.set(ROGUELIKE_BATTLE_ID, {
+      id: ROGUELIKE_BATTLE_ID,
+      mode: 'roguelike',
+      source: 'builtin',
+      name: 'Iron Protocol (Roguelike)',
+      nameKey: 'battleRoguelikeName',
+      description: '3-Act branching Roguelike campaign with chassis, weapon mods, relics, elites, and bosses.',
+      descriptionKey: 'battleRoguelikeDesc',
       hasSplashRecord: false,
       stageCount: 0,
       stages: [],

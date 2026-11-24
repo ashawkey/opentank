@@ -221,9 +221,12 @@ export function getTankBodyRect(t: TankEntity): Rect {
   return { x: t.x + 2, y: t.y + 2, w: 28, h: 28 };
 }
 
+export type TankAuxChecker = (tank: TankEntity, aux: AuxItem) => boolean;
+
 /** Exact Shield of Moon frontal 48x16 rect from sub_00493660 & 0x4938d5 (inactive while invulnerable) */
-export function getShieldRect(t: TankEntity): Rect | null {
-  if (t.auxItem !== AuxItem.ShieldOfMoon || t.spawnAnimMs > 0 || t.invulnMs > 0 || t.dead) return null;
+export function getShieldRect(t: TankEntity, hasAux?: TankAuxChecker): Rect | null {
+  const hasShield = hasAux ? hasAux(t, AuxItem.ShieldOfMoon) : t.auxItem === AuxItem.ShieldOfMoon;
+  if (!hasShield || t.spawnAnimMs > 0 || t.invulnMs > 0 || t.dead) return null;
   switch (t.dir) {
     case Direction.Up:
       return { x: t.x - 8, y: t.y - 8, w: 48, h: 16 };
@@ -240,8 +243,9 @@ export function getTankMaxSlots(t: TankEntity): number {
   return 24 + t.powerLvl * 8;
 }
 
-export function checkTankOnIce(t: TankEntity, map: TileMap): boolean {
-  if (t.auxItem === AuxItem.AntiSkid) return false;
+export function checkTankOnIce(t: TankEntity, map: TileMap, hasAux?: TankAuxChecker): boolean {
+  const antiSkid = hasAux ? hasAux(t, AuxItem.AntiSkid) : t.auxItem === AuxItem.AntiSkid;
+  if (antiSkid) return false;
   const tx = Math.floor((t.x + 8) / TILE_SIZE);
   const ty = Math.floor((t.y + 8) / TILE_SIZE);
   let count = 0;
@@ -290,7 +294,8 @@ export function canTankOccupy(
   flagAlive: boolean,
   flagRect: Rect,
   flagX = flagRect.x - 3,
-  flagY = flagRect.y - 3
+  flagY = flagRect.y - 3,
+  hasAux?: TankAuxChecker
 ): boolean {
   // Exact 0x4924e1..0x492534: leading-edge tile base = Round((n + 8*dir) / 16)
   const leadTx = Math.round((nx + DIR_DX[t.dir] * 8) / TILE_SIZE);
@@ -320,7 +325,8 @@ export function canTankOccupy(
   if (isSolidWall(map.get1(t1x, t1y)) || isSolidWall(map.get1(t2x, t2y))) {
     return false;
   }
-  if (t.auxItem !== AuxItem.AmphiTank && (isWater(map.get0(t1x, t1y)) || isWater(map.get0(t2x, t2y)))) {
+  const amphi = hasAux ? hasAux(t, AuxItem.AmphiTank) : t.auxItem === AuxItem.AmphiTank;
+  if (!amphi && (isWater(map.get0(t1x, t1y)) || isWater(map.get0(t2x, t2y)))) {
     return false;
   }
 
@@ -709,7 +715,8 @@ export type FloatingTextPayload =
   | { kind: 'cookie'; cookie: number }
   | { kind: 'hits'; hits: number; bonus: number }
   | { kind: 'combo'; combos: number; pts: number; pct: number }
-  | { kind: 'extra_life' };
+  | { kind: 'extra_life' }
+  | { kind: 'localized'; en: string; zh: string };
 
 export interface FloatingTextEntity {
   id: number;

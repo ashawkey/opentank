@@ -29,7 +29,7 @@ export interface ModUiApi {
   openOverlay(
     id: string,
     render: (root: HTMLElement, close: () => void) => void,
-    options?: { pauseGame?: boolean }
+    options?: { pauseGame?: boolean; fullscreen?: boolean }
   ): ModUiOverlayHandle;
   closeOverlay(id: string): void;
   closeAllOverlays(): void;
@@ -477,19 +477,20 @@ export class ModHost {
     ownerId: string,
     overlayId: string,
     render: (root: HTMLElement, close: () => void) => void,
-    options: { pauseGame?: boolean } = {}
+    options: { pauseGame?: boolean; fullscreen?: boolean } = {}
   ): ModUiOverlayHandle {
     const fullId = `${ownerId}:${overlayId}`;
     this.closeOverlay(fullId);
 
     const pauseGame = options.pauseGame ?? true;
+    const fullscreen = options.fullscreen ?? false;
     const container = this.overlayContainer;
     const backdrop = document.createElement('div');
-    backdrop.className = 'mod-overlay-backdrop';
+    backdrop.className = fullscreen ? 'mod-overlay-backdrop fullscreen' : 'mod-overlay-backdrop';
     backdrop.dataset.modOverlay = fullId;
 
     const root = document.createElement('div');
-    root.className = 'mod-overlay-surface';
+    root.className = fullscreen ? 'mod-overlay-surface fullscreen' : 'mod-overlay-surface';
     backdrop.appendChild(root);
 
     if (pauseGame && this.activeOverlays.size === 0) {

@@ -45,5 +45,12 @@ describe('In-Game UI Localization', () => {
     const plainFt = { text: '+80' };
     expect(formatFloatingText(plainFt, 'en')).toBe('+80');
     expect(formatFloatingText(plainFt, 'zh')).toBe('+80');
+
+    const localizedFt = {
+      text: 'EMP FREEZE',
+      payload: { kind: 'localized' as const, en: 'EMP FREEZE', zh: '电磁冻结' },
+    };
+    expect(formatFloatingText(localizedFt, 'en')).toBe('EMP FREEZE');
+    expect(formatFloatingText(localizedFt, 'zh')).toBe('电磁冻结');
   });
 });

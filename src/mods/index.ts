@@ -4,22 +4,32 @@ export {
   type HookHandler,
   type HookRegisterOptions,
   type EngineHookMap,
+  type NewGameHookContext,
   type BeforeStageGenerateContext,
   type AfterStageLoadContext,
   type BeforeStageAdvanceContext,
   type StateChangeHookContext,
   type TickHookContext,
   type TankSpawnHookContext,
+  type CheckTankAuxContext,
   type ComputeTankMovementStatsContext,
   type ComputeFireStatsContext,
+  type AfterBulletSpawnContext,
+  type BulletHitWallContext,
+  type BulletKillContext,
+  type BeforeEnemyAiControlContext,
   type BeforeTankDamageContext,
   type AfterTankDamageContext,
   type TankKilledHookContext,
+  type PlayerDeathHookContext,
+  type BeforeFlagDestroyContext,
+  type CheckStageOutcomeContext,
   type BeforeEnemyDropContext,
   type BeforeCookiePickupContext,
   type AfterCookiePickupContext,
   type SaveSlotHookContext,
   type RenderHookContext,
+  type BeforeRenderHudContext,
 } from './hooks';
 
 export {
@@ -45,3 +55,8 @@ export {
   turboOverdriveMod,
   bountyHunterMod,
 } from './builtin/exampleMods';
+
+export {
+  ironProtocolMod,
+  ROGUELIKE_MOD_ID,
+} from './builtin/roguelike';
