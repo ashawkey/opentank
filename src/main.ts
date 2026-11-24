@@ -122,6 +122,7 @@ async function bootstrap(): Promise<void> {
   const input = new InputManager();
   const renderer = new Renderer(canvas, assets);
   renderer.hideLegacyTitleText = true;
+  renderer.lang = currentLang;
 
   // ---------- Overlays & Modals ----------
   const startMenuOverlay = document.getElementById('start-menu-overlay') as HTMLElement;
@@ -226,6 +227,7 @@ async function bootstrap(): Promise<void> {
 
   function applyLanguage(): void {
     const t = tr();
+    renderer.lang = currentLang;
     document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
     document.title = t.pageTitle;
 

@@ -705,9 +705,16 @@ export interface FxSpriteEntity {
   dead: boolean;
 }
 
+export type FloatingTextPayload =
+  | { kind: 'cookie'; cookie: number }
+  | { kind: 'hits'; hits: number; bonus: number }
+  | { kind: 'combo'; combos: number; pts: number; pct: number }
+  | { kind: 'extra_life' };
+
 export interface FloatingTextEntity {
   id: number;
   text: string;
+  payload?: FloatingTextPayload;
   x: number;
   y: number;
   vy: number;

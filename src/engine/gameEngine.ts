@@ -51,6 +51,7 @@ import {
   FireEntity,
   FlagEntity,
   FloatingTextEntity,
+  FloatingTextPayload,
   FlyingTankEntity,
   FxSpriteEntity,
   MineEntity,
@@ -1075,7 +1076,11 @@ export class GameEngine {
               this.addScore(p, bonus);
               const ptank = this.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
               if (ptank && p.hits >= 2) {
-                this.spawnFloatingText(`${p.hits} Hits\n+${bonus}`, ptank.x, ptank.y - 12, 'Text2');
+                this.spawnFloatingText(`${p.hits} Hits\n+${bonus}`, ptank.x, ptank.y - 12, 'Text2', {
+                  kind: 'hits',
+                  hits: p.hits,
+                  bonus,
+                });
               }
             }
             p.hits = 0;
@@ -2455,7 +2460,12 @@ export class GameEngine {
       const baseDisplayPts = Math.max(0, basePts * 4);
       if (p.combos >= 2) {
         const pct = (p.combos + 3) * 25;
-        this.spawnFloatingText(`${p.combos} Combos\n+${baseDisplayPts} x${pct}%`, tank.x, tank.y - 10, 'Text2');
+        this.spawnFloatingText(`${p.combos} Combos\n+${baseDisplayPts} x${pct}%`, tank.x, tank.y - 10, 'Text2', {
+          kind: 'combo',
+          combos: p.combos,
+          pts: baseDisplayPts,
+          pct,
+        });
       } else {
         this.spawnFloatingText(`+${baseDisplayPts}`, tank.x + 4, tank.y, 'Text2');
       }
@@ -2473,7 +2483,7 @@ export class GameEngine {
       this.playSfx('UpRest');
       const tank = this.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
       if (tank) {
-        this.spawnFloatingText('1 UP!', tank.x, tank.y - 18, 'Text');
+        this.spawnFloatingText('1 UP!', tank.x, tank.y - 18, 'Text', { kind: 'extra_life' });
       }
     }
   }
@@ -2605,7 +2615,7 @@ export class GameEngine {
   applyCookieEffect(tank: TankEntity, cookie: CookieType): void {
     this.playSfx('GetCookie');
     const label = COOKIE_NAMES[cookie] ?? '';
-    this.spawnFloatingText(label, tank.x, tank.y - 12, 'Text2');
+    this.spawnFloatingText(label, tank.x, tank.y - 12, 'Text2', { kind: 'cookie', cookie });
 
     // Helper for Caisson (19) & Weapon Cookies (20..24) matching exact 0x495d11..0x495d5b
     const applyWeaponOrCaisson = (t: TankEntity, c: CookieType) => {
@@ -3084,10 +3094,17 @@ export class GameEngine {
     });
   }
 
-  private spawnFloatingText(text: string, x: number, y: number, font: FloatingTextEntity['font']): void {
+  private spawnFloatingText(
+    text: string,
+    x: number,
+    y: number,
+    font: FloatingTextEntity['font'],
+    payload?: FloatingTextPayload
+  ): void {
     this.floatingTexts.push({
       id: allocId(),
       text,
+      payload,
       x,
       y,
       vy: -24,

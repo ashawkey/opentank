@@ -173,6 +173,46 @@ export interface Translations {
   onlineAutoSaveLabel: string;
   onlineLocalAutoLabel: string;
   onlineResumeBtn: string;
+
+  // In-Game Canvas UI (HUD, Floating Text, Stage Intro/Out, Settlement, Game Over, High Scores)
+  cookieNames: readonly string[];
+  floatingHits: (hits: number, bonus: number) => string;
+  floatingCombos: (combos: number, pts: number, pct: number) => string;
+  floatingExtraLife: string;
+
+  hudEnemy: (count: number) => string;
+  hudCredit: (count: number) => string;
+  hudHoldEnemy: (sec: string) => string;
+  hudHoldPlayer: (sec: string) => string;
+  hudScoreLabel: string;
+  hudPressFire: string;
+  hudContinuePrompt: string;
+  hudGameOver: string;
+  hudCombos: (count: number) => string;
+
+  stageIntroTitle: (stageNum: number) => string;
+  stageIntroDifficulty: (diffName: string) => string;
+  pauseBannerTitle: string;
+  pauseBannerHint: string;
+
+  missionComplete: string;
+  missionFail: string;
+  stageScoreCardTitle: string;
+  stageScoreMaxHits: string;
+  stageScoreMaxCombos: string;
+  stageScoreTotal: string;
+  stageScoreBonus: (bonus: number) => string;
+  stageScoreContinueHint: string;
+
+  gameOverTitle: string;
+  gameOverFinalStage: (stageNum: number) => string;
+  gameOverPlayerScore: (playerNum: 1 | 2, score: number) => string;
+  gameOverContinueHint: string;
+
+  hiscoreTitle: string;
+  hiscoreEmpty: string;
+  hiscoreStageShort: (stageNum: number) => string;
+  hiscoreReturnHint: string;
 }
 
 export const I18N: Record<Lang, Translations> = {
@@ -338,6 +378,71 @@ export const I18N: Record<Lang, Translations> = {
     onlineAutoSaveLabel: 'Online Auto',
     onlineLocalAutoLabel: 'Local Auto',
     onlineResumeBtn: 'Resume Saved Match',
+
+    cookieNames: [
+      'Speed Up',
+      'Armor Up',
+      'Power Up',
+      'LEVEL UP',
+      'MAX Speed & Power',
+      '[ AmphiTank ]',
+      '[ AntiSkid ]',
+      '[ Shield of Moon ]',
+      '[ Memory of Sea ]',
+      '+ 200',
+      '+ 500',
+      '+1000',
+      '+2000',
+      'Who PA Who',
+      'Flag On Guard',
+      'Hold Enemy',
+      'Bomb !!',
+      '+1 UP !!!',
+      'MAX Caisson & Armor',
+      'Caisson',
+      '[ Rapid Gun ]',
+      '[ Fire Gun ]',
+      '[ AP Gun ]',
+      '[ Explosion Gun ]',
+      '[ Mine ]',
+    ],
+    floatingHits: (hits, bonus) => `${hits} Hits\n+${bonus}`,
+    floatingCombos: (combos, pts, pct) => `${combos} Combos\n+${pts} x${pct}%`,
+    floatingExtraLife: '1 UP!',
+
+    hudEnemy: (count) => `Enemy ${String(count).padStart(2, '0')}`,
+    hudCredit: (count) => `Credit ${count}`,
+    hudHoldEnemy: (sec) => `HOLD ENEMY ${sec}s`,
+    hudHoldPlayer: (sec) => `HOLD PLAYER ${sec}s`,
+    hudScoreLabel: 'Sc',
+    hudPressFire: 'PRESS FIRE',
+    hudContinuePrompt: 'CONTINUE?',
+    hudGameOver: 'GAME OVER',
+    hudCombos: (count) => `${count} Combos`,
+
+    stageIntroTitle: (n) => `STAGE ${String(n).padStart(2, '0')}`,
+    stageIntroDifficulty: (diff) => `DIFFICULTY: ${diff.toUpperCase()}`,
+    pauseBannerTitle: 'PAUSED',
+    pauseBannerHint: 'PRESS P TO RESUME',
+
+    missionComplete: 'Mission Complete',
+    missionFail: 'Mission Fail',
+    stageScoreCardTitle: 'BATTLE RESULTS',
+    stageScoreMaxHits: 'MAX HITS',
+    stageScoreMaxCombos: 'MAX COMBOS',
+    stageScoreTotal: 'TOTAL',
+    stageScoreBonus: (bonus) => `STAGE BONUS +${bonus}`,
+    stageScoreContinueHint: 'PRESS FIRE TO CONTINUE',
+
+    gameOverTitle: 'GAME OVER',
+    gameOverFinalStage: (n) => `FINAL STAGE: ${n}`,
+    gameOverPlayerScore: (playerNum, score) => `P${playerNum} SCORE: ${score}`,
+    gameOverContinueHint: 'PRESS FIRE TO CONTINUE',
+
+    hiscoreTitle: 'HIGH SCORES',
+    hiscoreEmpty: 'NO RECORDS YET',
+    hiscoreStageShort: (n) => `S${String(n).padStart(2, '0')}`,
+    hiscoreReturnHint: 'PRESS ENTER OR ESC TO RETURN',
   },
 
   zh: {
@@ -502,5 +607,70 @@ export const I18N: Record<Lang, Translations> = {
     onlineAutoSaveLabel: '联机自动存档',
     onlineLocalAutoLabel: '本地自动存档',
     onlineResumeBtn: '从存档继续联机',
+
+    cookieNames: [
+      '速度提升',
+      '护甲提升',
+      '火力提升',
+      '全面升级',
+      '速度火力满级',
+      '[ 两栖坦克 ]',
+      '[ 防滑履带 ]',
+      '[ 月之护盾 ]',
+      '[ 海洋记忆 ]',
+      '+ 200',
+      '+ 500',
+      '+1000',
+      '+2000',
+      '无敌头盔',
+      '金鹰保护',
+      '天网锁定',
+      '超级炸弹 !!',
+      '生命 +1 !!!',
+      '弹药护甲满级',
+      '弹药箱',
+      '[ 密集火力 ]',
+      '[ 燃烧弹 ]',
+      '[ 穿甲弹 ]',
+      '[ 爆破弹 ]',
+      '[ 地雷 ]',
+    ],
+    floatingHits: (hits, bonus) => `${hits} 连击\n+${bonus}`,
+    floatingCombos: (combos, pts, pct) => `${combos} 连杀\n+${pts} x${pct}%`,
+    floatingExtraLife: '生命 +1!',
+
+    hudEnemy: (count) => `敌军 ${String(count).padStart(2, '0')}`,
+    hudCredit: (count) => `续关 ${count}`,
+    hudHoldEnemy: (sec) => `天网锁定敌军 ${sec}s`,
+    hudHoldPlayer: (sec) => `玩家行动受限 ${sec}s`,
+    hudScoreLabel: '分数',
+    hudPressFire: '按射击加入',
+    hudContinuePrompt: '是否续关?',
+    hudGameOver: '已阵亡',
+    hudCombos: (count) => `${count} 连杀`,
+
+    stageIntroTitle: (n) => `第 ${String(n).padStart(2, '0')} 关`,
+    stageIntroDifficulty: (diff) => `难度：${diff}`,
+    pauseBannerTitle: '游戏暂停',
+    pauseBannerHint: '按 P 键继续游戏',
+
+    missionComplete: '任务完成',
+    missionFail: '任务失败',
+    stageScoreCardTitle: '战斗成绩',
+    stageScoreMaxHits: '最高连击',
+    stageScoreMaxCombos: '最高连杀',
+    stageScoreTotal: '总计',
+    stageScoreBonus: (bonus) => `过关奖励 +${bonus}`,
+    stageScoreContinueHint: '按射击键继续',
+
+    gameOverTitle: '游戏结束',
+    gameOverFinalStage: (n) => `最终关卡：第 ${n} 关`,
+    gameOverPlayerScore: (playerNum, score) => `P${playerNum} 得分：${score}`,
+    gameOverContinueHint: '按射击键继续',
+
+    hiscoreTitle: '高分榜',
+    hiscoreEmpty: '暂无记录',
+    hiscoreStageShort: (n) => `第${String(n).padStart(2, '0')}关`,
+    hiscoreReturnHint: '按回车或 ESC 键返回',
   },
 };
