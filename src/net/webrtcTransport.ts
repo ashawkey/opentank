@@ -1,6 +1,6 @@
 import { ControlMessage } from './protocol';
-import { decodeSdpBlob, encodeSdpBlob } from './sdpCodec';
-import { NetTransport } from './transport';
+import { decodeSdpBlob, encodeSdpBlob, hasPublicIceCandidate } from './sdpCodec';
+import { NetTransport, TransportConnectionState } from './transport';
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.qq.com:3478' },
@@ -9,31 +9,54 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
 ];
 
-const ICE_GATHER_TIMEOUT_MS = 2500;
+const ICE_GATHER_TIMEOUT_MS = 4500;
+const ICE_PUBLIC_SETTLE_MS = 600;
+const DISCONNECT_GRACE_MS = 10000;
 
 function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = ICE_GATHER_TIMEOUT_MS): Promise<void> {
   if (pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise<void>((resolve) => {
     let done = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (settleTimer !== null) clearTimeout(settleTimer);
       pc.removeEventListener('icegatheringstatechange', onState);
+      pc.removeEventListener('icecandidate', onCandidate);
       resolve();
     };
     const onState = () => {
       if (pc.iceGatheringState === 'complete') finish();
     };
+    const onCandidate = (ev: RTCPeerConnectionIceEvent) => {
+      if (!ev.candidate) {
+        finish();
+        return;
+      }
+      if (hasPublicIceCandidate(ev.candidate.candidate)) {
+        // Once we have a public srflx/relay candidate, allow a short settle window for any remaining candidates
+        if (settleTimer !== null) clearTimeout(settleTimer);
+        settleTimer = setTimeout(finish, ICE_PUBLIC_SETTLE_MS);
+      }
+    };
     const timer = setTimeout(finish, timeoutMs);
     pc.addEventListener('icegatheringstatechange', onState);
+    pc.addEventListener('icecandidate', onCandidate);
   });
+}
+
+interface PendingOpenWaiter {
+  resolve: () => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
  * Serverless WebRTC DataChannel transport using Vanilla ICE (copy-paste Offer/Answer).
  * Uses two channels:
- *   - 'ctrl'  (reliable, ordered) for lobby/match control & sync hashes
+ *   - 'ctrl'  (reliable, ordered) for lobby/match control, sync hashes & reliable NACK input recovery
  *   - 'input' (unreliable, unordered, maxRetransmits=0) for 50 Hz redundant input packets
  */
 export class WebRtcTransport implements NetTransport {
@@ -44,21 +67,36 @@ export class WebRtcTransport implements NetTransport {
   private inputCbs: ((data: Uint8Array) => void)[] = [];
   private ctrlCbs: ((msg: ControlMessage) => void)[] = [];
   private closeCbs: ((reason?: string) => void)[] = [];
-  private openResolvers: (() => void)[] = [];
+  private connStateCbs: ((state: TransportConnectionState) => void)[] = [];
+  private openWaiters: PendingOpenWaiter[] = [];
+  private disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private isReconnecting = false;
   private closed = false;
+  private _hasPublicCandidate = false;
 
   constructor() {
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('WEBRTC_UNSUPPORTED');
+    }
     this.pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
     this.pc.onconnectionstatechange = () => {
       const st = this.pc.connectionState;
-      if (st === 'disconnected' || st === 'failed' || st === 'closed') {
-        this.emitClose(st);
+      if (st === 'connected') {
+        this.handleRecoveredConnection();
+      } else if (st === 'disconnected') {
+        this.handleTransientDisconnect();
+      } else if (st === 'failed' || st === 'closed') {
+        this.emitClose(st === 'failed' ? 'ice_failed' : 'closed');
       }
     };
     this.pc.oniceconnectionstatechange = () => {
       const st = this.pc.iceConnectionState;
-      if (st === 'failed' || st === 'closed') {
-        this.emitClose(st);
+      if (st === 'connected' || st === 'completed') {
+        this.handleRecoveredConnection();
+      } else if (st === 'disconnected') {
+        this.handleTransientDisconnect();
+      } else if (st === 'failed' || st === 'closed') {
+        this.emitClose(st === 'failed' ? 'ice_failed' : 'closed');
       }
     };
   }
@@ -69,6 +107,54 @@ export class WebRtcTransport implements NetTransport {
       this.ctrlCh?.readyState === 'open' &&
       this.inputCh?.readyState === 'open'
     );
+  }
+
+  /** True if the gathered local SDP included at least one STUN/TURN public candidate */
+  get hasPublicCandidate(): boolean {
+    return this._hasPublicCandidate;
+  }
+
+  /** True if this Host transport is still in a clean state to accept a Guest Reply Code */
+  get canAcceptAnswer(): boolean {
+    return !this.closed && this.pc.signalingState === 'have-local-offer';
+  }
+
+  private handleTransientDisconnect(): void {
+    if (this.closed) return;
+    if (!this.isReconnecting) {
+      this.isReconnecting = true;
+      for (const cb of this.connStateCbs) cb('reconnecting');
+    }
+    if (this.disconnectTimer === null) {
+      this.disconnectTimer = setTimeout(() => {
+        this.disconnectTimer = null;
+        if (this.closed) return;
+        const st = this.pc.connectionState;
+        const iceSt = this.pc.iceConnectionState;
+        if (st !== 'connected' && iceSt !== 'connected' && iceSt !== 'completed') {
+          this.emitClose('disconnected_timeout');
+        }
+      }, DISCONNECT_GRACE_MS);
+    }
+  }
+
+  private handleRecoveredConnection(): void {
+    if (this.disconnectTimer !== null) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+    if (this.isReconnecting) {
+      this.isReconnecting = false;
+      for (const cb of this.connStateCbs) cb('connected');
+    }
+  }
+
+  private clearDisconnectTimer(): void {
+    if (this.disconnectTimer !== null) {
+      clearTimeout(this.disconnectTimer);
+      this.disconnectTimer = null;
+    }
+    this.isReconnecting = false;
   }
 
   private bindCtrlChannel(ch: RTCDataChannel): void {
@@ -93,6 +179,7 @@ export class WebRtcTransport implements NetTransport {
     ch.binaryType = 'arraybuffer';
     ch.onopen = () => this.checkOpen();
     ch.onclose = () => this.emitClose('channel_closed');
+    ch.onerror = () => this.emitClose('channel_error');
     ch.onmessage = (ev) => {
       if (ev.data instanceof ArrayBuffer) {
         const bytes = new Uint8Array(ev.data);
@@ -112,14 +199,27 @@ export class WebRtcTransport implements NetTransport {
 
   private checkOpen(): void {
     if (this.isOpen) {
-      const resolvers = this.openResolvers.splice(0);
-      for (const r of resolvers) r();
+      const waiters = this.openWaiters.splice(0);
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+        w.resolve();
+      }
+    }
+  }
+
+  private rejectAllOpenWaiters(reason: string): void {
+    const waiters = this.openWaiters.splice(0);
+    for (const w of waiters) {
+      clearTimeout(w.timer);
+      w.reject(new Error(reason));
     }
   }
 
   private emitClose(reason?: string): void {
     if (this.closed) return;
     this.closed = true;
+    this.clearDisconnectTimer();
+    this.rejectAllOpenWaiters(reason || 'CONNECTION_CLOSED');
     for (const cb of this.closeCbs) cb(reason);
   }
 
@@ -136,6 +236,7 @@ export class WebRtcTransport implements NetTransport {
     if (!this.pc.localDescription) {
       throw new Error('Failed to create local Offer description');
     }
+    this._hasPublicCandidate = hasPublicIceCandidate(this.pc.localDescription.sdp);
     return encodeSdpBlob(this.pc.localDescription);
   }
 
@@ -158,11 +259,18 @@ export class WebRtcTransport implements NetTransport {
     if (!this.pc.localDescription) {
       throw new Error('Failed to create local Answer description');
     }
+    this._hasPublicCandidate = hasPublicIceCandidate(this.pc.localDescription.sdp);
     return encodeSdpBlob(this.pc.localDescription);
   }
 
   /** Step 3 (Host): accept Guest Reply Code and complete P2P connection */
   async completeHostHandshake(answerBlob: string): Promise<void> {
+    if (this.closed) {
+      throw new Error('CONNECTION_CLOSED');
+    }
+    if (this.pc.signalingState !== 'have-local-offer') {
+      throw new Error('HANDSHAKE_ALREADY_USED');
+    }
     const answer = await decodeSdpBlob(answerBlob, 'answer');
     await this.pc.setRemoteDescription(answer);
   }
@@ -171,19 +279,16 @@ export class WebRtcTransport implements NetTransport {
     if (this.isOpen) return Promise.resolve();
     if (this.closed) return Promise.reject(new Error('CONNECTION_CLOSED'));
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error('CONNECTION_TIMEOUT'));
-      }, timeoutMs);
-
-      const onOpened = () => {
-        clearTimeout(timer);
-        resolve();
+      const waiter: PendingOpenWaiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const idx = this.openWaiters.indexOf(waiter);
+          if (idx >= 0) this.openWaiters.splice(idx, 1);
+          reject(new Error('CONNECTION_TIMEOUT'));
+        }, timeoutMs),
       };
-      this.openResolvers.push(onOpened);
-      this.closeCbs.push((reason) => {
-        clearTimeout(timer);
-        reject(new Error(reason || 'CONNECTION_CLOSED'));
-      });
+      this.openWaiters.push(waiter);
     });
   }
 
@@ -218,9 +323,15 @@ export class WebRtcTransport implements NetTransport {
     this.closeCbs.push(cb);
   }
 
+  onConnectionStateChange(cb: (state: TransportConnectionState) => void): void {
+    this.connStateCbs.push(cb);
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.clearDisconnectTimer();
+    this.rejectAllOpenWaiters('CONNECTION_CLOSED');
     try {
       this.ctrlCh?.close();
     } catch {

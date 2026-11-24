@@ -30,6 +30,7 @@ async function deflateBytes(input: Uint8Array): Promise<Uint8Array | null> {
   try {
     const cs = new CompressionStream('deflate-raw');
     const readPromise = new Response(cs.readable).arrayBuffer();
+    readPromise.catch(() => {});
     const writer = cs.writable.getWriter();
     await writer.write(input as unknown as BufferSource);
     await writer.close();
@@ -42,15 +43,25 @@ async function deflateBytes(input: Uint8Array): Promise<Uint8Array | null> {
 
 async function inflateBytes(input: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('DecompressionStream is not supported in this browser');
+    throw new Error('UNSUPPORTED_BROWSER');
   }
   const ds = new DecompressionStream('deflate-raw');
   const readPromise = new Response(ds.readable).arrayBuffer();
+  // Prevent unhandled rejection if writer.write/close rejects before readPromise is awaited
+  readPromise.catch(() => {});
   const writer = ds.writable.getWriter();
-  await writer.write(input as unknown as BufferSource);
-  await writer.close();
-  const ab = await readPromise;
+  const writePromise = (async () => {
+    await writer.write(input as unknown as BufferSource);
+    await writer.close();
+  })();
+  writePromise.catch(() => {});
+  const [, ab] = await Promise.all([writePromise, readPromise]);
   return new Uint8Array(ab);
+}
+
+/** Returns true if the SDP contains at least one server-reflexive (STUN) or relay (TURN) ICE candidate */
+export function hasPublicIceCandidate(sdp: string): boolean {
+  return /\btyp\s+(srflx|relay)\b/.test(sdp);
 }
 
 export async function encodeSdpBlob(desc: RTCSessionDescriptionInit): Promise<string> {
@@ -94,8 +105,27 @@ export async function decodeSdpBlob(
     throw new Error('WRONG_CODE_TYPE');
   }
 
-  const bytes = base64UrlToBytes(payload);
-  const sdpBytes = prefix.endsWith('R') ? bytes : await inflateBytes(bytes);
+  let bytes: Uint8Array;
+  try {
+    bytes = base64UrlToBytes(payload);
+  } catch {
+    throw new Error('INVALID_FORMAT');
+  }
+
+  let sdpBytes: Uint8Array;
+  if (prefix.endsWith('R')) {
+    sdpBytes = bytes;
+  } else {
+    try {
+      sdpBytes = await inflateBytes(bytes);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UNSUPPORTED_BROWSER') {
+        throw err;
+      }
+      throw new Error('INVALID_FORMAT');
+    }
+  }
+
   const sdp = new TextDecoder().decode(sdpBytes);
   if (!sdp.includes('v=0')) {
     throw new Error('INVALID_SDP');

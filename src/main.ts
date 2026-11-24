@@ -18,7 +18,7 @@ import {
 import { SoundManager } from './audio/soundManager';
 import { InputManager, emptyInput } from './input/inputManager';
 import { LockstepSession } from './net/lockstepSession';
-import { OnlineLobbyConfig } from './net/protocol';
+import { OnlineLobbyConfig, computeStagesHash } from './net/protocol';
 import { WebRtcTransport } from './net/webrtcTransport';
 import { AssetLoader } from './render/assetLoader';
 import { Renderer } from './render/renderer';
@@ -156,6 +156,7 @@ async function bootstrap(): Promise<void> {
   let pendingTransport: WebRtcTransport | null = null;
   let savedLocalOptionsBeforeOnline: GameOptions | null = null;
   let onlineDisconnectedInMatch = false;
+  let onlineDisconnectReason = '';
 
   const isOnlinePlaying = () => Boolean(onlineSession && onlineSession.phase === 'playing');
   const isOnlineActive = () => Boolean(onlineSession && onlineSession.phase !== 'disconnected');
@@ -837,7 +838,7 @@ async function bootstrap(): Promise<void> {
     currentLang = chosenLang;
     saveJson(STORAGE_LANG, currentLang);
 
-    engine.options = {
+    const nextLocalOpts: GameOptions = {
       difficulty: Number(optDiff.value),
       credits: Number(optCredits.value),
       gameSpeed: Number(optSpeed.value),
@@ -851,10 +852,23 @@ async function bootstrap(): Promise<void> {
       randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
       crispScaling: optCrisp.checked,
     };
-    sound.setVolume(engine.options.volume / 100);
+
+    if (isOnlinePlaying()) {
+      // Never mutate simulation-affecting options mid-match in online lockstep; only apply local A/V & UI prefs
+      engine.options.shadowAlpha = nextLocalOpts.shadowAlpha;
+      engine.options.volume = nextLocalOpts.volume;
+      engine.options.showFps = nextLocalOpts.showFps;
+      engine.options.crispScaling = nextLocalOpts.crispScaling;
+      if (savedLocalOptionsBeforeOnline) {
+        savedLocalOptionsBeforeOnline = { ...nextLocalOpts };
+      }
+    } else {
+      engine.options = nextLocalOpts;
+    }
+    sound.setVolume(nextLocalOpts.volume / 100);
     sound.setMuted(optMute.checked);
-    canvas.style.imageRendering = engine.options.crispScaling ? 'pixelated' : 'auto';
-    saveJson(STORAGE_OPTIONS, engine.options);
+    canvas.style.imageRendering = nextLocalOpts.crispScaling ? 'pixelated' : 'auto';
+    saveJson(STORAGE_OPTIONS, nextLocalOpts);
     applyLanguage();
     sound.play('Select');
     closeAllModals();
@@ -1340,6 +1354,7 @@ async function bootstrap(): Promise<void> {
   const onlineViewLobby = document.getElementById('online-view-lobby') as HTMLElement;
 
   const onlineLocalName = document.getElementById('online-local-name') as HTMLInputElement;
+  const onlineModeStatus = document.getElementById('online-mode-status') as HTMLElement;
   const onlineHostOffer = document.getElementById('online-host-offer') as HTMLTextAreaElement;
   const onlineHostAnswer = document.getElementById('online-host-answer') as HTMLTextAreaElement;
   const onlineHostStatus = document.getElementById('online-host-status') as HTMLElement;
@@ -1403,7 +1418,20 @@ async function bootstrap(): Promise<void> {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg === 'WRONG_CODE_TYPE') return t.onlineErrWrongType;
     if (msg === 'INVALID_FORMAT' || msg === 'INVALID_SDP') return t.onlineErrInvalidCode;
+    if (msg === 'CONNECTION_TIMEOUT') return t.onlineErrTimeout;
+    if (msg === 'CONNECTION_CLOSED' || msg === 'closed' || msg === 'channel_closed') return t.onlineErrClosed;
+    if (msg === 'HANDSHAKE_ALREADY_USED') return t.onlineErrHandshakeUsed;
+    if (msg === 'WEBRTC_UNSUPPORTED' || msg === 'UNSUPPORTED_BROWSER') return t.onlineErrUnsupported;
+    if (msg === 'protocol_mismatch') return t.onlineErrProtocolMismatch;
     return t.onlineErrFailed;
+  }
+
+  function formatDisconnectBanner(reason: string): string {
+    const t = tr();
+    if (reason === 'timeout' || reason === 'disconnected_timeout') return t.onlineDisconnectReasonTimeout;
+    if (reason === 'protocol_mismatch') return t.onlineDisconnectReasonProtocol;
+    if (reason === 'ice_failed' || reason === 'channel_error') return t.onlineDisconnectReasonIce;
+    return t.onlineDisconnectedBanner;
   }
 
   async function copyTextareaValue(ta: HTMLTextAreaElement, btn: HTMLButtonElement): Promise<void> {
@@ -1560,7 +1588,7 @@ async function bootstrap(): Promise<void> {
       onlineHudPill.classList.add('hidden');
       onlineBanner.classList.remove('hidden');
       onlineBanner.classList.add('error');
-      onlineBannerText.textContent = t.onlineDisconnectedBanner;
+      onlineBannerText.textContent = formatDisconnectBanner(onlineDisconnectReason);
       btnOnlineBannerSolo.classList.remove('hidden');
       btnOnlineBannerQuit.classList.remove('hidden');
       return;
@@ -1581,7 +1609,16 @@ async function bootstrap(): Promise<void> {
     if (onlineSession.desynced) {
       onlineBanner.classList.remove('hidden');
       onlineBanner.classList.add('error');
-      onlineBannerText.textContent = t.onlineDesyncWarn;
+      onlineBannerText.textContent =
+        onlineSession.desyncTick !== null
+          ? t.onlineDesyncWarnTick(onlineSession.desyncTick)
+          : t.onlineDesyncWarn;
+      btnOnlineBannerSolo.classList.add('hidden');
+      btnOnlineBannerQuit.classList.remove('hidden');
+    } else if (onlineSession.reconnecting) {
+      onlineBanner.classList.remove('hidden');
+      onlineBanner.classList.add('error');
+      onlineBannerText.textContent = t.onlineReconnectingBanner;
       btnOnlineBannerSolo.classList.add('hidden');
       btnOnlineBannerQuit.classList.add('hidden');
     } else if (onlineSession.pausedBy !== null && !pauseMenuOpen) {
@@ -1633,89 +1670,151 @@ async function bootstrap(): Promise<void> {
 
   function attachConnectedSession(role: 'host' | 'guest', transport: WebRtcTransport): void {
     pendingTransport = null;
+    onlineDisconnectReason = '';
     const myName = onlineLocalName.value.trim() || (role === 'host' ? 'Player 1' : 'Player 2');
+    const localActiveMods = modHost
+      .listMods()
+      .filter((m) => m.active)
+      .map((m) => m.manifest.id);
 
     if (!savedLocalOptionsBeforeOnline) {
       savedLocalOptionsBeforeOnline = { ...engine.options };
     }
 
-    const session = new LockstepSession(role, transport, engine, myName, {
-      onPeerHello: (peerName, stageCount) => {
-        if (role === 'host') {
-          onlineLobbyP1.textContent = session.localName;
-          onlineLobbyP2.textContent = peerName;
-          session.sendLobbyConfig(readLobbyConfigFromUI());
-        } else {
-          onlineLobbyP1.textContent = peerName;
-          onlineLobbyP2.textContent = session.localName;
+    let guestMissingHostBattle = false;
+    let hostExpectedStageHash: number | null = null;
+
+    const refreshLobbyWarnings = (sess: LockstepSession) => {
+      const t = tr();
+      const warnings: string[] = [];
+      const localStageHash = computeStagesHash(engine.stages);
+      if (guestMissingHostBattle) {
+        warnings.push(t.onlineBattleMissingGuest);
+      } else if (role === 'guest' && hostExpectedStageHash !== null) {
+        if (hostExpectedStageHash !== localStageHash) {
+          warnings.push(t.onlineStageMismatch);
         }
-        onlineStageMismatch.classList.toggle('hidden', stageCount === engine.stages.length);
-      },
-      onLobbyConfig: (cfg) => {
-        if (role === 'guest') {
-          if (cfg.battleId) {
-            const b = battleManager.getBattle(cfg.battleId);
-            if (b) engine.setBattle(b);
+      } else if (sess.peerStageHash !== null) {
+        if (sess.peerStageHash !== localStageHash) {
+          warnings.push(t.onlineStageMismatch);
+        }
+      } else if (sess.peerStageCount !== null && sess.peerStageCount !== engine.stages.length) {
+        warnings.push(t.onlineStageMismatch);
+      }
+
+      if (sess.peerActiveMods !== null) {
+        const modsEqual =
+          sess.peerActiveMods.length === localActiveMods.length &&
+          sess.peerActiveMods.every((id, idx) => id === localActiveMods[idx]);
+        if (!modsEqual) {
+          warnings.push(t.onlineModMismatch);
+        }
+      }
+
+      if (warnings.length > 0) {
+        onlineStageMismatch.textContent = warnings.join(' ');
+        onlineStageMismatch.classList.remove('hidden');
+      } else {
+        onlineStageMismatch.classList.add('hidden');
+      }
+    };
+
+    const session = new LockstepSession(
+      role,
+      transport,
+      engine,
+      myName,
+      {
+        onPeerHello: (peerName) => {
+          if (role === 'host') {
+            onlineLobbyP1.textContent = session.localName;
+            onlineLobbyP2.textContent = peerName;
+            session.sendLobbyConfig(readLobbyConfigFromUI());
+          } else {
+            onlineLobbyP1.textContent = peerName;
+            onlineLobbyP2.textContent = session.localName;
           }
-          applyLobbyConfigToUI(cfg);
-        }
-      },
-      onMatchStarted: () => {
-        void sound.unlock();
-        onlineDisconnectedInMatch = false;
-        reopenPauseMenuAfterModal = false;
-        pauseMenuOpen = false;
-        renderer.hideCanvasPauseBanner = false;
-        for (const m of allModals) m.classList.add('hidden');
-        syncOverlaysWithEngineState();
-        updateOnlineHud();
-        canvas.focus();
-      },
-      onPauseChanged: (pausedBy) => {
-        if (pausedBy === null && pauseMenuOpen) {
+          refreshLobbyWarnings(session);
+        },
+        onLobbyConfig: (cfg) => {
+          if (role === 'guest') {
+            guestMissingHostBattle = false;
+            hostExpectedStageHash = cfg.stageHash ?? null;
+            if (cfg.battleId) {
+              const b = battleManager.getBattle(cfg.battleId);
+              if (b) {
+                engine.setBattle(b);
+              } else {
+                guestMissingHostBattle = true;
+              }
+            }
+            applyLobbyConfigToUI(cfg);
+            refreshLobbyWarnings(session);
+          }
+        },
+        onMatchStarted: () => {
+          void sound.unlock();
+          onlineDisconnectedInMatch = false;
+          onlineDisconnectReason = '';
+          reopenPauseMenuAfterModal = false;
+          pauseMenuOpen = false;
+          renderer.hideCanvasPauseBanner = false;
+          for (const m of allModals) m.classList.add('hidden');
+          syncOverlaysWithEngineState();
+          updateOnlineHud();
+          canvas.focus();
+        },
+        onPauseChanged: (pausedBy) => {
+          if (pausedBy === null && pauseMenuOpen) {
+            pauseMenuOpen = false;
+            renderer.hideCanvasPauseBanner = false;
+            pauseMenuOverlay.classList.add('hidden');
+            canvas.focus();
+          }
+          updateOnlineHud();
+        },
+        onReturnLobby: () => {
           pauseMenuOpen = false;
           renderer.hideCanvasPauseBanner = false;
           pauseMenuOverlay.classList.add('hidden');
-          canvas.focus();
-        }
-        updateOnlineHud();
-      },
-      onReturnLobby: () => {
-        pauseMenuOpen = false;
-        renderer.hideCanvasPauseBanner = false;
-        pauseMenuOverlay.classList.add('hidden');
-        showOnlineView('lobby');
-        openModal(modalOnline);
-        updateOnlineHud();
-      },
-      onPingUpdate: (pingMs) => {
-        onlineLobbyPing.textContent = `${pingMs} ms`;
-        updateOnlineHud();
-      },
-      onDesync: () => {
-        updateOnlineHud();
-      },
-      onDisconnect: () => {
-        const wasPlaying =
-          engine.state === 'playing' ||
-          engine.state === 'stage_intro' ||
-          engine.state === 'stage_out' ||
-          engine.state === 'stage_score';
-        if (wasPlaying) {
-          if (engine.hasActiveRun) {
-            onlineAutoSave = engine.exportSaveSlot(getBattleNameById(engine.battleId));
-            saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
-          }
-          onlineDisconnectedInMatch = true;
-          engine.paused = true;
+          showOnlineView('lobby');
+          openModal(modalOnline);
           updateOnlineHud();
-        } else {
-          cleanupOnlineSession(false);
-          showOnlineView('mode');
-          setOnlineStatus(onlineHostStatus, tr().onlineDisconnectedBanner, true);
-        }
+        },
+        onPingUpdate: (pingMs) => {
+          onlineLobbyPing.textContent = `${pingMs} ms`;
+          updateOnlineHud();
+        },
+        onConnectionStateChange: () => {
+          updateOnlineHud();
+        },
+        onDesync: () => {
+          updateOnlineHud();
+        },
+        onDisconnect: (reason) => {
+          onlineDisconnectReason = reason;
+          const wasPlaying =
+            engine.state === 'playing' ||
+            engine.state === 'stage_intro' ||
+            engine.state === 'stage_out' ||
+            engine.state === 'stage_score';
+          if (wasPlaying) {
+            if (engine.hasActiveRun) {
+              onlineAutoSave = engine.exportSaveSlot(getBattleNameById(engine.battleId));
+              saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
+            }
+            onlineDisconnectedInMatch = true;
+            engine.paused = true;
+            updateOnlineHud();
+          } else {
+            cleanupOnlineSession(false);
+            showOnlineView('mode');
+            setOnlineStatus(onlineModeStatus, formatDisconnectBanner(reason), true);
+          }
+        },
       },
-    });
+      { activeMods: localActiveMods }
+    );
 
     onlineSession = session;
 
@@ -1755,6 +1854,7 @@ async function bootstrap(): Promise<void> {
 
   function openOnlineModal(): void {
     onlineLocalName.value = engine.options.p1Name || 'Player 1';
+    setOnlineStatus(onlineModeStatus, '');
     setOnlineStatus(onlineHostStatus, '');
     setOnlineStatus(onlineJoinStatus, '');
     if (onlineSession && onlineSession.phase === 'lobby') {
@@ -1767,8 +1867,15 @@ async function bootstrap(): Promise<void> {
 
   document.getElementById('btn-online-host')!.addEventListener('click', async () => {
     sound.play('Select');
+    setOnlineStatus(onlineModeStatus, '');
     pendingTransport?.close();
-    const transport = new WebRtcTransport();
+    let transport: WebRtcTransport;
+    try {
+      transport = new WebRtcTransport();
+    } catch (err) {
+      setOnlineStatus(onlineModeStatus, formatOnlineError(err), true);
+      return;
+    }
     pendingTransport = transport;
 
     onlineHostOffer.value = tr().onlineGathering;
@@ -1784,6 +1891,9 @@ async function bootstrap(): Promise<void> {
       onlineHostOffer.value = offerCode;
       btnCopyOffer.disabled = false;
       btnOnlineConnect.disabled = false;
+      if (!transport.hasPublicCandidate) {
+        setOnlineStatus(onlineHostStatus, tr().onlineWarnLocalOnly, false);
+      }
     } catch (err) {
       if (pendingTransport !== transport) return;
       onlineHostOffer.value = '';
@@ -1793,6 +1903,7 @@ async function bootstrap(): Promise<void> {
 
   document.getElementById('btn-online-join')!.addEventListener('click', () => {
     sound.play('Select');
+    setOnlineStatus(onlineModeStatus, '');
     pendingTransport?.close();
     pendingTransport = null;
     onlineJoinOffer.value = '';
@@ -1809,6 +1920,10 @@ async function bootstrap(): Promise<void> {
   btnOnlineConnect.addEventListener('click', async () => {
     const transport = pendingTransport;
     if (!transport) return;
+    if (!transport.canAcceptAnswer) {
+      setOnlineStatus(onlineHostStatus, tr().onlineErrHandshakeUsed, true);
+      return;
+    }
     const answerCode = onlineHostAnswer.value.trim();
     if (!answerCode) {
       setOnlineStatus(onlineHostStatus, tr().onlineErrInvalidCode, true);
@@ -1824,7 +1939,7 @@ async function bootstrap(): Promise<void> {
       attachConnectedSession('host', transport);
     } catch (err) {
       if (pendingTransport !== transport) return;
-      btnOnlineConnect.disabled = false;
+      btnOnlineConnect.disabled = !transport.canAcceptAnswer;
       setOnlineStatus(onlineHostStatus, formatOnlineError(err), true);
     }
   });
@@ -1837,7 +1952,13 @@ async function bootstrap(): Promise<void> {
     }
     sound.play('Select');
     pendingTransport?.close();
-    const transport = new WebRtcTransport();
+    let transport: WebRtcTransport;
+    try {
+      transport = new WebRtcTransport();
+    } catch (err) {
+      setOnlineStatus(onlineJoinStatus, formatOnlineError(err), true);
+      return;
+    }
     pendingTransport = transport;
 
     btnGenerateAnswer.disabled = true;
@@ -1847,7 +1968,12 @@ async function bootstrap(): Promise<void> {
       if (pendingTransport !== transport) return;
       onlineJoinAnswer.value = answerCode;
       onlineJoinStep2.classList.remove('hidden');
-      setOnlineStatus(onlineJoinStatus, tr().onlineWaitingHostConnect);
+      setOnlineStatus(
+        onlineJoinStatus,
+        transport.hasPublicCandidate
+          ? tr().onlineWaitingHostConnect
+          : `${tr().onlineWaitingHostConnect} ${tr().onlineWarnLocalOnly}`
+      );
 
       await transport.waitForOpen(120000);
       if (pendingTransport !== transport) return;

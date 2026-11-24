@@ -1,5 +1,7 @@
 import { ControlMessage } from './protocol';
 
+export type TransportConnectionState = 'connected' | 'reconnecting';
+
 export interface NetTransport {
   readonly isOpen: boolean;
   sendInput(data: Uint8Array): void;
@@ -7,6 +9,7 @@ export interface NetTransport {
   onInput(cb: (data: Uint8Array) => void): void;
   onControl(cb: (msg: ControlMessage) => void): void;
   onClose(cb: (reason?: string) => void): void;
+  onConnectionStateChange?(cb: (state: TransportConnectionState) => void): void;
   close(): void;
 }
 
@@ -32,9 +35,12 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
   a: NetTransport;
   b: NetTransport;
   advanceClock: (ms: number) => void;
+  setDropInputs: (dropAll: boolean) => void;
+  setConnectionState: (state: TransportConnectionState) => void;
 } {
   const latencyMs = opts.latencyMs ?? 0;
   const dropRate = opts.dropRate ?? 0;
+  let dropAllInputs = false;
   let rngState = (opts.seed ?? 1337) >>> 0;
   const nextRand = () => {
     rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
@@ -51,6 +57,8 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
   const bCtrlCbs: ((m: ControlMessage) => void)[] = [];
   const aCloseCbs: ((r?: string) => void)[] = [];
   const bCloseCbs: ((r?: string) => void)[] = [];
+  const aConnCbs: ((s: TransportConnectionState) => void)[] = [];
+  const bConnCbs: ((s: TransportConnectionState) => void)[] = [];
 
   const schedule = (fn: () => void) => {
     if (latencyMs <= 0) {
@@ -73,7 +81,7 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
     },
     sendInput(data: Uint8Array) {
       if (!open) return;
-      if (dropRate > 0 && nextRand() < dropRate) return;
+      if (dropAllInputs || (dropRate > 0 && nextRand() < dropRate)) return;
       const copy = new Uint8Array(data);
       schedule(() => {
         if (!open) return;
@@ -97,6 +105,9 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
     onClose(cb) {
       aCloseCbs.push(cb);
     },
+    onConnectionStateChange(cb) {
+      aConnCbs.push(cb);
+    },
     close() {
       closeBoth('closed');
     },
@@ -108,7 +119,7 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
     },
     sendInput(data: Uint8Array) {
       if (!open) return;
-      if (dropRate > 0 && nextRand() < dropRate) return;
+      if (dropAllInputs || (dropRate > 0 && nextRand() < dropRate)) return;
       const copy = new Uint8Array(data);
       schedule(() => {
         if (!open) return;
@@ -132,6 +143,9 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
     onClose(cb) {
       bCloseCbs.push(cb);
     },
+    onConnectionStateChange(cb) {
+      bConnCbs.push(cb);
+    },
     close() {
       closeBoth('closed');
     },
@@ -146,5 +160,14 @@ export function createInMemoryTransportPair(opts: InMemoryTransportOptions = {})
     }
   };
 
-  return { a, b, advanceClock };
+  const setDropInputs = (dropAll: boolean) => {
+    dropAllInputs = dropAll;
+  };
+
+  const setConnectionState = (state: TransportConnectionState) => {
+    for (const cb of aConnCbs) cb(state);
+    for (const cb of bConnCbs) cb(state);
+  };
+
+  return { a, b, advanceClock, setDropInputs, setConnectionState };
 }

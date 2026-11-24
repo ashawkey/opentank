@@ -4,12 +4,14 @@ import { resolve } from 'node:path';
 import { parseStageDat } from '../../data/stageLoader';
 import { GameEngine, OnlineMatchConfig, PlayerInputState } from '../../engine/gameEngine';
 import {
+  PROTOCOL_VERSION,
+  computeStagesHash,
   decodeInputPacket,
   encodeInputPacket,
   packInput,
   unpackInput,
 } from '../protocol';
-import { decodeSdpBlob, encodeSdpBlob } from '../sdpCodec';
+import { decodeSdpBlob, encodeSdpBlob, hasPublicIceCandidate } from '../sdpCodec';
 import { createInMemoryTransportPair } from '../transport';
 import { LockstepSession } from '../lockstepSession';
 
@@ -27,17 +29,18 @@ describe('Online Protocol & SDP Codec', () => {
     }
   });
 
-  it('encodes and decodes redundant binary input packets', () => {
-    const pkt = encodeInputPacket(42, [1, 2, 4, 8, 16, 32, 64, 17]);
-    expect(pkt.byteLength).toBe(13);
+  it('encodes and decodes redundant binary input packets with epoch', () => {
+    const pkt = encodeInputPacket(42, [1, 2, 4, 8, 16, 32, 64, 17], 7);
+    expect(pkt.byteLength).toBe(15);
     const decoded = decodeInputPacket(pkt);
     expect(decoded).toEqual({
+      epoch: 7,
       latestTick: 42,
       inputs: [1, 2, 4, 8, 16, 32, 64, 17],
     });
   });
 
-  it('compresses and round-trips Offer/Answer SDP blobs and rejects wrong prefixes', async () => {
+  it('compresses and round-trips Offer/Answer SDP blobs, normalizes corrupt payloads, and detects public ICE candidates', async () => {
     const sampleSdp = [
       'v=0',
       'o=- 4611731400430051336 2 IN IP4 127.0.0.1',
@@ -48,6 +51,11 @@ describe('Online Protocol & SDP Codec', () => {
       '',
     ].join('\r\n');
 
+    expect(hasPublicIceCandidate(sampleSdp)).toBe(false);
+    expect(
+      hasPublicIceCandidate(`${sampleSdp}a=candidate:2 1 udp 1686052607 203.0.113.5 54321 typ srflx raddr 192.168.1.10 rport 54321\r\n`)
+    ).toBe(true);
+
     const offerBlob = await encodeSdpBlob({ type: 'offer', sdp: sampleSdp });
     expect(offerBlob.startsWith('T1:') || offerBlob.startsWith('T1R:')).toBe(true);
     const decodedOffer = await decodeSdpBlob(offerBlob, 'offer');
@@ -55,6 +63,8 @@ describe('Online Protocol & SDP Codec', () => {
 
     await expect(decodeSdpBlob(offerBlob, 'answer')).rejects.toThrow('WRONG_CODE_TYPE');
     await expect(decodeSdpBlob('garbage', 'offer')).rejects.toThrow('INVALID_FORMAT');
+    await expect(decodeSdpBlob('T1:%%%not_base64%%%', 'offer')).rejects.toThrow('INVALID_FORMAT');
+    await expect(decodeSdpBlob('T1:AAAA', 'offer')).rejects.toThrow('INVALID_FORMAT');
 
     const answerBlob = await encodeSdpBlob({ type: 'answer', sdp: sampleSdp });
     expect(answerBlob.startsWith('T2:') || answerBlob.startsWith('T2R:')).toBe(true);
@@ -228,5 +238,213 @@ describe('LockstepSession End-to-End Sync', () => {
     expect(desyncCount).toBe(0);
     expect(hostSession.desynced).toBe(false);
     expect(guestSession.desynced).toBe(false);
+  });
+
+  it('recovers from 100% UDP input blackout via reliable NACK (input_req/input_res) without desync', () => {
+    const stages = loadOfficialStages();
+    const { a, b, advanceClock, setDropInputs, setConnectionState } = createInMemoryTransportPair({
+      latencyMs: 30,
+      dropRate: 0,
+      seed: 101,
+    });
+    const hostEngine = new GameEngine(stages);
+    const guestEngine = new GameEngine(stages);
+
+    let desyncCount = 0;
+    let disconnectCount = 0;
+    const hostSession = new LockstepSession('host', a, hostEngine, 'HostP1', {
+      onDesync: () => desyncCount++,
+      onDisconnect: () => disconnectCount++,
+    });
+    const guestSession = new LockstepSession('guest', b, guestEngine, 'GuestP2', {
+      onDesync: () => desyncCount++,
+      onDisconnect: () => disconnectCount++,
+    });
+
+    hostSession.hostStartMatch(
+      {
+        seed: 0x22334455,
+        difficulty: 2,
+        credits: 5,
+        gameSpeed: 1,
+        startStage: 1,
+        friendlyFire: false,
+        randomStages: false,
+        p1Name: 'HostP1',
+        p2Name: 'GuestP2',
+      },
+      3
+    );
+    advanceClock(40);
+
+    const makeInput = (f: number, off: number): PlayerInputState => ({
+      up: (f + off) % 20 < 10,
+      down: false,
+      left: (f + off) % 20 >= 10,
+      right: false,
+      fireNormal: (f + off) % 7 === 0,
+      fireSpecial: false,
+      join: false,
+    });
+
+    // Run 40 frames normally, then drop 100% of UDP input packets for 120 frames (2.4s)
+    // and simulate a transient WebRTC 'reconnecting' -> 'connected' transition
+    setDropInputs(true);
+    setConnectionState('reconnecting');
+    expect(hostSession.reconnecting).toBe(true);
+    expect(guestSession.reconnecting).toBe(true);
+
+    for (let f = 0; f < 160; f++) {
+      if (f === 60) {
+        setConnectionState('connected');
+      }
+      hostSession.update(20, makeInput(f, 0));
+      guestSession.update(20, makeInput(f, 5));
+      advanceClock(20);
+    }
+    advanceClock(100);
+
+    expect(hostSession.reconnecting).toBe(false);
+    expect(guestSession.reconnecting).toBe(false);
+    expect(disconnectCount).toBe(0);
+    expect(desyncCount).toBe(0);
+    // Even with 100% UDP input loss over 3.2s, reliable NACK keeps both peers progressing smoothly in sync
+    expect(hostSession.currentTick).toBeGreaterThanOrEqual(50);
+    expect(guestSession.currentTick).toBeGreaterThanOrEqual(50);
+  });
+
+  it('ignores stale UDP input packets from a previous epoch after hostRestartStage', () => {
+    const stages = loadOfficialStages();
+    const { a, b, advanceClock } = createInMemoryTransportPair({ latencyMs: 20, dropRate: 0 });
+    const hostEngine = new GameEngine(stages);
+    const guestEngine = new GameEngine(stages);
+
+    let desyncCount = 0;
+    const hostSession = new LockstepSession('host', a, hostEngine, 'HostP1', {
+      onDesync: () => desyncCount++,
+    });
+    const guestSession = new LockstepSession('guest', b, guestEngine, 'GuestP2', {
+      onDesync: () => desyncCount++,
+    });
+
+    hostSession.hostStartMatch(
+      {
+        seed: 0xabcdef01,
+        difficulty: 2,
+        credits: 5,
+        gameSpeed: 1,
+        startStage: 1,
+        friendlyFire: false,
+        randomStages: false,
+        p1Name: 'HostP1',
+        p2Name: 'GuestP2',
+      },
+      3
+    );
+    advanceClock(40);
+
+    const idle: PlayerInputState = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      fireNormal: false,
+      fireSpecial: false,
+      join: false,
+    };
+
+    for (let f = 0; f < 40; f++) {
+      hostSession.update(20, { ...idle, up: true });
+      guestSession.update(20, { ...idle, down: true });
+      advanceClock(20);
+    }
+
+    const oldEpoch = hostSession.epoch;
+    hostSession.hostRestartStage();
+    expect(hostSession.epoch).toBe(oldEpoch + 1);
+
+    // Inject a stale UDP input packet from the previous epoch right after restart
+    a.sendInput(encodeInputPacket(5, [0x7f, 0x7f, 0x7f], oldEpoch));
+    b.sendInput(encodeInputPacket(5, [0x7f, 0x7f, 0x7f], oldEpoch));
+    advanceClock(40);
+
+    for (let f = 0; f < 120; f++) {
+      hostSession.update(20, { ...idle, right: f % 10 < 5 });
+      guestSession.update(20, { ...idle, left: f % 10 < 5 });
+      advanceClock(20);
+    }
+    advanceClock(60);
+
+    expect(desyncCount).toBe(0);
+    expect(hostSession.currentTick).toBeGreaterThanOrEqual(100);
+    expect(guestSession.currentTick).toBeGreaterThanOrEqual(100);
+  });
+
+  it('rejects mismatched protocolVersion and disconnects cleanly', () => {
+    const stages = loadOfficialStages();
+    const { a, b } = createInMemoryTransportPair({ latencyMs: 0 });
+    const hostEngine = new GameEngine(stages);
+
+    let mismatchSeen = false;
+    let disconnectReason = '';
+    const hostSession = new LockstepSession('host', a, hostEngine, 'HostP1', {
+      onProtocolMismatch: () => {
+        mismatchSeen = true;
+      },
+      onDisconnect: (reason) => {
+        disconnectReason = reason;
+      },
+    });
+
+    b.sendControl({
+      type: 'hello',
+      protocolVersion: PROTOCOL_VERSION + 99,
+      name: 'OldPeer',
+      stageCount: stages.length,
+      stageHash: computeStagesHash(stages),
+    });
+
+    expect(mismatchSeen).toBe(true);
+    expect(disconnectReason).toBe('protocol_mismatch');
+    expect(hostSession.phase).toBe('disconnected');
+  });
+
+  it('disconnects via heartbeat timeout if peer stops responding in lobby', () => {
+    const stages = loadOfficialStages();
+    const { a, b } = createInMemoryTransportPair({ latencyMs: 0 });
+    const hostEngine = new GameEngine(stages);
+
+    let disconnectReason = '';
+    const hostSession = new LockstepSession('host', a, hostEngine, 'HostP1', {
+      onDisconnect: (reason) => {
+        disconnectReason = reason;
+      },
+    });
+
+    // Arm heartbeat with an initial hello from peer, then stop all responses
+    b.sendControl({
+      type: 'hello',
+      protocolVersion: PROTOCOL_VERSION,
+      name: 'SilentPeer',
+      stageCount: stages.length,
+    });
+
+    const idle: PlayerInputState = {
+      up: false,
+      down: false,
+      left: false,
+      right: false,
+      fireNormal: false,
+      fireSpecial: false,
+      join: false,
+    };
+
+    // Advance 16 seconds with no peer replies
+    for (let i = 0; i < 80; i++) {
+      hostSession.update(200, idle);
+    }
+
+    expect(disconnectReason).toBe('timeout');
+    expect(hostSession.phase).toBe('disconnected');
   });
 });

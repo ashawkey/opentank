@@ -6,30 +6,48 @@ import {
   MAX_REDUNDANT_INPUTS,
   OnlineLobbyConfig,
   PROTOCOL_VERSION,
+  computeStagesHash,
   decodeInputPacket,
   encodeInputPacket,
   packInput,
   unpackInput,
 } from './protocol';
-import { NetTransport } from './transport';
+import { NetTransport, TransportConnectionState } from './transport';
 
 export type SessionPhase = 'lobby' | 'playing' | 'disconnected';
 
 export interface LockstepCallbacks {
-  onPeerHello?: (peerName: string, stageCount: number, battleId?: string) => void;
+  onPeerHello?: (
+    peerName: string,
+    stageCount: number,
+    battleId?: string,
+    stageHash?: number,
+    activeMods?: string[]
+  ) => void;
+  onProtocolMismatch?: (peerVersion: number, localVersion: number) => void;
   onLobbyConfig?: (config: OnlineLobbyConfig) => void;
   onMatchStarted?: (config: OnlineMatchConfig) => void;
   onPauseChanged?: (pausedBy: 1 | 2 | null) => void;
   onReturnLobby?: () => void;
   onPingUpdate?: (pingMs: number) => void;
+  onConnectionStateChange?: (state: TransportConnectionState) => void;
   onDesync?: (tick: number) => void;
   onDisconnect?: (reason: string) => void;
+}
+
+export interface LockstepSessionOptions {
+  activeMods?: string[];
 }
 
 const SYNC_HASH_INTERVAL_TICKS = 50;
 const PING_INTERVAL_MS = 1000;
 const STALL_WARNING_MS = 180;
 const STALL_DISCONNECT_MS = 15000;
+const HEARTBEAT_TIMEOUT_MS = 15000;
+const NACK_START_MS = 100;
+const NACK_INTERVAL_MS = 120;
+const MAX_NACK_BATCH_TICKS = 64;
+const LOCAL_INPUT_HISTORY_TICKS = 600;
 
 export class LockstepSession {
   readonly role: 'host' | 'guest';
@@ -37,14 +55,18 @@ export class LockstepSession {
   readonly transport: NetTransport;
   readonly engine: GameEngine;
   readonly callbacks: LockstepCallbacks;
+  readonly localActiveMods: string[];
 
   phase: SessionPhase = 'lobby';
   localName: string;
   peerName: string;
   peerStageCount: number | null = null;
+  peerStageHash: number | null = null;
+  peerActiveMods: string[] | null = null;
   inputDelayTicks = 3;
 
   currentTick = 0;
+  epoch = 0;
   private accMs = 0;
   private localInputs = new Map<number, number>();
   private remoteInputs = new Map<number, number>();
@@ -59,16 +81,21 @@ export class LockstepSession {
   pausedBy: 1 | 2 | null = null;
   pingMs: number | null = null;
   stalled = false;
+  reconnecting = false;
   private stallMs = 0;
   private pingTimerMs = 0;
   private resendTimerMs = 0;
+  private nackTimerMs = 0;
+  private heartbeatIdleMs = 0;
+  private heartbeatArmed = false;
 
   constructor(
     role: 'host' | 'guest',
     transport: NetTransport,
     engine: GameEngine,
     localName: string,
-    callbacks: LockstepCallbacks = {}
+    callbacks: LockstepCallbacks = {},
+    options: LockstepSessionOptions = {}
   ) {
     this.role = role;
     this.localPlayerNum = role === 'host' ? 1 : 2;
@@ -77,12 +104,29 @@ export class LockstepSession {
     this.localName = localName || (role === 'host' ? 'Player 1' : 'Player 2');
     this.peerName = role === 'host' ? 'Player 2' : 'Player 1';
     this.callbacks = callbacks;
+    this.localActiveMods = options.activeMods ? [...options.activeMods] : [];
 
     this.transport.onInput((data) => this.handleInputPacket(data));
     this.transport.onControl((msg) => this.handleControl(msg));
+    this.transport.onConnectionStateChange?.((state) => {
+      if (this.phase === 'disconnected') return;
+      this.reconnecting = state === 'reconnecting';
+      if (state === 'connected') {
+        this.heartbeatIdleMs = 0;
+        // Proactively resend recent inputs and request missing ticks on recovery
+        if (this.phase === 'playing') {
+          this.sendRecentLocalInputs();
+          if (!this.remoteInputs.has(this.currentTick)) {
+            this.sendInputNack();
+          }
+        }
+      }
+      this.callbacks.onConnectionStateChange?.(state);
+    });
     this.transport.onClose((reason) => {
       if (this.phase === 'disconnected') return;
       this.phase = 'disconnected';
+      this.reconnecting = false;
       this.callbacks.onDisconnect?.(reason || 'disconnected');
     });
   }
@@ -94,26 +138,36 @@ export class LockstepSession {
       name: this.localName,
       stageCount: this.engine.stages.length,
       battleId: this.engine.battleId,
+      stageHash: computeStagesHash(this.engine.stages),
+      activeMods: this.localActiveMods,
     });
   }
 
   sendLobbyConfig(config: OnlineLobbyConfig): void {
     if (this.role !== 'host') return;
     this.inputDelayTicks = Math.max(1, Math.min(8, config.inputDelayTicks));
-    this.transport.sendControl({ type: 'lobby_config', config });
+    this.transport.sendControl({
+      type: 'lobby_config',
+      config: {
+        ...config,
+        stageHash: config.stageHash ?? computeStagesHash(this.engine.stages),
+      },
+    });
   }
 
   /** Host starts the online match for both players (new game or resume from save slot) */
   hostStartMatch(config: OnlineMatchConfig, inputDelayTicks: number, saveSlot?: SaveSlotData): void {
     if (this.role !== 'host') return;
     const delay = Math.max(1, Math.min(8, Math.round(inputDelayTicks)));
+    const nextEpoch = (this.epoch + 1) & 0xffff;
     this.transport.sendControl({
       type: 'start_match',
       config,
       inputDelayTicks: delay,
+      epoch: nextEpoch,
       saveSlot,
     });
-    this.beginMatch(config, delay, saveSlot);
+    this.beginMatch(config, delay, nextEpoch, saveSlot);
   }
 
   requestPause(): void {
@@ -130,6 +184,7 @@ export class LockstepSession {
     this.engine.paused = false;
     this.stallMs = 0;
     this.stalled = false;
+    this.nackTimerMs = 0;
     this.transport.sendControl({ type: 'resume', byPlayer: this.localPlayerNum });
     this.callbacks.onPauseChanged?.(null);
   }
@@ -137,8 +192,9 @@ export class LockstepSession {
   hostRestartStage(): void {
     if (this.role !== 'host' || this.phase !== 'playing') return;
     const seed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
-    this.transport.sendControl({ type: 'restart_stage', seed });
-    this.applyStageRestart(seed);
+    const nextEpoch = (this.epoch + 1) & 0xffff;
+    this.transport.sendControl({ type: 'restart_stage', seed, epoch: nextEpoch });
+    this.applyStageRestart(seed, nextEpoch);
   }
 
   returnToLobby(): void {
@@ -150,11 +206,13 @@ export class LockstepSession {
   disconnect(): void {
     if (this.phase === 'disconnected') return;
     this.phase = 'disconnected';
+    this.reconnecting = false;
     this.transport.close();
   }
 
-  private resetLockstepBuffers(inputDelayTicks: number): void {
+  private resetLockstepBuffers(inputDelayTicks: number, epoch: number): void {
     this.inputDelayTicks = Math.max(1, Math.min(8, Math.round(inputDelayTicks)));
+    this.epoch = epoch & 0xffff;
     this.currentTick = 0;
     this.accMs = 0;
     this.localInputs.clear();
@@ -165,6 +223,8 @@ export class LockstepSession {
     this.desyncTick = null;
     this.stalled = false;
     this.stallMs = 0;
+    this.resendTimerMs = 0;
+    this.nackTimerMs = 0;
     this.pausedBy = null;
     this.engine.paused = false;
 
@@ -177,15 +237,20 @@ export class LockstepSession {
     this.latestRemoteReceivedTick = this.inputDelayTicks - 1;
   }
 
-  private beginMatch(config: OnlineMatchConfig, inputDelayTicks: number, saveSlot?: SaveSlotData): void {
-    this.resetLockstepBuffers(inputDelayTicks);
+  private beginMatch(
+    config: OnlineMatchConfig,
+    inputDelayTicks: number,
+    epoch: number,
+    saveSlot?: SaveSlotData
+  ): void {
+    this.resetLockstepBuffers(inputDelayTicks, epoch);
     this.engine.startOnlineMatch(config, saveSlot);
     this.phase = 'playing';
     this.callbacks.onMatchStarted?.(config);
   }
 
-  private applyStageRestart(seed: number): void {
-    this.resetLockstepBuffers(this.inputDelayTicks);
+  private applyStageRestart(seed: number, epoch: number): void {
+    this.resetLockstepBuffers(this.inputDelayTicks, epoch);
     resetEntityIdCounter();
     this.engine.rng.setSeed(seed >>> 0);
     this.engine.tickCount = 0;
@@ -204,18 +269,38 @@ export class LockstepSession {
   }
 
   private handleControl(msg: ControlMessage): void {
+    this.heartbeatIdleMs = 0;
+    this.heartbeatArmed = true;
+
     switch (msg.type) {
       case 'hello':
+        if (msg.protocolVersion !== PROTOCOL_VERSION) {
+          this.callbacks.onProtocolMismatch?.(msg.protocolVersion, PROTOCOL_VERSION);
+          if (this.phase !== 'disconnected') {
+            this.phase = 'disconnected';
+            this.transport.close();
+            this.callbacks.onDisconnect?.('protocol_mismatch');
+          }
+          return;
+        }
         this.peerName = msg.name || this.peerName;
         this.peerStageCount = msg.stageCount;
-        this.callbacks.onPeerHello?.(this.peerName, msg.stageCount, msg.battleId);
+        this.peerStageHash = msg.stageHash ?? null;
+        this.peerActiveMods = msg.activeMods ?? [];
+        this.callbacks.onPeerHello?.(
+          this.peerName,
+          msg.stageCount,
+          msg.battleId,
+          msg.stageHash,
+          msg.activeMods
+        );
         break;
       case 'lobby_config':
         this.inputDelayTicks = Math.max(1, Math.min(8, msg.config.inputDelayTicks));
         this.callbacks.onLobbyConfig?.(msg.config);
         break;
       case 'start_match':
-        this.beginMatch(msg.config, msg.inputDelayTicks, msg.saveSlot);
+        this.beginMatch(msg.config, msg.inputDelayTicks, msg.epoch, msg.saveSlot);
         break;
       case 'pause':
         if (this.phase === 'playing') {
@@ -230,12 +315,13 @@ export class LockstepSession {
           this.engine.paused = false;
           this.stallMs = 0;
           this.stalled = false;
+          this.nackTimerMs = 0;
           this.callbacks.onPauseChanged?.(null);
         }
         break;
       case 'restart_stage':
         if (this.phase === 'playing') {
-          this.applyStageRestart(msg.seed);
+          this.applyStageRestart(msg.seed, msg.epoch);
         }
         break;
       case 'return_lobby':
@@ -254,12 +340,53 @@ export class LockstepSession {
         this.remoteHashes.set(msg.tick, msg.hash);
         this.checkSyncHash(msg.tick);
         break;
+      case 'input_req': {
+        if (this.phase !== 'playing' || msg.epoch !== this.epoch) break;
+        const startTick = Math.max(0, msg.fromTick);
+        const maxEnd = Math.min(
+          this.latestLocalScheduledTick,
+          Math.max(msg.toTick, startTick) ,
+          startTick + MAX_NACK_BATCH_TICKS - 1
+        );
+        const inputs: number[] = [];
+        for (let t = startTick; t <= maxEnd; t++) {
+          const val = this.localInputs.get(t);
+          if (val === undefined) break;
+          inputs.push(val);
+        }
+        if (inputs.length > 0) {
+          this.transport.sendControl({
+            type: 'input_res',
+            epoch: this.epoch,
+            startTick,
+            inputs,
+          });
+        }
+        break;
+      }
+      case 'input_res': {
+        if (this.phase !== 'playing' || msg.epoch !== this.epoch) break;
+        for (let i = 0; i < msg.inputs.length; i++) {
+          const t = msg.startTick + i;
+          if (t >= this.currentTick && !this.remoteInputs.has(t)) {
+            this.remoteInputs.set(t, msg.inputs[i] & 0xff);
+          }
+          if (t > this.latestRemoteReceivedTick) {
+            this.latestRemoteReceivedTick = t;
+          }
+        }
+        break;
+      }
     }
   }
 
   private handleInputPacket(data: Uint8Array): void {
+    this.heartbeatIdleMs = 0;
+    this.heartbeatArmed = true;
+
     const decoded = decodeInputPacket(data);
     if (!decoded) return;
+    if (decoded.epoch !== this.epoch) return;
     const { latestTick, inputs } = decoded;
     const oldestTick = latestTick - (inputs.length - 1);
     for (let i = 0; i < inputs.length; i++) {
@@ -281,7 +408,19 @@ export class LockstepSession {
     for (let t = oldest; t <= newest; t++) {
       inputs.push(this.localInputs.get(t) ?? 0);
     }
-    this.transport.sendInput(encodeInputPacket(newest, inputs));
+    this.transport.sendInput(encodeInputPacket(newest, inputs, this.epoch));
+  }
+
+  private sendInputNack(): void {
+    if (!this.transport.isOpen || this.phase !== 'playing') return;
+    const fromTick = this.currentTick;
+    const toTick = Math.max(fromTick, this.latestRemoteReceivedTick, fromTick + MAX_REDUNDANT_INPUTS);
+    this.transport.sendControl({
+      type: 'input_req',
+      epoch: this.epoch,
+      fromTick,
+      toTick,
+    });
   }
 
   private checkSyncHash(tick: number): void {
@@ -299,17 +438,29 @@ export class LockstepSession {
 
   /**
    * Called every animation frame.
-   * Handles periodic ping in lobby/playing, schedules local inputs,
+   * Handles periodic ping & heartbeat watchdog in lobby/playing, schedules local inputs,
+   * requests missing ticks over reliable ctrl channel if UDP packets are lost beyond the 8-tick window,
    * and advances GameEngine in deterministic 20ms lockstep ticks.
    */
   update(realDtMs: number, localInput: PlayerInputState): void {
     if (this.phase === 'disconnected') return;
 
-    const clamped = Math.min(100, Math.max(0, realDtMs));
+    const clamped = Math.min(250, Math.max(0, realDtMs));
     this.pingTimerMs += clamped;
     if (this.pingTimerMs >= PING_INTERVAL_MS && this.transport.isOpen) {
       this.pingTimerMs = 0;
       this.transport.sendControl({ type: 'ping', ts: performance.now() });
+    }
+
+    if (this.heartbeatArmed) {
+      this.heartbeatIdleMs += clamped;
+      if (this.heartbeatIdleMs >= HEARTBEAT_TIMEOUT_MS) {
+        this.phase = 'disconnected';
+        this.reconnecting = false;
+        this.transport.close();
+        this.callbacks.onDisconnect?.('timeout');
+        return;
+      }
     }
 
     if (this.phase !== 'playing' || this.pausedBy !== null) return;
@@ -318,9 +469,9 @@ export class LockstepSession {
     const scaledDt = Math.trunc((clamped * speedMult) / 75);
     this.accMs += scaledDt;
 
-    // Allow mild catch-up (up to 3 ticks per frame) if remote inputs are already buffered
+    // Allow catch-up (up to 6 ticks per frame) if remote inputs are already buffered
     let stepsThisFrame = 0;
-    const maxStepsPerFrame = 3;
+    const maxStepsPerFrame = 6;
     const packedLocal = packInput(localInput);
 
     while (this.accMs >= FIXED_TICK_MS && stepsThisFrame < maxStepsPerFrame) {
@@ -341,15 +492,26 @@ export class LockstepSession {
         this.stallMs += clamped;
         this.stalled = this.stallMs >= STALL_WARNING_MS;
 
-        // Periodically resend our latest inputs in case UDP packets were lost
+        // Periodically resend our latest inputs over UDP in case packets were lost
         this.resendTimerMs += clamped;
         if (this.resendTimerMs >= 40) {
           this.resendTimerMs = 0;
           this.sendRecentLocalInputs();
         }
 
+        // If stalled beyond brief jitter, send reliable NACK over ctrl channel immediately and repeat periodically
+        if (this.stallMs >= NACK_START_MS) {
+          if (this.nackTimerMs === 0 || this.nackTimerMs >= NACK_INTERVAL_MS) {
+            this.nackTimerMs = clamped;
+            this.sendInputNack();
+          } else {
+            this.nackTimerMs += clamped;
+          }
+        }
+
         if (this.stallMs >= STALL_DISCONNECT_MS) {
           this.phase = 'disconnected';
+          this.reconnecting = false;
           this.transport.close();
           this.callbacks.onDisconnect?.('timeout');
         }
@@ -360,16 +522,20 @@ export class LockstepSession {
       this.stallMs = 0;
       this.stalled = false;
       this.resendTimerMs = 0;
+      this.nackTimerMs = 0;
 
       const p1Input = unpackInput(this.localPlayerNum === 1 ? localByte : remoteByte);
       const p2Input = unpackInput(this.localPlayerNum === 2 ? localByte : remoteByte);
       this.engine.stepFixedTick(FIXED_TICK_MS, p1Input, p2Input);
 
-      // Prune old ticks & compute periodic sync checksum
-      const pruneBefore = this.currentTick - 32;
-      if (pruneBefore >= 0) {
-        this.localInputs.delete(pruneBefore);
-        this.remoteInputs.delete(pruneBefore);
+      // Keep a wider local input history (600 ticks = 12s) to answer NACK requests after brief drops
+      const pruneLocalBefore = this.currentTick - LOCAL_INPUT_HISTORY_TICKS;
+      if (pruneLocalBefore >= 0) {
+        this.localInputs.delete(pruneLocalBefore);
+      }
+      const pruneRemoteBefore = this.currentTick - 32;
+      if (pruneRemoteBefore >= 0) {
+        this.remoteInputs.delete(pruneRemoteBefore);
       }
 
       this.currentTick++;

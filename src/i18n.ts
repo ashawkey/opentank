@@ -162,11 +162,24 @@ export interface Translations {
   onlineErrInvalidCode: string;
   onlineErrWrongType: string;
   onlineErrFailed: string;
+  onlineErrTimeout: string;
+  onlineErrClosed: string;
+  onlineErrUnsupported: string;
+  onlineErrHandshakeUsed: string;
+  onlineErrProtocolMismatch: string;
+  onlineWarnLocalOnly: string;
   onlineStageMismatch: string;
+  onlineModMismatch: string;
+  onlineBattleMissingGuest: string;
   onlineWaitingPartner: string;
+  onlineReconnectingBanner: string;
   onlinePausedBy: (playerNum: 1 | 2) => string;
   onlineDesyncWarn: string;
+  onlineDesyncWarnTick: (tick: number) => string;
   onlineDisconnectedBanner: string;
+  onlineDisconnectReasonTimeout: string;
+  onlineDisconnectReasonProtocol: string;
+  onlineDisconnectReasonIce: string;
   onlineContinueSoloBtn: string;
   onlineReturnTitleBtn: string;
   onlineStartModeLabel: string;
@@ -384,11 +397,24 @@ export const I18N: Record<Lang, Translations> = {
     onlineErrInvalidCode: 'Invalid or incomplete code. Please copy the entire code.',
     onlineErrWrongType: 'Wrong code type! Invite codes start with T1:, Reply codes start with T2:.',
     onlineErrFailed: 'P2P connection failed (may be blocked by strict NAT/firewall).',
-    onlineStageMismatch: 'Warning: stage packs differ between peers. Use default stages to avoid desync.',
+    onlineErrTimeout: 'Connection timed out. Make sure both peers pasted the latest code and are online.',
+    onlineErrClosed: 'Connection was closed before opening. Please go back and generate a new code.',
+    onlineErrUnsupported: 'Your browser does not support WebRTC or CompressionStream.',
+    onlineErrHandshakeUsed: 'This Invite Code was already used or expired. Go back and create a new room.',
+    onlineErrProtocolMismatch: 'Game version mismatch with partner. Please refresh both clients to the latest version.',
+    onlineWarnLocalOnly: 'Note: Only LAN addresses were gathered (STUN unreachable). Cross-network P2P may fail.',
+    onlineStageMismatch: 'Warning: stage packs differ between peers. Use identical battles to avoid desync.',
+    onlineModMismatch: 'Warning: active mods or load order differ between peers (may cause desync).',
+    onlineBattleMissingGuest: 'Warning: Host selected a custom battle you do not have installed.',
     onlineWaitingPartner: 'Waiting for partner...',
+    onlineReconnectingBanner: 'Network unstable — trying to reconnect...',
     onlinePausedBy: (n) => `Paused by P${n}`,
     onlineDesyncWarn: 'Sync mismatch detected!',
+    onlineDesyncWarnTick: (tick) => `Sync mismatch detected at tick #${tick}!`,
     onlineDisconnectedBanner: 'Partner disconnected (progress auto-saved).',
+    onlineDisconnectReasonTimeout: 'Partner timed out (no response). Progress auto-saved.',
+    onlineDisconnectReasonProtocol: 'Disconnected: game protocol version mismatch.',
+    onlineDisconnectReasonIce: 'P2P link lost (network changed or interrupted). Progress auto-saved.',
     onlineContinueSoloBtn: 'Continue Solo',
     onlineReturnTitleBtn: 'Return to Title',
     onlineStartModeLabel: 'Start / Resume Save',
@@ -629,11 +655,24 @@ export const I18N: Record<Lang, Translations> = {
     onlineErrInvalidCode: '联机码无效或不完整，请确认已完整复制。',
     onlineErrWrongType: '联机码类型错误！邀请码以 T1: 开头，回复码以 T2: 开头。',
     onlineErrFailed: 'P2P 连接失败（可能受严格 NAT/防火墙限制）。',
-    onlineStageMismatch: '注意：双方关卡包不一致，请使用默认官方关卡以防不同步。',
+    onlineErrTimeout: '连接超时，请确认双方已粘贴最新的联机码且网络正常。',
+    onlineErrClosed: '连接在建立前已关闭，请返回重新生成联机码。',
+    onlineErrUnsupported: '当前浏览器不支持 WebRTC 或数据解压接口，请更换新版浏览器。',
+    onlineErrHandshakeUsed: '当前邀请码已使用或已失效，请返回重新创建房间。',
+    onlineErrProtocolMismatch: '双方游戏联机协议版本不一致，请刷新页面至最新版本。',
+    onlineWarnLocalOnly: '提示：仅收集到局域网地址（STUN 暂不可达），跨公网联机可能失败。',
+    onlineStageMismatch: '注意：双方关卡包数据不一致，请切换为相同战役以防不同步。',
+    onlineModMismatch: '注意：双方启用的模组或加载顺序不一致，开局可能导致不同步。',
+    onlineBattleMissingGuest: '注意：房主选择了你本地未安装的自定义战役，开局将会不同步。',
     onlineWaitingPartner: '正在等待队友响应...',
+    onlineReconnectingBanner: '网络波动，正在尝试自动恢复连接...',
     onlinePausedBy: (n) => `P${n} 暂停了游戏`,
     onlineDesyncWarn: '检测到联机状态不同步！',
+    onlineDesyncWarnTick: (tick) => `检测到联机状态不同步（第 ${tick} 帧）！`,
     onlineDisconnectedBanner: '队友已断开连接（进度已自动保存）。',
+    onlineDisconnectReasonTimeout: '队友响应超时已断开（进度已自动保存）。',
+    onlineDisconnectReasonProtocol: '连接已断开：双方联机协议版本不一致。',
+    onlineDisconnectReasonIce: 'P2P 连接中断（网络切换或受阻），进度已自动保存。',
     onlineContinueSoloBtn: '单人继续',
     onlineReturnTitleBtn: '返回标题',
     onlineStartModeLabel: '开局 / 读取存档',
