@@ -36,6 +36,11 @@
               <span class="cursor">▶</span>
               <span class="label" data-i18n="menuStages">Stage Select</span>
             </button>
+            <button id="menu-btn-mods" class="title-menu-item" data-menu-action="open-mods">
+              <span class="cursor">▶</span>
+              <span class="label" data-i18n="menuMods">Mods</span>
+              <span id="mods-active-meta" class="meta"></span>
+            </button>
             <button id="menu-btn-hiscore" class="title-menu-item" data-menu-action="show-hiscore">
               <span class="cursor">▶</span>
               <span class="label" data-i18n="menuHiscore">High Scores</span>
@@ -519,6 +524,36 @@
             </div>
           </div>
         </div>
+
+        <!-- Mod Manager Dialog -->
+        <div id="modal-mods" class="dialog-backdrop hidden" role="dialog" aria-modal="true">
+          <div class="game-panel modal-panel modal-mods-panel">
+            <div class="game-panel-header modal-head-row">
+              <div>
+                <h2 style="display:inline" data-i18n="modsTitle">Mods</h2>
+                <span id="mods-count-sub" class="head-sub"></span>
+              </div>
+              <button class="game-close-btn" data-close="modal-mods">&times;</button>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-body">
+              <p class="mods-hint" data-i18n="modsHint">Enable, disable, or reorder mods. Load order determines hook execution priority.</p>
+              <div id="mods-status-msg" class="mods-status-msg hidden"></div>
+              <div id="mods-list" class="mods-list"></div>
+            </div>
+            <div class="game-divider"></div>
+            <div class="game-panel-footer">
+              <button id="btn-import-mod" class="game-btn" data-i18n="modsImportBtn">Import .js</button>
+              <input id="mod-file-input" type="file" accept=".js,.mjs" class="hidden" />
+              <button id="btn-mods-disable-all" class="game-btn" data-i18n="modsDisableAll">Disable All</button>
+              <div class="spacer"></div>
+              <button class="game-btn game-btn-gold" data-close="modal-mods" data-i18n="btnClose">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic Mod UI Overlay Root (for Roguelike Shop, Relic Picker, etc.) -->
+        <div id="mod-overlay-root" class="mod-overlay-root hidden"></div>
 
         <!-- In-Game Online HUD Pill & Status Banner -->
         <div id="online-hud-pill" class="online-hud-pill hidden"></div>

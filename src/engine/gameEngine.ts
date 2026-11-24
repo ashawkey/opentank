@@ -44,6 +44,7 @@ import {
 } from '../data/battleManager';
 import { DelphiRng } from './rng';
 import { TileMap, isGrass, isIce, isSolidWall, isWater } from './tileMap';
+import { HookRegistry } from '../mods/hooks';
 import {
   BulletEntity,
   CookieEntity,
@@ -200,6 +201,7 @@ export interface SaveSlotData {
   twoPlayerMode: boolean;
   randomStages?: boolean;
   players: [PlayerProfile, PlayerProfile];
+  modData?: Record<string, Record<string, unknown>>;
 }
 
 export interface OnlineMatchConfig {
@@ -225,6 +227,7 @@ interface StageStartSnapshot {
   isRandomStage: boolean;
   creditsLeft: number;
   players: [PlayerProfile, PlayerProfile];
+  modData: Record<string, Record<string, unknown>>;
 }
 
 function clonePlayerProfile(p: PlayerProfile): PlayerProfile {
@@ -238,7 +241,11 @@ function clonePlayerProfile(p: PlayerProfile): PlayerProfile {
 export class GameEngine {
   readonly rng = new DelphiRng();
   readonly map = new TileMap();
+  readonly hooks = new HookRegistry();
   readonly callbacks: EngineCallbacks;
+
+  /** Mod-owned serializable state namespaced by modId (persisted in SaveSlotData and StageStartSnapshot) */
+  modData: Record<string, Record<string, unknown>> = {};
 
   options: GameOptions = { ...DEFAULT_OPTIONS };
   stages: StageData[] = [];
@@ -304,6 +311,7 @@ export class GameEngine {
 
   // StageScore screen data
   stageScore: StageScoreSummary | null = null;
+  private stageAdvanceDeferred = false;
   highScores: HighScoreEntry[] = [];
 
   // Snapshot captured at the start of each stage so "Restart Stage" restores the exact stage & pre-stage player state
@@ -334,14 +342,39 @@ export class GameEngine {
     };
   }
 
-  private playSfx(name: string): void {
+  getModData<T extends Record<string, unknown>>(modId: string, createDefault?: () => T): T {
+    let bucket = this.modData[modId] as T | undefined;
+    if (!bucket) {
+      bucket = createDefault ? createDefault() : ({} as T);
+      this.modData[modId] = bucket;
+    }
+    return bucket;
+  }
+
+  setModData<T extends Record<string, unknown>>(modId: string, data: T): void {
+    this.modData[modId] = data;
+  }
+
+  clearModData(modId?: string): void {
+    if (modId === undefined) {
+      this.modData = {};
+    } else {
+      delete this.modData[modId];
+    }
+  }
+
+  playSfx(name: string): void {
     this.callbacks.onPlaySfx?.(name);
   }
 
   private setState(next: GameScreenState): void {
+    const prevState = this.state;
     this.state = next;
     this.stateTimerMs = 0;
     this.callbacks.onStateChange?.(next);
+    if (this.hooks.has('onStateChange')) {
+      this.hooks.emit('onStateChange', { engine: this, prevState, nextState: next });
+    }
   }
 
   private createFreshFlag(): FlagEntity {
@@ -622,6 +655,17 @@ export class GameEngine {
 
     mix(this.cookies.length);
     mix(this.mines.length);
+
+    const modKeys = Object.keys(this.modData);
+    if (modKeys.length > 0) {
+      modKeys.sort();
+      const serialized = JSON.stringify(
+        modKeys.map((k) => [k, this.modData[k]])
+      );
+      for (let i = 0; i < serialized.length; i++) {
+        mix(serialized.charCodeAt(i));
+      }
+    }
     return h >>> 0;
   }
 
@@ -738,35 +782,50 @@ export class GameEngine {
   }
 
   beginStage(forceRandom = false): void {
-    let stage: StageData;
+    let stage: StageData | null = null;
     const isRandomStage =
       forceRandom ||
       this.battleMode === 'random' ||
       this.battleMode === 'roguelike' ||
       this.options.randomStages ||
       this.stages.length === 0;
-    if (isRandomStage) {
-      stage = generateRandomStage(this.stageNumber, this.rng, this.difficulty);
-    } else {
-      // Advance past difficulty-excluded stages (0x4caa01..0x4caa61)
-      // When hasSplashRecord is true (Official Stage.dat), Record 0 is Splash Stage (demo), so playable records are 1..N-1.
-      const minRec = this.getFirstPlayableStageIndex();
-      if (this.stageIndex < minRec) this.stageIndex = minRec;
-      let attempts = this.stages.length;
-      while (attempts > 0) {
-        if (this.stageIndex >= this.stages.length) {
-          this.stageIndex = minRec;
-          if (this.difficulty < 5) this.difficulty++;
+
+    if (this.hooks.has('beforeStageGenerate')) {
+      const genCtx = this.hooks.emit('beforeStageGenerate', {
+        engine: this,
+        stageIndex: this.stageIndex,
+        stageNumber: this.stageNumber,
+        difficulty: this.difficulty,
+        isRandomStage,
+        stage: null,
+      });
+      stage = genCtx.stage;
+    }
+
+    if (!stage) {
+      if (isRandomStage) {
+        stage = generateRandomStage(this.stageNumber, this.rng, this.difficulty);
+      } else {
+        // Advance past difficulty-excluded stages (0x4caa01..0x4caa61)
+        // When hasSplashRecord is true (Official Stage.dat), Record 0 is Splash Stage (demo), so playable records are 1..N-1.
+        const minRec = this.getFirstPlayableStageIndex();
+        if (this.stageIndex < minRec) this.stageIndex = minRec;
+        let attempts = this.stages.length;
+        while (attempts > 0) {
+          if (this.stageIndex >= this.stages.length) {
+            this.stageIndex = minRec;
+            if (this.difficulty < 5) this.difficulty++;
+          }
+          if (!isStageExcluded(this.stages[this.stageIndex], this.difficulty)) {
+            break;
+          }
+          this.stageIndex++;
+          attempts--;
         }
-        if (!isStageExcluded(this.stages[this.stageIndex], this.difficulty)) {
-          break;
-        }
-        this.stageIndex++;
-        attempts--;
+        this.stageIndex = this.stageIndex % this.stages.length;
+        stage = this.stages[this.stageIndex];
+        this.unlockedStages.add(this.stageIndex);
       }
-      this.stageIndex = this.stageIndex % this.stages.length;
-      stage = this.stages[this.stageIndex];
-      this.unlockedStages.add(this.stageIndex);
     }
 
     // Capture pre-stage snapshot (state carried over from previous stage / run start)
@@ -779,9 +838,18 @@ export class GameEngine {
         clonePlayerProfile(this.players[0]),
         clonePlayerProfile(this.players[1]),
       ],
+      modData: JSON.parse(JSON.stringify(this.modData)),
     };
 
     this.startLoadedStage(stage, isRandomStage);
+  }
+
+  /** Advance to the next stage (called automatically after stage_score, or manually by a Mod after deferring via beforeStageAdvance) */
+  advanceToNextStage(): void {
+    this.stageAdvanceDeferred = false;
+    this.stageIndex++;
+    this.stageNumber++;
+    this.beginStage();
   }
 
   /** Restart the current stage without regenerating random maps, restoring players & map to pre-stage state */
@@ -796,6 +864,7 @@ export class GameEngine {
       clonePlayerProfile(snap.players[0]),
       clonePlayerProfile(snap.players[1]),
     ];
+    this.modData = JSON.parse(JSON.stringify(snap.modData));
     this.startLoadedStage(snap.stage, snap.isRandomStage);
   }
 
@@ -849,6 +918,10 @@ export class GameEngine {
       }
     }
 
+    if (this.hooks.has('afterStageLoad')) {
+      this.hooks.emit('afterStageLoad', { engine: this, stage, isRandomStage });
+    }
+
     this.setState('stage_intro');
   }
 
@@ -864,6 +937,9 @@ export class GameEngine {
       auxItem: p.auxItem,
     });
     this.tanks.push(tank);
+    if (this.hooks.has('onTankSpawn')) {
+      this.hooks.emit('onTankSpawn', { engine: this, tank, isPlayer: true, playerProfile: p });
+    }
   }
 
   private syncProfileFromTank(tank: TankEntity): void {
@@ -994,6 +1070,10 @@ export class GameEngine {
       if (this.stageOut.timerMs >= 3000) {
         return;
       }
+    }
+
+    if (this.hooks.has('beforeTick')) {
+      this.hooks.emit('beforeTick', { engine: this, dt, p1Input, p2Input });
     }
 
     // 1. Freeze timers
@@ -1160,6 +1240,10 @@ export class GameEngine {
     this.fxSprites = this.fxSprites.filter((fx) => !fx.dead);
     this.floatingTexts = this.floatingTexts.filter((ft) => !ft.dead);
 
+    if (this.hooks.has('afterTick')) {
+      this.hooks.emit('afterTick', { engine: this, dt, p1Input, p2Input });
+    }
+
     // 9. Check stage win / lose conditions (0x4cbb00..0x4cbbb7) — only while in 'playing'
     if (!inStageOut) {
       this.checkStageOutcome(dt);
@@ -1200,9 +1284,28 @@ export class GameEngine {
     }
   }
 
+  private getEffectiveMovementStats(tank: TankEntity): { maxSpeed: number; accel: number } {
+    const maxSpeed = getTankMaxSpeed(tank.isPlayer, tank.speedLvl, tank.slowed);
+    const accel = getTankAccel(tank.isPlayer, tank.speedLvl);
+    if (!this.hooks.has('computeTankMovementStats')) {
+      return { maxSpeed, accel };
+    }
+    const ctx = this.hooks.emit('computeTankMovementStats', {
+      engine: this,
+      tank,
+      maxSpeed,
+      accel,
+    });
+    return {
+      maxSpeed: Math.max(0, Math.trunc(ctx.maxSpeed)),
+      accel: Math.max(1, Math.trunc(ctx.accel)),
+    };
+  }
+
   private accelerateTank25Hz(tank: TankEntity): void {
-    const maxSpd = getTankMaxSpeed(tank.isPlayer, tank.speedLvl, tank.slowed);
-    let accel = getTankAccel(tank.isPlayer, tank.speedLvl);
+    const stats = this.getEffectiveMovementStats(tank);
+    const maxSpd = stats.maxSpeed;
+    let accel = stats.accel;
     if (tank.onIce) accel = Math.max(1, Math.trunc(accel / 8));
     if (tank.speed < maxSpd) {
       tank.speed = Math.min(maxSpd, tank.speed + accel);
@@ -1213,14 +1316,14 @@ export class GameEngine {
   }
 
   private decelerateTank25Hz(tank: TankEntity): void {
-    let accel = getTankAccel(tank.isPlayer, tank.speedLvl);
+    let accel = this.getEffectiveMovementStats(tank).accel;
     if (tank.onIce) accel = Math.max(1, Math.trunc(accel / 8));
     tank.speed = Math.max(0, tank.speed - accel * 2);
   }
 
   /** Exact turning deceleration & ice drift from 0x491848..0x4918e4 (25Hz) */
   private applyTurnCommand(tank: TankEntity, desiredDir: Direction): void {
-    const accel = getTankAccel(tank.isPlayer, tank.speedLvl);
+    const accel = this.getEffectiveMovementStats(tank).accel;
     const decel = tank.onIce ? Math.max(1, Math.trunc((accel * 2) / 8)) : accel * 2;
     tank.speed -= decel;
     if (tank.speed <= 200) {
@@ -1535,7 +1638,50 @@ export class GameEngine {
     }
 
     // Slot check (0x491946): activeSlots < maxSlots
-    if (tank.activeSlots >= getTankMaxSlots(tank)) {
+    let maxSlots = getTankMaxSlots(tank);
+    let slotCost = spec.slotCost;
+    let cooldownDelta = spec.cooldownBase * (6 - tank.speedLvl);
+    let life = spec.baseLife;
+    if (w === WeaponType.Armor) {
+      life += tank.powerLvl * 2;
+    } else if (w === WeaponType.Explose && tank.powerLvl >= 2) {
+      life += 1;
+    }
+    let bulletSpeed = spec.initSpeed;
+    let bulletAccel = spec.accelPerSec;
+    let bulletMaxSpeed = spec.maxSpeed;
+    let bulletLifetimeMs = spec.lifetimeMs;
+    let consumeAmmo = w !== WeaponType.Normal;
+
+    if (this.hooks.has('computeFireStats')) {
+      const fireCtx = this.hooks.emit('computeFireStats', {
+        engine: this,
+        tank,
+        weapon: w,
+        maxSlots,
+        slotCost,
+        cooldownDelta,
+        bulletLife: life,
+        bulletSpeed,
+        bulletAccel,
+        bulletMaxSpeed,
+        bulletLifetimeMs,
+        consumeAmmo,
+        cancel: false,
+      });
+      if (fireCtx.cancel) return false;
+      maxSlots = fireCtx.maxSlots;
+      slotCost = fireCtx.slotCost;
+      cooldownDelta = fireCtx.cooldownDelta;
+      life = fireCtx.bulletLife;
+      bulletSpeed = fireCtx.bulletSpeed;
+      bulletAccel = fireCtx.bulletAccel;
+      bulletMaxSpeed = fireCtx.bulletMaxSpeed;
+      bulletLifetimeMs = fireCtx.bulletLifetimeMs;
+      consumeAmmo = fireCtx.consumeAmmo;
+    }
+
+    if (tank.activeSlots >= maxSlots) {
       return false;
     }
 
@@ -1569,15 +1715,6 @@ export class GameEngine {
     const bx = tank.x + (dx + 1) * 8 + dy * perpOffset;
     const by = tank.y + (dy + 1) * 8 + dx * perpOffset;
 
-    // Exact bullet life from TArmsSprite.SetLevel (0x494088):
-    // Normal/Rapid/Fire ALWAYS have life=1; AP has 8 + powerLvl*2; Explose has powerLvl>=2 ? 2 : 1
-    let life = spec.baseLife;
-    if (w === WeaponType.Armor) {
-      life += tank.powerLvl * 2;
-    } else if (w === WeaponType.Explose && tank.powerLvl >= 2) {
-      life += 1;
-    }
-
     this.bullets.push({
       id: allocId(),
       weapon: w,
@@ -1586,12 +1723,12 @@ export class GameEngine {
       ownerId: tank.id,
       powerLvl: tank.powerLvl,
       life,
-      speed: spec.initSpeed,
-      accel: spec.accelPerSec,
-      maxSpeed: spec.maxSpeed,
-      lifetimeMs: spec.lifetimeMs,
+      speed: bulletSpeed,
+      accel: bulletAccel,
+      maxSpeed: bulletMaxSpeed,
+      lifetimeMs: bulletLifetimeMs,
       exploseDmgCooldownMs: 0,
-      slotCost: spec.slotCost,
+      slotCost,
       x: bx,
       y: by,
       perpSpread,
@@ -1599,13 +1736,13 @@ export class GameEngine {
       dead: false,
     });
 
-    tank.activeSlots += spec.slotCost;
-    if (w !== WeaponType.Normal) {
+    tank.activeSlots += slotCost;
+    if (consumeAmmo) {
       tank.specialAmmo = Math.max(0, tank.specialAmmo - 1);
     }
 
     // Exact 0x49355f: adds cooldownBase * (6 - speedLvl), decremented by 60 per 25Hz control tick
-    tank.fireCooldownMs += spec.cooldownBase * (6 - tank.speedLvl);
+    tank.fireCooldownMs += cooldownDelta;
 
     // Exact 0x49358d: Normal cannon SFX plays ONLY for Player tanks; Special weapons play for all tanks!
     if (w !== WeaponType.Normal || tank.isPlayer) {
@@ -2335,6 +2472,15 @@ export class GameEngine {
     } else if (tank.isRed) {
       this.spawnEnemyDropCookie(tank);
     }
+    if (this.hooks.has('onTankKilled')) {
+      this.hooks.emit('onTankKilled', {
+        engine: this,
+        tank,
+        attackerTeam: 0,
+        attackerId: 0,
+        directKill: true,
+      });
+    }
   }
 
   /** Shared player death handler: Memory of Sea save + upgraded drop (0x494ac5, 0x49986c, 0x491e53..0x491f77) */
@@ -2368,10 +2514,24 @@ export class GameEngine {
     tank: TankEntity,
     dmg: number,
     attackerTeam: number,
-    _attackerId: number,
+    attackerId: number,
     skipGroundSideEffects = false
   ): void {
     if (tank.dead) return;
+    if (this.hooks.has('beforeTankDamage')) {
+      const dmgCtx = this.hooks.emit('beforeTankDamage', {
+        engine: this,
+        tank,
+        damage: dmg,
+        attackerTeam,
+        attackerId,
+        skipGroundSideEffects,
+        cancel: false,
+      });
+      if (dmgCtx.cancel) return;
+      dmg = dmgCtx.damage;
+      skipGroundSideEffects = dmgCtx.skipGroundSideEffects;
+    }
     tank.armor -= dmg;
     tank.hitFlashMs = 120;
 
@@ -2391,6 +2551,16 @@ export class GameEngine {
       // Exact 0x4926dc: if onGround == 0 (e.g. mine pre-launch hit), skip downgrades, hit-drops & player +750ms invuln!
       if (skipGroundSideEffects) {
         if (tank.isPlayer) this.syncProfileFromTank(tank);
+        if (this.hooks.has('afterTankDamage')) {
+          this.hooks.emit('afterTankDamage', {
+            engine: this,
+            tank,
+            damage: dmg,
+            attackerTeam,
+            attackerId,
+            killed: false,
+          });
+        }
         return;
       }
 
@@ -2423,6 +2593,16 @@ export class GameEngine {
           tank.speedLvl--;
           this.spawnCookieAt(tank.x, tank.y, CookieType.SpeedUp, 5000);
         }
+      }
+      if (this.hooks.has('afterTankDamage')) {
+        this.hooks.emit('afterTankDamage', {
+          engine: this,
+          tank,
+          damage: dmg,
+          attackerTeam,
+          attackerId,
+          killed: false,
+        });
       }
       return;
     }
@@ -2470,6 +2650,26 @@ export class GameEngine {
         this.spawnFloatingText(`+${baseDisplayPts}`, tank.x + 4, tank.y, 'Text2');
       }
     }
+
+    if (this.hooks.has('afterTankDamage')) {
+      this.hooks.emit('afterTankDamage', {
+        engine: this,
+        tank,
+        damage: dmg,
+        attackerTeam,
+        attackerId,
+        killed: true,
+      });
+    }
+    if (this.hooks.has('onTankKilled')) {
+      this.hooks.emit('onTankKilled', {
+        engine: this,
+        tank,
+        attackerTeam,
+        attackerId,
+        directKill: false,
+      });
+    }
   }
 
   private addScore(p: PlayerProfile, pts: number): void {
@@ -2507,7 +2707,22 @@ export class GameEngine {
     else if (r < 107) type = CookieType.ExtraLife;
     else type = (enemy.specialWeapon + 19) as CookieType; // 19=Caisson if Normal, else enemy's exact weapon (20..24)!
 
-    this.spawnCookieAt(enemy.x, enemy.y, type, 30000);
+    let cookieType: CookieType | null = type;
+    let lifeMs = 30000;
+    if (this.hooks.has('beforeEnemyDrop')) {
+      const dropCtx = this.hooks.emit('beforeEnemyDrop', {
+        engine: this,
+        enemy,
+        cookieType,
+        lifeMs,
+        cancel: false,
+      });
+      if (dropCtx.cancel || dropCtx.cookieType === null) return;
+      cookieType = dropCtx.cookieType;
+      lifeMs = dropCtx.lifeMs;
+    }
+
+    this.spawnCookieAt(enemy.x, enemy.y, cookieType, lifeMs);
   }
 
   /** Exact TCookieSprite spawn (0x495590 & 0x492fdc): swift 250ms flight, 1500ms uncollectible grace */
@@ -2613,6 +2828,15 @@ export class GameEngine {
 
   /** Exact all-25 Cookie effects for both Player AND Enemy from 0x4959c0..0x4960d4 */
   applyCookieEffect(tank: TankEntity, cookie: CookieType): void {
+    if (this.hooks.has('beforeCookiePickup')) {
+      const pickCtx = this.hooks.emit('beforeCookiePickup', {
+        engine: this,
+        tank,
+        cookie,
+        cancel: false,
+      });
+      if (pickCtx.cancel) return;
+    }
     this.playSfx('GetCookie');
     const label = COOKIE_NAMES[cookie] ?? '';
     this.spawnFloatingText(label, tank.x, tank.y - 12, 'Text2', { kind: 'cookie', cookie });
@@ -2883,6 +3107,10 @@ export class GameEngine {
       // Exact 0x4960ba..0x4960c8: enemies ALSO gain +1000ms invulnerability on every cookie pickup!
       tank.invulnMs += 1000;
     }
+
+    if (this.hooks.has('afterCookiePickup')) {
+      this.hooks.emit('afterCookiePickup', { engine: this, tank, cookie });
+    }
   }
 
   /** Exact Flag Guard 1-tier ring upgrade & saved-tile timer from 0x494404..0x494649 */
@@ -3075,6 +3303,9 @@ export class GameEngine {
 
       const enemy = createEnemyTank(archId, chosenPt.x, chosenPt.y, diffCfg, this.rng);
       this.tanks.push(enemy);
+      if (this.hooks.has('onTankSpawn')) {
+        this.hooks.emit('onTankSpawn', { engine: this, tank: enemy, isPlayer: false });
+      }
       spawned++;
     }
   }
@@ -3094,7 +3325,7 @@ export class GameEngine {
     });
   }
 
-  private spawnFloatingText(
+  spawnFloatingText(
     text: string,
     x: number,
     y: number,
@@ -3237,6 +3468,7 @@ export class GameEngine {
       }
     }
 
+    this.stageAdvanceDeferred = false;
     this.stageScore = {
       won,
       timerMs: 0,
@@ -3267,9 +3499,21 @@ export class GameEngine {
     const skip = ss.timerMs >= 1800 && anyFire;
     if (ss.timerMs >= ss.durationMs || skip) {
       if (ss.won) {
-        this.stageIndex++;
-        this.stageNumber++;
-        this.beginStage();
+        if (this.stageAdvanceDeferred) return;
+        if (this.hooks.has('beforeStageAdvance')) {
+          const advCtx = this.hooks.emit('beforeStageAdvance', {
+            engine: this,
+            won: true,
+            nextStageIndex: this.stageIndex + 1,
+            nextStageNumber: this.stageNumber + 1,
+            cancel: false,
+          });
+          if (advCtx.cancel) {
+            this.stageAdvanceDeferred = true;
+            return;
+          }
+        }
+        this.advanceToNextStage();
       } else {
         this.setState('game_over');
       }
@@ -3295,7 +3539,8 @@ export class GameEngine {
     this.forEachActiveTank((t) => {
       if (t.isPlayer) this.syncProfileFromTank(t);
     });
-    return {
+    const hasModData = Object.keys(this.modData).length > 0;
+    const slot: SaveSlotData = {
       savedAt: new Date().toLocaleString(),
       battleId: this.battleId,
       battleName,
@@ -3310,7 +3555,12 @@ export class GameEngine {
         JSON.parse(JSON.stringify(this.players[0])),
         JSON.parse(JSON.stringify(this.players[1])),
       ],
+      ...(hasModData ? { modData: JSON.parse(JSON.stringify(this.modData)) } : {}),
     };
+    if (this.hooks.has('onExportSave')) {
+      this.hooks.emit('onExportSave', { engine: this, slot });
+    }
+    return slot;
   }
 
   loadSaveSlot(slot: SaveSlotData): void {
@@ -3331,6 +3581,10 @@ export class GameEngine {
       JSON.parse(JSON.stringify(slot.players[0])),
       JSON.parse(JSON.stringify(slot.players[1])),
     ];
+    this.modData = slot.modData ? JSON.parse(JSON.stringify(slot.modData)) : {};
+    if (this.hooks.has('onLoadSave')) {
+      this.hooks.emit('onLoadSave', { engine: this, slot });
+    }
     this.paused = false;
     this.beginStage();
   }

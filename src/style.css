@@ -100,7 +100,7 @@ select option {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: 15%;
+  padding-bottom: 13.5%;
   pointer-events: none;
   z-index: 20;
 }
@@ -1201,6 +1201,176 @@ select option {
 .online-banner.error {
   background: rgba(127, 29, 29, 0.82);
   color: #fecaca;
+}
+
+/* =========================================================
+   Mod Manager Modal & Dynamic Mod UI Overlay Root
+   ========================================================= */
+.modal-mods-panel {
+  width: 520px;
+}
+
+.mods-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.mods-status-msg {
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(255, 230, 92, 0.14);
+  color: var(--gold-bright);
+}
+
+.mods-status-msg.error {
+  background: rgba(185, 45, 45, 0.35);
+  color: #fecaca;
+}
+
+.mods-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mods-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-dim);
+  background: var(--panel-surface);
+  border-radius: 7px;
+}
+
+.mod-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--panel-surface);
+  border: 1px solid var(--panel-hairline);
+  border-radius: 7px;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.mod-card.active {
+  background: rgba(217, 160, 33, 0.12);
+  border-color: rgba(255, 230, 92, 0.38);
+}
+
+.mod-card-toggle {
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.mod-card-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--gold-mid);
+  cursor: pointer;
+}
+
+.mod-card-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.mod-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mod-card-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.mod-card.active .mod-card-name {
+  color: var(--gold-bright);
+}
+
+.mod-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+}
+
+.mod-badge.custom {
+  background: rgba(96, 165, 250, 0.22);
+  color: #bfdbfe;
+}
+
+.mod-card-author {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.mod-card-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.mod-card-deps {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #93c5fd;
+  font-family: var(--font-mono);
+}
+
+.mod-card-error {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #fca5a5;
+}
+
+.mod-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mod-order-btn {
+  padding: 3px 7px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.mod-overlay-root {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  pointer-events: none;
+}
+
+.mod-overlay-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  padding: 16px;
+}
+
+.mod-overlay-surface {
+  max-width: 94%;
+  max-height: 92%;
+  overflow: auto;
 }
 
 .hidden {

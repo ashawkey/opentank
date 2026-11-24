@@ -1,0 +1,315 @@
+import { describe, expect, it } from 'vitest';
+import { CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { StageData } from '../../data/stageLoader';
+import { createEnemyTank } from '../../engine/entities';
+import { GameEngine, PlayerInputState } from '../../engine/gameEngine';
+import { HookRegistry } from '../hooks';
+
+function emptyInput(): PlayerInputState {
+  return {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    fireNormal: false,
+    fireSpecial: false,
+    join: false,
+  };
+}
+
+function makeMinimalStage(caption = 'Test Stage', enemyCounts?: number[]): StageData {
+  const counts = enemyCounts ? enemyCounts.slice() : new Array(24).fill(0);
+  if (!enemyCounts) counts[0] = 2;
+  return {
+    index: 0,
+    caption,
+    bgBitmap: '',
+    bgColor: '#000000',
+    bgHTile: false,
+    bgVTile: false,
+    enemyCounts: counts,
+    enemyAppearMax: 4,
+    difficultyExcludeMask: 0,
+    includeMaxSpeedPower: false,
+    includeMaxCaissonArmor: false,
+    siBitmap: '',
+    layer0: new Int16Array(40 * 30),
+    layer1: new Int16Array(40 * 30),
+  };
+}
+
+describe('HookRegistry core behavior', () => {
+  it('executes listeners in deterministic (priority, insertionOrder) order and supports owner cleanup', () => {
+    const registry = new HookRegistry();
+    const order: string[] = [];
+
+    expect(registry.has('beforeTick')).toBe(false);
+
+    registry.on('beforeTick', () => order.push('p0-first'), { priority: 0, owner: 'modA' });
+    registry.on('beforeTick', () => order.push('p10'), { priority: 10, owner: 'modB' });
+    registry.on('beforeTick', () => order.push('p-5'), { priority: -5, owner: 'modA' });
+    registry.on('beforeTick', () => order.push('p0-second'), { priority: 0, owner: 'modB' });
+
+    expect(registry.has('beforeTick')).toBe(true);
+    expect(registry.count('beforeTick')).toBe(4);
+
+    const dummyCtx = {
+      engine: null as unknown as GameEngine,
+      dt: 20,
+      p1Input: emptyInput(),
+      p2Input: emptyInput(),
+    };
+    registry.emit('beforeTick', dummyCtx);
+    expect(order).toEqual(['p-5', 'p0-first', 'p0-second', 'p10']);
+
+    registry.unregisterByOwner('modA');
+    expect(registry.count('beforeTick')).toBe(2);
+
+    order.length = 0;
+    registry.emit('beforeTick', dummyCtx);
+    expect(order).toEqual(['p0-second', 'p10']);
+
+    registry.unregisterByOwner('modB');
+    expect(registry.has('beforeTick')).toBe(false);
+  });
+
+  it('safely handles unsubscribing during emit', () => {
+    const registry = new HookRegistry();
+    const calls: string[] = [];
+    let unsubFirst = () => {};
+
+    unsubFirst = registry.on('onStateChange', () => {
+      calls.push('first');
+      unsubFirst();
+    });
+    registry.on('onStateChange', () => {
+      calls.push('second');
+    });
+
+    const ctx = {
+      engine: null as unknown as GameEngine,
+      prevState: 'title' as const,
+      nextState: 'playing' as const,
+    };
+    registry.emit('onStateChange', ctx);
+    registry.emit('onStateChange', ctx);
+
+    expect(calls).toEqual(['first', 'second', 'second']);
+  });
+});
+
+describe('GameEngine Hook integration (Roguelike Mod scenarios)', () => {
+  it('supports beforeStageGenerate & afterStageLoad for custom map/wave generation', () => {
+    const engine = new GameEngine([makeMinimalStage('Vanilla 1')], {}, 12345);
+    let afterLoadCaption = '';
+
+    engine.hooks.on('beforeStageGenerate', (ctx) => {
+      const customCounts = new Array(24).fill(0);
+      customCounts[1] = 3; // 3 red enemies
+      ctx.stage = makeMinimalStage(`Roguelike Floor ${ctx.stageNumber}`, customCounts);
+    });
+
+    engine.hooks.on('afterStageLoad', (ctx) => {
+      afterLoadCaption = ctx.stage.caption;
+      ctx.engine.enemyAppearMax = 2;
+    });
+
+    engine.startNewGame(false);
+    expect(engine.currentStage?.caption).toBe('Roguelike Floor 1');
+    expect(afterLoadCaption).toBe('Roguelike Floor 1');
+    expect(engine.enemyAppearMax).toBe(2);
+    expect(engine.enemyPool.every((id) => id === 1)).toBe(true);
+  });
+
+  it('supports onTankSpawn, computeTankMovementStats, and computeFireStats for tank stat mods', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 999);
+
+    engine.hooks.on('onTankSpawn', (ctx) => {
+      if (ctx.isPlayer) {
+        ctx.tank.maxArmor = 12;
+        ctx.tank.armor = 10;
+      }
+    });
+
+    engine.hooks.on('computeTankMovementStats', (ctx) => {
+      if (ctx.tank.isPlayer) {
+        ctx.maxSpeed = Math.trunc(ctx.maxSpeed * 1.5);
+        ctx.accel = Math.trunc(ctx.accel * 2);
+      }
+    });
+
+    engine.hooks.on('computeFireStats', (ctx) => {
+      if (ctx.tank.isPlayer) {
+        ctx.cooldownDelta = Math.trunc(ctx.cooldownDelta * 0.5);
+        ctx.bulletLife += 2;
+        ctx.bulletSpeed += 2000;
+      }
+    });
+
+    engine.startNewGame(false);
+    // Enter playing state
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('playing');
+
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    expect(pTank.armor).toBe(10);
+    expect(pTank.maxArmor).toBe(12);
+
+    // Finish spawn animation
+    pTank.spawnAnimMs = 0;
+    const moveUp = { ...emptyInput(), up: true };
+    for (let i = 0; i < 40; i++) engine.stepFixedTick(FIXED_TICK_MS, moveUp, emptyInput());
+    // Vanilla player speedLvl 0 maxSpeed is 650; 1.5x should reach 975
+    expect(pTank.speed).toBe(975);
+
+    // Fire normal shot and verify modified bullet stats & cooldown
+    pTank.fireCooldownMs = 0;
+    const fired = engine.tryFireWeapon(pTank, WeaponType.Normal);
+    expect(fired).toBe(true);
+    const bullet = engine.bullets[engine.bullets.length - 1];
+    expect(bullet.life).toBe(3); // base 1 + 2
+    expect(bullet.speed).toBe(9000); // base 7000 + 2000
+    expect(pTank.fireCooldownMs).toBe(375); // base 125 * 6 = 750 -> halved to 375
+  });
+
+  it('supports beforeTankDamage, afterTankDamage, onTankKilled, beforeEnemyDrop, and cookie pickup hooks', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 42);
+    engine.startNewGame(false);
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.spawnAnimMs = 0;
+    pTank.invulnMs = 0;
+    pTank.dir = Direction.Up;
+
+    // Place a red enemy (archetype 1, armor 1 -> buff to 2) right in front of player
+    const enemy = createEnemyTank(1, pTank.x, pTank.y - 36, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    enemy.invulnMs = 0;
+    enemy.armor = 2;
+    engine.tanks.push(enemy);
+
+    const events: string[] = [];
+
+    // Double player damage (crit!)
+    engine.hooks.on('beforeTankDamage', (ctx) => {
+      if (ctx.attackerTeam === 1) {
+        ctx.damage *= 2;
+      }
+    });
+
+    engine.hooks.on('afterTankDamage', (ctx) => {
+      events.push(`dmg:${ctx.damage}:killed=${ctx.killed}`);
+    });
+
+    // Award Roguelike gold on kill
+    engine.hooks.on('onTankKilled', (ctx) => {
+      if (!ctx.tank.isPlayer) {
+        const data = engine.getModData('roguelike', () => ({ gold: 0 }));
+        data.gold += ctx.tank.isRed ? 30 : 10;
+        events.push(`killed:gold=${data.gold}`);
+      }
+    });
+
+    // Override enemy drop to always drop ExtraLife
+    engine.hooks.on('beforeEnemyDrop', (ctx) => {
+      ctx.cookieType = CookieType.ExtraLife;
+      ctx.lifeMs = 15000;
+    });
+
+    // Fire at enemy
+    pTank.fireCooldownMs = 0;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    for (let i = 0; i < 20 && !enemy.dead; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+
+    expect(enemy.dead).toBe(true);
+    expect(events).toEqual(['dmg:2:killed=true', 'killed:gold=30']);
+    expect(engine.cookies.length).toBe(1);
+    expect(engine.cookies[0].cookieType).toBe(CookieType.ExtraLife);
+    expect(engine.cookies[0].lifeMs).toBe(15000);
+
+    // Intercept cookie pickup
+    let pickupIntercepted = false;
+    engine.hooks.on('beforeCookiePickup', (ctx) => {
+      if (ctx.cookie === CookieType.ExtraLife) {
+        pickupIntercepted = true;
+        ctx.cancel = true;
+      }
+    });
+    const livesBefore = engine.players[0].lives;
+    engine.applyCookieEffect(pTank, CookieType.ExtraLife);
+    expect(pickupIntercepted).toBe(true);
+    expect(engine.players[0].lives).toBe(livesBefore);
+  });
+
+  it('supports beforeStageAdvance deferral for Roguelike Shop UI and resumes via advanceToNextStage()', () => {
+    const engine = new GameEngine([makeMinimalStage('Stage 1'), makeMinimalStage('Stage 2')], {}, 77);
+    let shopOpenedCount = 0;
+
+    engine.hooks.on('beforeStageAdvance', (ctx) => {
+      shopOpenedCount++;
+      ctx.cancel = true; // Pause progression to open shop
+    });
+
+    engine.startNewGame(false);
+    // Enter playing
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('playing');
+
+    // Clear all enemies to win stage
+    engine.enemyPool = [];
+    engine.enemiesRemainingToSpawn = 0;
+    engine.tanks = engine.tanks.filter((t) => t.isPlayer);
+
+    // Step through stage_out (4000ms) + stage_score (6000ms) + extra ticks
+    for (let i = 0; i < 600; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+
+    // Should have fired beforeStageAdvance exactly ONCE and stayed at stageNumber 1
+    expect(shopOpenedCount).toBe(1);
+    expect(engine.state).toBe('stage_score');
+    expect(engine.stageNumber).toBe(1);
+
+    // Player finishes shopping -> mod resumes progression
+    engine.advanceToNextStage();
+    expect(engine.stageNumber).toBe(2);
+    expect(engine.state).toBe('stage_intro');
+  });
+
+  it('persists modData across SaveSlot export/load, Restart Stage, and reflects in computeSyncHash()', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 555);
+    engine.startNewGame(false);
+
+    const hashWithoutModData = engine.computeSyncHash();
+    const state = engine.getModData('roguelike', () => ({ gold: 50, relics: ['vampire'] }));
+    const hashWithGold50 = engine.computeSyncHash();
+    expect(hashWithGold50).not.toBe(hashWithoutModData);
+
+    // Export save slot
+    let exportHookCalled = false;
+    let loadHookCalled = false;
+    engine.hooks.on('onExportSave', () => {
+      exportHookCalled = true;
+    });
+    engine.hooks.on('onLoadSave', () => {
+      loadHookCalled = true;
+    });
+
+    const slot = engine.exportSaveSlot('Roguelike Run');
+    expect(exportHookCalled).toBe(true);
+    expect(slot.modData).toEqual({ roguelike: { gold: 50, relics: ['vampire'] } });
+
+    // Mutate modData mid-stage and verify restartCurrentStage restores snapshot (which had empty modData at stage start)
+    state.gold = 999;
+    engine.restartCurrentStage();
+    expect(engine.modData).toEqual({});
+
+    // Load save slot and verify modData restored
+    engine.loadSaveSlot(slot);
+    expect(loadHookCalled).toBe(true);
+    expect(engine.getModData('roguelike')).toEqual({ gold: 50, relics: ['vampire'] });
+  });
+});

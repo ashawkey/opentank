@@ -11,6 +11,7 @@ export interface Translations {
   menuOnline: string;
   menuLoad: string;
   menuStages: string;
+  menuMods: string;
   menuHiscore: string;
   menuHelp: string;
   menuSettings: string;
@@ -213,6 +214,22 @@ export interface Translations {
   hiscoreEmpty: string;
   hiscoreStageShort: (stageNum: number) => string;
   hiscoreReturnHint: string;
+
+  // Mod Manager
+  modsTitle: string;
+  modsHint: string;
+  modsActiveSummary: (active: number, total: number) => string;
+  modsEmpty: string;
+  modsSourceBuiltin: string;
+  modsSourceCustom: string;
+  modsImportBtn: string;
+  modsDisableAll: string;
+  modsImportSuccess: (name: string) => string;
+  modsImportError: (msg: string) => string;
+  modsRemoveBtn: string;
+  modsMoveUp: string;
+  modsMoveDown: string;
+  modsDepsLabel: (deps: string) => string;
 }
 
 export const I18N: Record<Lang, Translations> = {
@@ -225,6 +242,7 @@ export const I18N: Record<Lang, Translations> = {
     menuOnline: 'Online Co-op',
     menuLoad: 'Load Game',
     menuStages: 'Battles',
+    menuMods: 'Mods',
     menuHiscore: 'High Scores',
     menuHelp: 'Help',
     menuSettings: 'Settings',
@@ -443,6 +461,21 @@ export const I18N: Record<Lang, Translations> = {
     hiscoreEmpty: 'NO RECORDS YET',
     hiscoreStageShort: (n) => `S${String(n).padStart(2, '0')}`,
     hiscoreReturnHint: 'PRESS ENTER OR ESC TO RETURN',
+
+    modsTitle: 'Mods',
+    modsHint: 'Enable, disable, or reorder mods. Load order determines hook execution priority.',
+    modsActiveSummary: (active, total) => `${active}/${total} Active`,
+    modsEmpty: 'No mods installed.',
+    modsSourceBuiltin: 'Built-in',
+    modsSourceCustom: 'Custom',
+    modsImportBtn: 'Import .js',
+    modsDisableAll: 'Disable All',
+    modsImportSuccess: (name) => `Imported mod: ${name}`,
+    modsImportError: (msg) => `Import failed: ${msg}`,
+    modsRemoveBtn: 'Del',
+    modsMoveUp: 'Move Up',
+    modsMoveDown: 'Move Down',
+    modsDepsLabel: (deps) => `Requires: ${deps}`,
   },
 
   zh: {
@@ -454,6 +487,7 @@ export const I18N: Record<Lang, Translations> = {
     menuOnline: '在线联机',
     menuLoad: '读取存档',
     menuStages: '战役列表',
+    menuMods: '模组管理',
     menuHiscore: '高分榜',
     menuHelp: '游戏帮助',
     menuSettings: '游戏设置',
@@ -672,5 +706,20 @@ export const I18N: Record<Lang, Translations> = {
     hiscoreEmpty: '暂无记录',
     hiscoreStageShort: (n) => `第${String(n).padStart(2, '0')}关`,
     hiscoreReturnHint: '按回车或 ESC 键返回',
+
+    modsTitle: '模组管理',
+    modsHint: '启用、禁用或调整模组加载顺序。排序靠前的模组 Hook 会优先执行。',
+    modsActiveSummary: (active, total) => `已启用 ${active}/${total}`,
+    modsEmpty: '暂无已安装的模组。',
+    modsSourceBuiltin: '内置示例',
+    modsSourceCustom: '自定义',
+    modsImportBtn: '导入 .js',
+    modsDisableAll: '全部禁用',
+    modsImportSuccess: (name) => `已导入模组：${name}`,
+    modsImportError: (msg) => `导入失败：${msg}`,
+    modsRemoveBtn: '删除',
+    modsMoveUp: '上移',
+    modsMoveDown: '下移',
+    modsDepsLabel: (deps) => `依赖：${deps}`,
   },
 };

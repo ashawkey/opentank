@@ -23,6 +23,15 @@ import { WebRtcTransport } from './net/webrtcTransport';
 import { AssetLoader } from './render/assetLoader';
 import { Renderer } from './render/renderer';
 import { I18N, Lang } from './i18n';
+import {
+  BUILTIN_EXAMPLE_MODS,
+  ModHost,
+  PersistedCustomModScript,
+  PersistedModState,
+  STORAGE_CUSTOM_MODS,
+  STORAGE_MOD_STATE,
+  resolveLocalizedText,
+} from './mods';
 
 const STORAGE_OPTIONS = 'tank1d22_options_v1';
 const STORAGE_HISCORE = 'tank1d22_hiscore_v1';
@@ -134,7 +143,9 @@ async function bootstrap(): Promise<void> {
   const modalNewGame = document.getElementById('modal-new-game') as HTMLElement;
   const modalStage = document.getElementById('modal-stage') as HTMLElement;
   const modalOnline = document.getElementById('modal-online') as HTMLElement;
-  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalNewGame, modalStage, modalOnline];
+  const modalMods = document.getElementById('modal-mods') as HTMLElement;
+  const modOverlayRoot = document.getElementById('mod-overlay-root') as HTMLElement;
+  const allModals = [modalOptions, modalHelp, modalSaveLoad, modalNewGame, modalStage, modalOnline, modalMods];
 
   let pauseMenuOpen = false;
   let wasPausedBeforeModal = false;
@@ -184,6 +195,29 @@ async function bootstrap(): Promise<void> {
   engine.highScores = savedScores;
   sound.setVolume(savedOpts.volume / 100);
   canvas.style.imageRendering = engine.options.crispScaling ? 'pixelated' : 'auto';
+
+  // ---------- ModHost Setup & Persistence ----------
+  const modHost = new ModHost(engine, {
+    overlayContainer: modOverlayRoot,
+    getLang: () => currentLang,
+  });
+  for (const builtinMod of BUILTIN_EXAMPLE_MODS) {
+    modHost.register(builtinMod);
+  }
+  const persistedCustomMods = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []);
+  for (const script of persistedCustomMods) {
+    try {
+      await modHost.importModFromSource(script.code, script.filename);
+    } catch {
+      // Ignore broken persisted custom mod scripts on startup
+    }
+  }
+  modHost.applyPersistedState(loadJson<PersistedModState | null>(STORAGE_MOD_STATE, null));
+  modHost.onChange(() => {
+    saveJson(STORAGE_MOD_STATE, modHost.exportPersistedState());
+    refreshStartMenuContent();
+    if (!modalMods.classList.contains('hidden')) renderModsModal();
+  });
 
   const loadSlotIntoEngine = (slot: SaveSlotData, manualIdx: number | null): boolean => {
     const battleId = slot.battleId || OFFICIAL_BATTLE_ID;
@@ -274,11 +308,13 @@ async function bootstrap(): Promise<void> {
     if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
     if (!modalNewGame.classList.contains('hidden')) populateNewGameModal();
     if (!modalStage.classList.contains('hidden')) renderBattlesModal();
+    if (!modalMods.classList.contains('hidden')) renderModsModal();
   }
 
   // ---------- Start Menu & Pause Menu State ----------
   const menuBtnContinue = document.getElementById('menu-btn-continue') as HTMLButtonElement;
   const continueMeta = document.getElementById('continue-meta') as HTMLElement;
+  const modsActiveMeta = document.getElementById('mods-active-meta') as HTMLElement;
 
   let startMenuFocusIdx = 0;
   let pauseMenuFocusIdx = 0;
@@ -310,6 +346,8 @@ async function bootstrap(): Promise<void> {
     } else {
       menuBtnContinue.classList.add('hidden');
     }
+    const activeModCount = modHost.getActiveModCount();
+    modsActiveMeta.textContent = activeModCount > 0 ? `(${activeModCount})` : '';
     startMenuFocusIdx = applyMenuFocus(startMenuOverlay, '.title-menu-item', startMenuFocusIdx);
   }
 
@@ -463,6 +501,11 @@ async function bootstrap(): Promise<void> {
         renderBattlesModal();
         openModal(modalStage);
         break;
+      case 'open-mods':
+        clearModsStatus();
+        renderModsModal();
+        openModal(modalMods);
+        break;
       case 'show-hiscore':
         engine.showHiscore();
         syncOverlaysWithEngineState();
@@ -490,6 +533,196 @@ async function bootstrap(): Promise<void> {
       const act = btn.getAttribute('data-menu-action');
       if (act) executeStartMenuAction(act);
     });
+  });
+
+  // ---------- Mod Manager Modal ----------
+  const modsListEl = document.getElementById('mods-list') as HTMLElement;
+  const modsCountSub = document.getElementById('mods-count-sub') as HTMLElement;
+  const modsStatusMsg = document.getElementById('mods-status-msg') as HTMLElement;
+  const btnImportMod = document.getElementById('btn-import-mod') as HTMLButtonElement;
+  const modFileInput = document.getElementById('mod-file-input') as HTMLInputElement;
+  const btnModsDisableAll = document.getElementById('btn-mods-disable-all') as HTMLButtonElement;
+
+  function showModsStatus(msg: string, isError = false): void {
+    modsStatusMsg.textContent = msg;
+    modsStatusMsg.classList.toggle('error', isError);
+    modsStatusMsg.classList.remove('hidden');
+  }
+
+  function clearModsStatus(): void {
+    modsStatusMsg.textContent = '';
+    modsStatusMsg.classList.remove('error');
+    modsStatusMsg.classList.add('hidden');
+  }
+
+  function renderModsModal(): void {
+    const t = tr();
+    const mods = modHost.listMods();
+    const activeCount = modHost.getActiveModCount();
+    modsCountSub.textContent = `(${t.modsActiveSummary(activeCount, mods.length)})`;
+    btnModsDisableAll.disabled = activeCount === 0;
+
+    modsListEl.innerHTML = '';
+    if (mods.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'mods-empty';
+      empty.textContent = t.modsEmpty;
+      modsListEl.appendChild(empty);
+      return;
+    }
+
+    mods.forEach((rec, idx) => {
+      const card = document.createElement('div');
+      card.className = `mod-card${rec.active ? ' active' : ''}`;
+
+      const toggleWrap = document.createElement('label');
+      toggleWrap.className = 'mod-card-toggle';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = rec.enabled;
+      checkbox.addEventListener('change', () => {
+        sound.play('Select');
+        clearModsStatus();
+        modHost.setEnabled(rec.manifest.id, checkbox.checked);
+      });
+      toggleWrap.appendChild(checkbox);
+
+      const info = document.createElement('div');
+      info.className = 'mod-card-info';
+
+      const head = document.createElement('div');
+      head.className = 'mod-card-head';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'mod-card-name';
+      nameEl.textContent = resolveLocalizedText(rec.manifest.name, currentLang) || rec.manifest.id;
+      head.appendChild(nameEl);
+
+      const verEl = document.createElement('span');
+      verEl.className = 'mod-badge';
+      verEl.textContent = `v${rec.manifest.version}`;
+      head.appendChild(verEl);
+
+      const srcEl = document.createElement('span');
+      srcEl.className = `mod-badge${rec.manifest.source === 'custom' ? ' custom' : ''}`;
+      srcEl.textContent =
+        rec.manifest.source === 'custom' ? t.modsSourceCustom : t.modsSourceBuiltin;
+      head.appendChild(srcEl);
+
+      if (rec.manifest.author) {
+        const authorEl = document.createElement('span');
+        authorEl.className = 'mod-card-author';
+        authorEl.textContent = `by ${rec.manifest.author}`;
+        head.appendChild(authorEl);
+      }
+
+      info.appendChild(head);
+
+      const descText = resolveLocalizedText(rec.manifest.description, currentLang);
+      if (descText) {
+        const descEl = document.createElement('div');
+        descEl.className = 'mod-card-desc';
+        descEl.textContent = descText;
+        info.appendChild(descEl);
+      }
+
+      if (rec.manifest.dependencies && rec.manifest.dependencies.length > 0) {
+        const depsEl = document.createElement('div');
+        depsEl.className = 'mod-card-deps';
+        depsEl.textContent = t.modsDepsLabel(rec.manifest.dependencies.join(', '));
+        info.appendChild(depsEl);
+      }
+
+      if (rec.error) {
+        const errEl = document.createElement('div');
+        errEl.className = 'mod-card-error';
+        errEl.textContent = rec.error;
+        info.appendChild(errEl);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'mod-card-actions';
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'game-btn mod-order-btn';
+      upBtn.textContent = '▲';
+      upBtn.title = t.modsMoveUp;
+      upBtn.disabled = idx === 0;
+      upBtn.addEventListener('click', () => {
+        sound.play('Select');
+        modHost.moveOrder(rec.manifest.id, -1);
+      });
+      actions.appendChild(upBtn);
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'game-btn mod-order-btn';
+      downBtn.textContent = '▼';
+      downBtn.title = t.modsMoveDown;
+      downBtn.disabled = idx === mods.length - 1;
+      downBtn.addEventListener('click', () => {
+        sound.play('Select');
+        modHost.moveOrder(rec.manifest.id, 1);
+      });
+      actions.appendChild(downBtn);
+
+      if (rec.manifest.source === 'custom') {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'game-btn game-btn-danger mod-order-btn';
+        delBtn.textContent = t.modsRemoveBtn;
+        delBtn.addEventListener('click', () => {
+          sound.play('Select');
+          modHost.unregister(rec.manifest.id);
+          const remaining = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []).filter(
+            (s) => s.id !== rec.manifest.id
+          );
+          saveJson(STORAGE_CUSTOM_MODS, remaining);
+        });
+        actions.appendChild(delBtn);
+      }
+
+      card.appendChild(toggleWrap);
+      card.appendChild(info);
+      card.appendChild(actions);
+      modsListEl.appendChild(card);
+    });
+  }
+
+  btnImportMod.addEventListener('click', () => {
+    sound.play('Select');
+    modFileInput.value = '';
+    modFileInput.click();
+  });
+
+  modFileInput.addEventListener('change', async () => {
+    const file = modFileInput.files?.[0];
+    if (!file) return;
+    const t = tr();
+    try {
+      const code = await file.text();
+      const plugin = await modHost.importModFromSource(code, file.name);
+      const list = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []).filter(
+        (s) => s.id !== plugin.manifest.id
+      );
+      list.push({ id: plugin.manifest.id, filename: file.name, code });
+      saveJson(STORAGE_CUSTOM_MODS, list);
+      modHost.setEnabled(plugin.manifest.id, true);
+      showModsStatus(
+        t.modsImportSuccess(resolveLocalizedText(plugin.manifest.name, currentLang) || plugin.manifest.id),
+        false
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showModsStatus(t.modsImportError(msg), true);
+    }
+  });
+
+  btnModsDisableAll.addEventListener('click', () => {
+    sound.play('Select');
+    clearModsStatus();
+    modHost.disableAll();
   });
 
   // ---------- Pause Menu Actions ----------

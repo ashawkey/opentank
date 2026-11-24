@@ -1,0 +1,47 @@
+export {
+  HookRegistry,
+  type HookName,
+  type HookHandler,
+  type HookRegisterOptions,
+  type EngineHookMap,
+  type BeforeStageGenerateContext,
+  type AfterStageLoadContext,
+  type BeforeStageAdvanceContext,
+  type StateChangeHookContext,
+  type TickHookContext,
+  type TankSpawnHookContext,
+  type ComputeTankMovementStatsContext,
+  type ComputeFireStatsContext,
+  type BeforeTankDamageContext,
+  type AfterTankDamageContext,
+  type TankKilledHookContext,
+  type BeforeEnemyDropContext,
+  type BeforeCookiePickupContext,
+  type AfterCookiePickupContext,
+  type SaveSlotHookContext,
+  type RenderHookContext,
+} from './hooks';
+
+export {
+  ModHost,
+  STORAGE_MOD_STATE,
+  STORAGE_CUSTOM_MODS,
+  resolveLocalizedText,
+  type LocalizedText,
+  type ModSource,
+  type ModManifest,
+  type ModUiOverlayHandle,
+  type ModUiApi,
+  type ModApi,
+  type ModPlugin,
+  type ModRecord,
+  type PersistedModState,
+  type PersistedCustomModScript,
+  type ModHostOptions,
+} from './modHost';
+
+export {
+  BUILTIN_EXAMPLE_MODS,
+  turboOverdriveMod,
+  bountyHunterMod,
+} from './builtin/exampleMods';

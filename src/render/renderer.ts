@@ -151,9 +151,21 @@ export class Renderer {
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
 
+    const emitPlayfieldHook = () => {
+      if (engine.hooks.has('afterRenderPlayfield')) {
+        engine.hooks.emit('afterRenderPlayfield', { engine, ctx, renderer: this });
+      }
+    };
+    const emitHudHook = () => {
+      if (engine.hooks.has('afterRenderHud')) {
+        engine.hooks.emit('afterRenderHud', { engine, ctx, renderer: this });
+      }
+    };
+
     switch (engine.state) {
       case 'splash':
         this.renderPlayfield(engine);
+        emitPlayfieldHook();
         this.renderSplashOverlay();
         break;
       case 'title':
@@ -164,16 +176,21 @@ export class Renderer {
         break;
       case 'stage_intro':
         this.renderPlayfield(engine);
+        emitPlayfieldHook();
         this.renderStageIntroOverlay(engine);
         break;
       case 'playing':
         this.renderPlayfield(engine);
+        emitPlayfieldHook();
         this.renderHud(engine);
+        emitHudHook();
         if (engine.paused && !this.hideCanvasPauseBanner) this.renderPauseBanner();
         break;
       case 'stage_out':
         this.renderPlayfield(engine);
+        emitPlayfieldHook();
         this.renderHud(engine);
+        emitHudHook();
         this.renderStageOutOverlay(engine);
         break;
       case 'stage_score':
@@ -181,6 +198,7 @@ export class Renderer {
         break;
       case 'game_over':
         this.renderPlayfield(engine);
+        emitPlayfieldHook();
         this.renderGameOver(engine);
         break;
     }
