@@ -48,7 +48,7 @@ describe('BattleManager & Extensible Battle System', () => {
     expect(rndProvider.isEndless).toBe(true);
     const res = rndProvider.resolveStage(0, 3, 2, new DelphiRng(123));
     expect(res.isRandom).toBe(true);
-    expect(res.stage.caption).toContain('Random Stage 3');
+    expect(res.stage.caption).toContain('Stage 3');
   });
 
   it('imports, persists, reloads, and deletes custom .dat battles without touching built-ins', () => {
@@ -134,5 +134,90 @@ describe('BattleManager & Extensible Battle System', () => {
     expect(engine2.isStageUnlocked(0)).toBe(true);
     expect(engine2.isStageUnlocked(1)).toBe(true);
     expect(engine2.isStageUnlocked(2)).toBe(false);
+  });
+
+  it('restarts the same random stage without regenerating the map and restores pre-stage player & map state', () => {
+    const bm = new BattleManager();
+    const rndBattle = bm.getBattle(RANDOM_BATTLE_ID)!;
+
+    const engine = new GameEngine([], {}, 4242);
+    engine.setBattle(rndBattle);
+    engine.options.difficulty = 2;
+    engine.startNewGame(false);
+
+    // Advance past stage_intro into playing
+    for (let k = 0; k < 25; k++) {
+      engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    }
+    expect(engine.state).toBe('playing');
+
+    // Simulate carry-over state from a previous stage: mutate P1 loadout, finish Stage 1 -> Stage 2
+    const p1Tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === 1)!;
+    p1Tank.speedLvl = 2;
+    p1Tank.powerLvl = 2;
+    p1Tank.armor = 5;
+    p1Tank.specialWeapon = 3; // AP Gun
+    p1Tank.specialAmmo = 12;
+    engine.players[0].score = 12300;
+    engine.players[0].lives = 3;
+    engine.creditsLeft = 4;
+
+    engine.enemyPool = [];
+    engine.enemiesRemainingToSpawn = 0;
+    engine.tanks = engine.tanks.filter((t) => t.isPlayer);
+    engine.cookies = [];
+    for (let k = 0; k < 600 && engine.stageNumber === 1; k++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(engine.stageNumber).toBe(2);
+
+    // Snapshot Stage 2's generated map & carried-over player state right at Stage 2 start
+    const stage2Caption = engine.currentStage!.caption;
+    const stage2Layer0 = Array.from(engine.currentStage!.layer0);
+    const stage2Layer1 = Array.from(engine.currentStage!.layer1);
+    const stage2Enemies = engine.currentStage!.enemyCounts.slice();
+    const stage2Score = engine.players[0].score;
+    const stage2Lives = engine.players[0].lives;
+    const stage2Credits = engine.creditsLeft;
+
+    // Enter playing on Stage 2 and mutate both map and player state
+    for (let k = 0; k < 25; k++) {
+      engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    }
+    const p1Stage2 = engine.tanks.find((t) => t.isPlayer && t.playerNum === 1)!;
+    p1Stage2.speedLvl = 3;
+    p1Stage2.powerLvl = 3;
+    p1Stage2.armor = 1;
+    p1Stage2.specialAmmo = 2;
+    engine.players[0].lives = 1;
+    engine.players[0].score = stage2Score + 5000;
+    engine.creditsLeft = 2;
+    // Destroy a Flag wall tile on the live TileMap
+    const origFlagWall = engine.map.get1(19, 28);
+    engine.map.set1(19, 28, -1, false);
+    expect(engine.map.get1(19, 28)).toBe(-1);
+
+    // Restart Stage 2
+    engine.restartCurrentStage();
+
+    // 1. Exact same random map is kept (not regenerated)
+    expect(engine.stageNumber).toBe(2);
+    expect(engine.currentStage!.caption).toBe(stage2Caption);
+    expect(Array.from(engine.currentStage!.layer0)).toEqual(stage2Layer0);
+    expect(Array.from(engine.currentStage!.layer1)).toEqual(stage2Layer1);
+    expect(engine.currentStage!.enemyCounts).toEqual(stage2Enemies);
+    // Destroyed tile is restored on the live TileMap
+    expect(engine.map.get1(19, 28)).toBe(origFlagWall);
+
+    // 2. Player & run state restored to pre-Stage-2 values
+    expect(engine.creditsLeft).toBe(stage2Credits);
+    expect(engine.players[0].lives).toBe(stage2Lives);
+    expect(engine.players[0].score).toBe(stage2Score);
+    const p1Restarted = engine.tanks.find((t) => t.isPlayer && t.playerNum === 1)!;
+    expect(p1Restarted.speedLvl).toBe(2);
+    expect(p1Restarted.powerLvl).toBe(2);
+    expect(p1Restarted.armor).toBe(5);
+    expect(p1Restarted.specialWeapon).toBe(3);
+    expect(p1Restarted.specialAmmo).toBe(12);
   });
 });

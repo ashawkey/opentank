@@ -1356,7 +1356,7 @@ describe('1:1 Fidelity — Deep Disassembly Parity Review Fixes', () => {
     expect(eng2.players[0].powerLvl).toBe(3);
     expect(eng2.players[0].specialAmmo).toBe(WEAPONS[WeaponType.Explose].ammoBase * 3);
 
-    // 4. Random Stage does NOT scale enemy counts by difficulty (0x4cafc5)
+    // 4. Enhanced Random Stage scales enemy setup by difficulty (Hell > Very Easy)
     const engEasy = new GameEngine(stages, {}, 808);
     engEasy.options.difficulty = 0;
     engEasy.options.randomStages = true;
@@ -1365,8 +1365,8 @@ describe('1:1 Fidelity — Deep Disassembly Parity Review Fixes', () => {
     engHell.options.difficulty = 5;
     engHell.options.randomStages = true;
     engHell.startNewGame(false);
-    expect(engEasy.enemyAppearMax).toBe(engHell.enemyAppearMax);
-    expect(engEasy.enemyPool.length).toBe(engHell.enemyPool.length);
+    expect(engHell.enemyAppearMax).toBeGreaterThan(engEasy.enemyAppearMax);
+    expect(engHell.enemyPool.length).toBeGreaterThanOrEqual(engEasy.enemyPool.length);
 
     // 5. BFS pathfield discounts straight Flag shooting corridors (0x491029) & routes around stationary tanks (0x4911d8)
     engine.map.clear();

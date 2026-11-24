@@ -506,7 +506,7 @@ async function bootstrap(): Promise<void> {
         if (isOnlinePlaying()) {
           onlineSession?.hostRestartStage();
         } else {
-          engine.beginStage();
+          engine.restartCurrentStage();
         }
         syncOverlaysWithEngineState();
         canvas.focus();

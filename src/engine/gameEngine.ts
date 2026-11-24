@@ -219,6 +219,21 @@ export interface EngineCallbacks {
   onStateChange?: (state: GameScreenState) => void;
 }
 
+interface StageStartSnapshot {
+  stage: StageData;
+  isRandomStage: boolean;
+  creditsLeft: number;
+  players: [PlayerProfile, PlayerProfile];
+}
+
+function clonePlayerProfile(p: PlayerProfile): PlayerProfile {
+  return {
+    ...p,
+    savedMemory: p.savedMemory ? { ...p.savedMemory } : p.savedMemory,
+    stageKills: p.stageKills.slice(),
+  };
+}
+
 export class GameEngine {
   readonly rng = new DelphiRng();
   readonly map = new TileMap();
@@ -289,6 +304,9 @@ export class GameEngine {
   // StageScore screen data
   stageScore: StageScoreSummary | null = null;
   highScores: HighScoreEntry[] = [];
+
+  // Snapshot captured at the start of each stage so "Restart Stage" restores the exact stage & pre-stage player state
+  private stageStartSnapshot: StageStartSnapshot | null = null;
 
   // Edge detection for join button
   private prevJoin = [false, false];
@@ -643,6 +661,7 @@ export class GameEngine {
     const hasAlivePlayer = this.players.some((p) => p.joined && p.lives > 0);
     if (!hasAlivePlayer && this.creditsLeft <= 0) {
       this.hasActiveRun = false;
+      this.stageStartSnapshot = null;
       this.stageNumber = 1;
       const minRec = this.getFirstPlayableStageIndex();
       this.stageIndex = this.stages.length > 0
@@ -718,11 +737,6 @@ export class GameEngine {
   }
 
   beginStage(forceRandom = false): void {
-    this.clearEntities();
-    this.stageScore = null;
-    this.stageOut = null;
-    this.stageEndDelayMs = 0;
-
     let stage: StageData;
     const isRandomStage =
       forceRandom ||
@@ -731,7 +745,7 @@ export class GameEngine {
       this.options.randomStages ||
       this.stages.length === 0;
     if (isRandomStage) {
-      stage = generateRandomStage(this.stageNumber, this.rng);
+      stage = generateRandomStage(this.stageNumber, this.rng, this.difficulty);
     } else {
       // Advance past difficulty-excluded stages (0x4caa01..0x4caa61)
       // When hasSplashRecord is true (Official Stage.dat), Record 0 is Splash Stage (demo), so playable records are 1..N-1.
@@ -753,6 +767,42 @@ export class GameEngine {
       stage = this.stages[this.stageIndex];
       this.unlockedStages.add(this.stageIndex);
     }
+
+    // Capture pre-stage snapshot (state carried over from previous stage / run start)
+    // so Restart Stage replays the exact same map and restores pre-stage player loadouts, lives, score & credits.
+    this.stageStartSnapshot = {
+      stage,
+      isRandomStage,
+      creditsLeft: this.creditsLeft,
+      players: [
+        clonePlayerProfile(this.players[0]),
+        clonePlayerProfile(this.players[1]),
+      ],
+    };
+
+    this.startLoadedStage(stage, isRandomStage);
+  }
+
+  /** Restart the current stage without regenerating random maps, restoring players & map to pre-stage state */
+  restartCurrentStage(): void {
+    if (!this.stageStartSnapshot) {
+      this.beginStage();
+      return;
+    }
+    const snap = this.stageStartSnapshot;
+    this.creditsLeft = snap.creditsLeft;
+    this.players = [
+      clonePlayerProfile(snap.players[0]),
+      clonePlayerProfile(snap.players[1]),
+    ];
+    this.startLoadedStage(snap.stage, snap.isRandomStage);
+  }
+
+  private startLoadedStage(stage: StageData, isRandomStage: boolean): void {
+    this.clearEntities();
+    this.stageScore = null;
+    this.stageOut = null;
+    this.stageEndDelayMs = 0;
 
     this.currentStage = stage;
     this.map.loadStage(stage, this.rng);

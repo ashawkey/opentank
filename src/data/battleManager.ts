@@ -140,7 +140,7 @@ export class CampaignStageProvider implements BattleStageProvider {
     const stages = this.battle.stages;
     if (stages.length === 0) {
       return {
-        stage: generateRandomStage(stageNumber, rng),
+        stage: generateRandomStage(stageNumber, rng, difficulty),
         resolvedStageIndex: 0,
         isRandom: true,
         difficultyIncreased: false,
@@ -201,11 +201,11 @@ export class RandomStageProvider implements BattleStageProvider {
   resolveStage(
     _stageIndex: number,
     stageNumber: number,
-    _difficulty: number,
+    difficulty: number,
     rng: DelphiRng
   ): BattleStageResolution {
     return {
-      stage: generateRandomStage(stageNumber, rng),
+      stage: generateRandomStage(stageNumber, rng, difficulty),
       resolvedStageIndex: stageNumber,
       isRandom: true,
       difficultyIncreased: false,

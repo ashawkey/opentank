@@ -189,7 +189,7 @@ export class LockstepSession {
     resetEntityIdCounter();
     this.engine.rng.setSeed(seed >>> 0);
     this.engine.tickCount = 0;
-    this.engine.beginStage();
+    this.engine.restartCurrentStage();
     this.callbacks.onPauseChanged?.(null);
   }
 

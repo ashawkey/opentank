@@ -56,12 +56,13 @@ describe('Stage.dat Binary Loader & Random Generator', () => {
     expect(isStageExcluded(mock, 2)).toBe(true);
   });
 
-  it('generates playable random stages matching 0x4cad6c', () => {
+  it('generates playable enhanced random stages', () => {
     const rng = new DelphiRng(12345);
     const st = generateRandomStage(1, rng);
     expect(st.layer0.length).toBe(1200);
     expect(st.enemyCounts.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
-    expect(st.enemyAppearMax).toBe(8);
+    expect(st.enemyAppearMax).toBeGreaterThanOrEqual(4);
+    expect(st.enemyAppearMax).toBeLessThanOrEqual(20);
     expect(st.includeMaxSpeedPower).toBe(true);
     expect(st.includeMaxCaissonArmor).toBe(true);
   });

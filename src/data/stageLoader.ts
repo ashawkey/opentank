@@ -1,5 +1,6 @@
 import { PLAY_COLS, PLAY_ROWS, DifficultyConfig } from './constants';
 import { DelphiRng } from '../engine/rng';
+import { generateEnhancedRandomStage } from './randomMapGenerator';
 
 export const STAGE_RECORD_SIZE = 6000;
 
@@ -154,8 +155,13 @@ export function isStageExcluded(stage: StageData, difficulty: number): boolean {
   return ((stage.difficultyExcludeMask >> difficulty) & 1) !== 0;
 }
 
-// Exact procedural random stage generator from sub_004cad6c
-export function generateRandomStage(stageNumber: number, rng: DelphiRng): StageData {
+// Enhanced roguelike-ready procedural stage generator (delegates to randomMapGenerator.ts)
+export function generateRandomStage(stageNumber: number, rng: DelphiRng, difficulty = 2): StageData {
+  return generateEnhancedRandomStage(stageNumber, rng, { difficulty }).stage;
+}
+
+// Legacy procedural random stage generator from sub_004cad6c (retained for reference)
+export function generateLegacyRandomStage(stageNumber: number, rng: DelphiRng): StageData {
   const layer0 = new Int16Array(PLAY_COLS * PLAY_ROWS).fill(-1);
   const layer1 = new Int16Array(PLAY_COLS * PLAY_ROWS).fill(-1);
 
