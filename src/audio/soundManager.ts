@@ -16,7 +16,7 @@ export class SoundManager {
   muted = false;
   volume = 0.8;
 
-  async preload(entries: AudioManifestEntry[], basePath = '/assets/audio/'): Promise<void> {
+  async preload(entries: AudioManifestEntry[], basePath = './assets/audio/'): Promise<void> {
     await Promise.all(
       entries.map(async (entry) => {
         try {

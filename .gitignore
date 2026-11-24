@@ -4,6 +4,7 @@ node_modules/
 # Build output
 dist/
 dist-ssr/
+src-tauri/target/
 
 # Test output
 coverage/

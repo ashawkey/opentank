@@ -41,8 +41,8 @@ export class AssetLoader {
 
   async loadAll(onProgress?: (pct: number, msg: string) => void): Promise<AssetManifest> {
     onProgress?.(5, 'Loading asset manifest...');
-    const resp = await fetch('/assets/manifest.json');
-    if (!resp.ok) throw new Error('Failed to load /assets/manifest.json');
+    const resp = await fetch('./assets/manifest.json');
+    if (!resp.ok) throw new Error('Failed to load ./assets/manifest.json');
     this.manifest = (await resp.json()) as AssetManifest;
 
     const spriteEntries = Object.entries(this.manifest.sprites);
@@ -52,7 +52,7 @@ export class AssetLoader {
 
     await Promise.all([
       ...spriteEntries.map(async ([name, meta]) => {
-        const img = await loadImage(`/assets/sprites/${meta.file}`);
+        const img = await loadImage(`./assets/sprites/${meta.file}`);
         this.sheets.set(name, { meta, img });
         loaded++;
         onProgress?.(10 + Math.round((loaded / total) * 70), `Loaded sprite ${name}`);
@@ -77,7 +77,7 @@ export class AssetLoader {
     if (!actual) return null;
 
     try {
-      const img = await loadImage(`/assets/map/${actual}`);
+      const img = await loadImage(`./assets/map/${actual}`);
       this.mapImages.set(key, img);
       return img;
     } catch {

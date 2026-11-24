@@ -243,7 +243,7 @@ export class BattleManager {
       hasSplashRecord: true,
       stageCount: 0,
       stages: [],
-      dataUrl: '/assets/data/Stage.dat',
+      dataUrl: './assets/data/Stage.dat',
     });
 
     this.battles.set(MT_BATTLE_ID, {
@@ -257,7 +257,7 @@ export class BattleManager {
       hasSplashRecord: false,
       stageCount: 0,
       stages: [],
-      dataUrl: '/assets/data/MT_Stage.dat',
+      dataUrl: './assets/data/MT_Stage.dat',
     });
 
     this.battles.set(RANDOM_BATTLE_ID, {
