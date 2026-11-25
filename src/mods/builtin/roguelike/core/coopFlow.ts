@@ -79,6 +79,12 @@ export function isHeldPhase(phase: RunPhase): boolean {
 export class CoopFlow {
   /** Called whenever the run changed in a way the UI must reflect */
   onChange: (() => void) | null = null;
+  /**
+   * Guest: post-battle snapshot that arrived while this peer was still simulating the final
+   * battle ticks (the host can run up to `inputDelayTicks` ahead). Adopted once the guest
+   * reaches the same hold tick, so both peers freeze on the identical tick.
+   */
+  private pendingSnap: { run: RunState; seed: number } | null = null;
 
   constructor(private readonly engine: GameEngine) {}
 
@@ -130,7 +136,16 @@ export class CoopFlow {
     net.onMessage(ROGUELIKE_MOD_ID, (payload) => this.onNet(payload as NetMsg));
     // Link lost: this peer keeps going on its own (it now owns the run and acts for both seats)
     net.onDetach(ROGUELIKE_MOD_ID, () => {
-      this.tryAdvance(this.run);
+      this.pendingSnap = null;
+      const run = this.run;
+      // A guest frozen after the battle, still waiting for the host's reward snapshot: run it locally
+      if (run.active && run.phase === 'in_battle' && this.engine.simulationHeld) {
+        this.enterPostBattle();
+        return;
+      }
+      // Disagreeing online votes would leave both seats "done" with no way to re-vote locally
+      if (run.active && run.phase === 'sector_map') this.setPhase(run, 'sector_map');
+      this.tryAdvance(run);
       this.afterStateChange();
     });
   }
@@ -143,9 +158,26 @@ export class CoopFlow {
     }
     // Guest: adopt host-authoritative state
     if (this.isHost) return;
-    this.engine.rng.setSeed(msg.seed);
-    this.run = msg.run;
+    if (!this.engine.simulationHeld) {
+      // Still stepping the battle's last ticks: adopting now would freeze this peer early
+      this.pendingSnap = { run: msg.run, seed: msg.seed };
+      return;
+    }
+    this.adoptSnapshot(msg.run, msg.seed);
+  }
+
+  private adoptSnapshot(run: RunState, seed: number): void {
+    this.engine.rng.setSeed(seed);
+    this.run = run;
     this.afterStateChange();
+  }
+
+  /** Guest: called when its own simulation reaches the post-battle hold tick */
+  adoptPendingSnapshot(): void {
+    const snap = this.pendingSnap;
+    if (!snap) return;
+    this.pendingSnap = null;
+    this.adoptSnapshot(snap.run, snap.seed);
   }
 
   /** Host: broadcast the authoritative run after every change */

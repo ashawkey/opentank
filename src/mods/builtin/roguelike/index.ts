@@ -108,6 +108,10 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.sectorMap) {
         run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng);
       }
+      // A co-op partner destroyed last battle redeploys (the engine only spawns players with lives left)
+      for (const p of engine.players) {
+        if (p.joined && p.lives <= 0) p.lives = 1;
+      }
       const node =
         findSectorNode(run.sectorMap, run.currentNodeId) ??
         run.sectorMap.nodes.find((n) => n.floor === 0);
@@ -138,8 +142,12 @@ export const ironProtocolMod: ModPlugin = {
       ctx.cancel = true;
       if (ironProtocolTestOptions.quickStart) return;
       // Both peers reach this tick in lockstep; only the host decides, the guest waits for its snapshot
-      if (flow.isHost) flow.enterPostBattle();
-      else engine.simulationHeld = true;
+      if (flow.isHost) {
+        flow.enterPostBattle();
+      } else {
+        engine.simulationHeld = true;
+        flow.adoptPendingSnapshot();
+      }
       ui.sync();
     });
 

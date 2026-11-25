@@ -149,10 +149,9 @@ describe('Iron Protocol co-op flow', () => {
     advanceClock(40);
     expect(guestS.phase).toBe('playing');
 
+    // The mod's own flow already listens on the link (attached in onNewGame); these only dispatch
     const hostFlow = flowFor(hostEngine);
     const guestFlow = flowFor(guestEngine);
-    hostFlow.attachNet();
-    guestFlow.attachNet();
     const pump = (frames = 4) => {
       for (let i = 0; i < frames; i++) {
         hostS.update(20, emptyInput());
@@ -253,5 +252,102 @@ describe('Iron Protocol co-op flow', () => {
     expect(desyncs).toBe(0);
     expect(hostS.desynced).toBe(false);
     expect(guestS.desynced).toBe(false);
+  });
+
+  it('local 2P: a partner destroyed in one battle redeploys in the next', () => {
+    const engine = setupEngine(5);
+    engine.startNewGame(true);
+    const flow = flowFor(engine);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'vote_node', nodeId: getSelectableNodeIds(getRunState(engine))[0] });
+    for (let i = 0; i < 200; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+
+    const p2Tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === 2)!;
+    p2Tank.dead = true;
+    engine.players[1].lives = 0;
+    finishBattle(engine);
+    flow.dispatch({ t: 'draft_skip' });
+    flow.dispatch({ t: 'draft_skip' });
+
+    const run = getRunState(engine);
+    const ids = getSelectableNodeIds(run);
+    const node = run.sectorMap!.nodes.find((n) => ids.includes(n.id))!;
+    node.type = 'skirmish';
+    flow.dispatch({ t: 'vote_node', nodeId: node.id });
+    expect(engine.players[1].lives).toBe(1);
+    expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2 && !t.dead)).toBe(true);
+  });
+
+  it('online 2P: guest lagging behind the host still freezes on the same tick after a battle', () => {
+    const { a, b, advanceClock } = createInMemoryTransportPair({ latencyMs: 5 });
+    const hostEngine = setupEngine(1);
+    const guestEngine = setupEngine(2);
+    let desyncs = 0;
+    const hostS = new LockstepSession('host', a, hostEngine, 'Host', { onDesync: () => desyncs++ });
+    const guestS = new LockstepSession('guest', b, guestEngine, 'Guest', { onDesync: () => desyncs++ });
+    hostS.sendHello();
+    guestS.sendHello();
+    advanceClock(10);
+    hostS.hostStartMatch({ seed: 99, battleId: ROGUELIKE_BATTLE_ID, difficulty: 2, credits: 0, gameSpeed: 1, startStage: 0, friendlyFire: false, randomStages: true, p1Name: 'Host', p2Name: 'Guest' }, 3);
+    advanceClock(10);
+    const hostFlow = flowFor(hostEngine);
+    const guestFlow = flowFor(guestEngine);
+    const pump = (frames = 4) => {
+      for (let i = 0; i < frames; i++) {
+        hostS.update(20, emptyInput());
+        guestS.update(20, emptyInput());
+        advanceClock(20);
+      }
+    };
+    pump();
+    hostFlow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    guestFlow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    pump();
+    hostFlow.dispatch({ t: 'start_run', protocol: 0 });
+    pump();
+    const nodeId = getSelectableNodeIds(getRunState(hostEngine))[0];
+    hostFlow.dispatch({ t: 'vote_node', nodeId });
+    guestFlow.dispatch({ t: 'vote_node', nodeId });
+    pump(150);
+
+    // Clear the field on both peers at the same simulation tick (deterministically)
+    const clearAt = Math.max(hostEngine.tickCount, guestEngine.tickCount) + 20;
+    for (const e of [hostEngine, guestEngine]) {
+      const step = e.stepFixedTick.bind(e);
+      e.stepFixedTick = (dt, i1, i2) => {
+        if (e.tickCount >= clearAt && getRunState(e).currentNodeId === nodeId) {
+          e.enemyPool = [];
+          e.enemiesRemainingToSpawn = 0;
+          for (const t of e.tanks) if (!t.isPlayer) t.dead = true;
+        }
+        step(dt, i1, i2);
+      };
+    }
+    // Host frames land before guest frames, so the host reaches the reward tick (and broadcasts) first
+    for (let i = 0; i < 4000 && getRunState(hostEngine).phase === 'in_battle'; i++) {
+      hostS.update(20, emptyInput());
+      advanceClock(10);
+      guestS.update(20, emptyInput());
+      advanceClock(10);
+    }
+    pump(10);
+    expect(getRunState(guestEngine).phase).toBe('reward_draft');
+    expect(guestS.currentTick).toBe(hostS.currentTick);
+
+    hostFlow.dispatch({ t: 'draft_skip' });
+    guestFlow.dispatch({ t: 'draft_skip' });
+    pump();
+    const run = getRunState(hostEngine);
+    const ids = getSelectableNodeIds(run);
+    const next = run.sectorMap!.nodes.find((n) => ids.includes(n.id))!;
+    next.type = 'skirmish';
+    getRunState(guestEngine).sectorMap!.nodes.find((n) => n.id === next.id)!.type = 'skirmish';
+    hostFlow.dispatch({ t: 'vote_node', nodeId: next.id });
+    guestFlow.dispatch({ t: 'vote_node', nodeId: next.id });
+    pump(400);
+    advanceClock(100);
+    expect(desyncs).toBe(0);
   });
 });
