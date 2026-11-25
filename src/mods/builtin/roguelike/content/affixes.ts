@@ -112,8 +112,8 @@ export const PROTOCOL_LEVELS: readonly ProtocolLevelInfo[] = [
   { level: 4, desc: { en: 'Base starts with 2 HP instead of 3.', zh: '基地初始耐久从 3 降为 2。' } },
   { level: 5, desc: { en: 'Elites have 2 affixes from Act 1.', zh: '第 1 战区起精英即带双词缀。' } },
   { level: 6, desc: { en: '+1 enemy on the field.', zh: '同屏敌军 +1。' } },
-  { level: 7, desc: { en: 'Max Hull -1 and enemies +10% speed.', zh: '船体上限 -1，敌军移速 +10%。' } },
-  { level: 8, desc: { en: 'Depots repair only 20% Hull.', zh: '修理厂只修复 20% 船体。' } },
+  { level: 7, desc: { en: 'Max Hull -1 and enemies +10% speed.', zh: '车体上限 -1，敌军移速 +10%。' } },
+  { level: 8, desc: { en: 'Depots repair only 20% Hull.', zh: '修理厂只修复 20% 车体。' } },
   { level: 9, desc: { en: 'Bosses +25% HP and faster skills.', zh: '首领耐久再 +25% 且技能更快。' } },
   { level: 10, desc: { en: 'APEX: Bosses enrage earlier, +2 enemies on the field.', zh: '终极协议：首领更早狂暴，同屏敌军再 +2。' } },
 ];

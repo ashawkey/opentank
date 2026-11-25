@@ -1037,7 +1037,7 @@ export function handleRoguelikeTankKilled(
       engine.spawnFloatingText('+1 HULL', attackerTank.x, attackerTank.y - 14, 'Text2', {
         kind: 'localized',
         en: '+1 HULL',
-        zh: '+1 船体',
+        zh: '+1 车体',
       });
     }
   }

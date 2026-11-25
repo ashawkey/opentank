@@ -101,7 +101,7 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     title: { en: 'Shielded Glass Hull', zh: '护盾薄壳底盘' },
     description: {
       en: 'The only chassis with built-in shields, paid for with a paper-thin hull.',
-      zh: '唯一自带护盾的底盘，代价是极其单薄的船体。',
+      zh: '唯一自带护盾的底盘，代价是极其单薄的车体。',
     },
     passiveName: { en: 'Tidal Ambush', zh: '水域霸主' },
     passiveDesc: {

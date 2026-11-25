@@ -13,7 +13,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'forge_risk',
         label: { en: 'Overclock a weapon', zh: '超频锻造武器' },
-        hint: { en: 'Lose 1 Hull. Your lower-level weapon gains +1 level.', zh: '损失 1 点船体，等级较低的武器 +1 级。' },
+        hint: { en: 'Lose 1 Hull. Your lower-level weapon gains +1 level.', zh: '损失 1 点车体，等级较低的武器 +1 级。' },
       },
       {
         id: 'salvage_scrap',
@@ -23,7 +23,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'rest_bay',
         label: { en: 'Use the welding bay', zh: '使用焊接维修台' },
-        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点船体。' },
+        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点车体。' },
       },
     ],
   },
@@ -44,7 +44,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'sell_armor',
         label: { en: 'Trade spare armor plates', zh: '出售备用装甲板' },
-        hint: { en: 'Max Hull -1, gain +90 Gold.', zh: '船体上限 -1，换取 +90 金币。' },
+        hint: { en: 'Max Hull -1, gain +90 Gold.', zh: '车体上限 -1，换取 +90 金币。' },
       },
       {
         id: 'move_on',
@@ -70,7 +70,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'tune_shield',
         label: { en: 'Attune shield harmonics', zh: '调谐护盾共振' },
-        hint: { en: 'Lose 2 Hull, gain Shield Capacitor (+1 Max Shield).', zh: '损失 2 点船体，获得「护盾电容器」（护盾上限 +1）。' },
+        hint: { en: 'Lose 2 Hull, gain Shield Capacitor (+1 Max Shield).', zh: '损失 2 点车体，获得「护盾电容器」（护盾上限 +1）。' },
       },
     ],
   },
@@ -86,7 +86,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'full_repair',
         label: { en: 'Buy nanite repair (50G)', zh: '购买纳米修复 (50G)' },
-        hint: { en: 'Pay 50G to repair 3 Hull.', zh: '花费 50G 修复 3 点船体。' },
+        hint: { en: 'Pay 50G to repair 3 Hull.', zh: '花费 50G 修复 3 点车体。' },
       },
       {
         id: 'fortify_core',
@@ -107,7 +107,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'take_aux',
         label: { en: 'Extract an Auxiliary Core', zh: '提取 1 枚未拥有的辅助核心' },
-        hint: { en: 'Lose 1 Hull, gain a random unowned Aux core.', zh: '损失 1 点船体，随机获得 1 枚未拥有的辅助核心。' },
+        hint: { en: 'Lose 1 Hull, gain a random unowned Aux core.', zh: '损失 1 点车体，随机获得 1 枚未拥有的辅助核心。' },
       },
       {
         id: 'take_mod',
@@ -170,12 +170,12 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'claim_relic',
         label: { en: 'Recover the Ace Relic', zh: '回收王牌遗物' },
-        hint: { en: 'Max Hull -1, gain a random Rare relic.', zh: '船体上限 -1，随机获得 1 件稀有遗物。' },
+        hint: { en: 'Max Hull -1, gain a random Rare relic.', zh: '车体上限 -1，随机获得 1 件稀有遗物。' },
       },
       {
         id: 'salute_repair',
         label: { en: 'Pay respects & scavenge plating', zh: '致敬并回收装甲板' },
-        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点船体。' },
+        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点车体。' },
       },
     ],
   },
@@ -212,7 +212,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'clear_mines',
         label: { en: 'Clear the corridor carefully', zh: '小心排雷领取高额赏金' },
-        hint: { en: 'Lose 1 Hull (none with AntiSkid Core), gain +80 Gold.', zh: '损失 1 点船体（持有防滑扫雷核心则无伤），获得 +80 金币。' },
+        hint: { en: 'Lose 1 Hull (none with AntiSkid Core), gain +80 Gold.', zh: '损失 1 点车体（持有防滑扫雷核心则无伤），获得 +80 金币。' },
       },
       {
         id: 'take_detonator',
@@ -238,7 +238,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'splice_cannon',
         label: { en: 'Splice into Fire Control', zh: '接入战车火控系统' },
-        hint: { en: 'Max Hull -1, main cannon +1 level.', zh: '船体上限 -1，主炮 +1 级。' },
+        hint: { en: 'Max Hull -1, main cannon +1 level.', zh: '车体上限 -1，主炮 +1 级。' },
       },
     ],
   },
@@ -280,7 +280,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'free_patch',
         label: { en: 'Accept free field patch', zh: '接受免费战地修补' },
-        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点船体。' },
+        hint: { en: 'Repair 1 Hull.', zh: '修复 1 点车体。' },
       },
     ],
   },
@@ -317,7 +317,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'take_thorn',
         label: { en: 'Install a shield emitter', zh: '加装护盾发生器' },
-        hint: { en: 'Max Hull -1, gain Shield Capacitor (+1 Max Shield).', zh: '船体上限 -1，获得「护盾电容器」（护盾上限 +1）。' },
+        hint: { en: 'Max Hull -1, gain Shield Capacitor (+1 Max Shield).', zh: '车体上限 -1，获得「护盾电容器」（护盾上限 +1）。' },
       },
       {
         id: 'take_dynamo',

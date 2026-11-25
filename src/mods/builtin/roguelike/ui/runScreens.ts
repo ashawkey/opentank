@@ -288,7 +288,7 @@ export class RunScreens {
                 <span class="rl-gold-title" style="font-size:15px;color:${sel.accentColor}">${resolveLocalizedText(sel.name, lang)}</span>
                 <span class="rl-tag">${resolveLocalizedText(sel.title, lang)}</span>
                 <div class="rl-kv" style="margin-top:3px;">
-                  <span>${zh ? '船体' : 'HULL'}</span><span>${pips(sel.baseHull, sel.baseHull, 'hull')}</span>
+                  <span>${zh ? '车体' : 'HULL'}</span><span>${pips(sel.baseHull, sel.baseHull, 'hull')}</span>
                   <span>${zh ? '护盾' : 'SHIELD'}</span><span>${sel.baseShield > 0 ? pips(sel.baseShield, sel.baseShield, 'shield') : `<span style="color:#8a8270">${zh ? '无' : 'NONE'}</span>`}</span>
                   <span>${zh ? '机动' : 'SPEED'}</span><span>${bmp(spd, 'Text2')}</span>
                 </div>
@@ -572,7 +572,7 @@ export class RunScreens {
       .join('');
     (root.querySelector('#rl-dossier-pane') as HTMLElement).innerHTML = `
       <div class="rl-dossier-stat-grid">
-        <div class="rl-dossier-stat"><span>${zh ? '船体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</div>
+        <div class="rl-dossier-stat"><span>${zh ? '车体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</div>
         <div class="rl-dossier-stat"><span>${zh ? '护盾' : 'SHIELD'}</span>${b.maxShield > 0 ? pips(b.maxShield, b.maxShield, 'shield') : '<span style="color:#6f6a5c">—</span>'}</div>
         <div class="rl-dossier-stat"><span>${zh ? '基地' : 'BASE'}</span>${pips(run.flagHp, run.flagMaxHp, 'hull')}</div>
         <div class="rl-dossier-stat"><span>${zh ? '金币' : 'GOLD'}</span><span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold}</b></span></div>
@@ -763,9 +763,9 @@ export class RunScreens {
             canHeal,
             'jade',
             glyph('repair_hull', 1.5),
-            zh ? '抢修船体' : 'Repair Hull',
-            `+${healAmt} ${zh ? '船体' : 'HULL'}`,
-            healAmt > 0 ? (zh ? `修复 ${healAmt} 点船体，并补满副武器弹药。` : `Repair ${healAmt} Hull and refill sub-weapon ammo.`) : zh ? '「时序超频核心」使修理厂无法修复船体。' : 'Chrono-Trigger Core disables Hull repair.',
+            zh ? '抢修车体' : 'Repair Hull',
+            `+${healAmt} ${zh ? '车体' : 'HULL'}`,
+            healAmt > 0 ? (zh ? `修复 ${healAmt} 点车体，并补满副武器弹药。` : `Repair ${healAmt} Hull and refill sub-weapon ammo.`) : zh ? '「时序超频核心」使修理厂无法修复车体。' : 'Chrono-Trigger Core disables Hull repair.',
             `${pips(b.hull, b.maxHull, 'hull')}${canHeal ? ` <span style="color:#a3e635">▶</span> ${pips(Math.min(b.maxHull, b.hull + healAmt), b.maxHull, 'hull')}` : ''}`
           )}
           ${actionCard(

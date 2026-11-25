@@ -51,7 +51,7 @@ export function buildConsoleStatusHtml(run: RunState, lang: Lang, playerNum: 1 |
   return `
     <div class="rl-status-strip">
       ${tag}${sprite('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 0.75)}
-      <span class="rl-stat"><span class="rl-stat-lbl">${zh ? '船体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
+      <span class="rl-stat"><span class="rl-stat-lbl">${zh ? '车体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
       ${b.maxShield > 0 ? `<span class="rl-stat"><span class="rl-stat-lbl">${zh ? '护盾' : 'SH'}</span>${pips(b.maxShield, b.maxShield, 'shield')}</span>` : ''}
       <span class="rl-stat-sep"></span>
       <span class="rl-stat">${sprite('Flag', 0, 0.5)}${pips(run.flagHp, run.flagMaxHp, 'hull')}</span>
@@ -144,7 +144,7 @@ export function renderLoadoutInspector(container: HTMLElement, run: RunState, la
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
           ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 1)}
           <span class="rl-jade-title">P${b.playerNum} · ${resolveLocalizedText(c.name, lang)}</span>
-          <span class="rl-stat" style="margin-left:auto;"><span class="rl-stat-lbl">${zh ? '船体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
+          <span class="rl-stat" style="margin-left:auto;"><span class="rl-stat-lbl">${zh ? '车体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
           ${b.maxShield > 0 ? `<span class="rl-stat"><span class="rl-stat-lbl">${zh ? '护盾' : 'SH'}</span>${pips(b.maxShield, b.maxShield, 'shield')}</span>` : ''}
         </div>
         <div class="rl-row-list" style="margin-bottom:4px;">

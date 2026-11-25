@@ -53,7 +53,7 @@ export const ironProtocolMod: ModPlugin = {
     author: 'Official Built-in',
     description: {
       en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 5 tank chassis, swappable main & sub weapons (Lv1-3), 30+ one-line relics, persistent Hull, elite affixes, field events & multi-phase Act Bosses.',
-      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、5 款坦克底盘、可换装可升级的主炮与副武器、30+ 简明遗物、跨关持续的船体、精英词缀、奇遇事件与多阶段战区首领。',
+      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、5 款坦克底盘、可换装可升级的主炮与副武器、30+ 简明遗物、跨关持续的车体、精英词缀、奇遇事件与多阶段战区首领。',
     },
     source: 'builtin',
   },

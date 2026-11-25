@@ -252,7 +252,7 @@ export function describeOffer(
     case 'repair_hull':
       return {
         title: zh ? '战地维修' : 'Field Repair',
-        desc: zh ? `修复 ${SHOP_REPAIR_HULL_AMOUNT} 点船体。` : `Repair ${SHOP_REPAIR_HULL_AMOUNT} Hull.`,
+        desc: zh ? `修复 ${SHOP_REPAIR_HULL_AMOUNT} 点车体。` : `Repair ${SHOP_REPAIR_HULL_AMOUNT} Hull.`,
         tag: zh ? '维修服务' : 'REPAIR',
       };
     case 'repair_base':
@@ -567,13 +567,13 @@ export function resolveFieldEventChoice(
   switch (`${eventId}:${choiceId}`) {
     case 'abandoned_foundry:forge_risk':
       loseHull(1);
-      return upgradeOutcome(lowestUpgradeSlot(), ' (-1 Hull)', '（-1 船体）');
+      return upgradeOutcome(lowestUpgradeSlot(), ' (-1 Hull)', '（-1 车体）');
     case 'abandoned_foundry:salvage_scrap':
       gainGold(40);
       return { en: 'Collected +40G.', zh: '回收了 +40G。' };
     case 'abandoned_foundry:rest_bay':
       repairHull(b, 1);
-      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点船体。' };
+      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点车体。' };
 
     case 'smuggler_convoy:buy_mystery':
       if (!pay(80)) return noGold(80);
@@ -581,7 +581,7 @@ export function resolveFieldEventChoice(
     case 'smuggler_convoy:sell_armor':
       loseMaxHull(1);
       gainGold(90);
-      return { en: 'Sold plating: Max Hull -1, +90G.', zh: '出售装甲板：船体上限 -1，+90G。' };
+      return { en: 'Sold plating: Max Hull -1, +90G.', zh: '出售装甲板：车体上限 -1，+90G。' };
     case 'smuggler_convoy:move_on':
       refillAmmo();
       return { en: 'Sub-weapon ammo refilled.', zh: '副武器弹药已补满。' };
@@ -591,12 +591,12 @@ export function resolveFieldEventChoice(
       return randomRelic(['cursed'], ' (+60G)', '（+60G）');
     case 'cursed_monolith:tune_shield':
       loseHull(2);
-      return relicOutcome('capacitor_cell', ' (-2 Hull)', '（-2 船体）');
+      return relicOutcome('capacitor_cell', ' (-2 Hull)', '（-2 车体）');
 
     case 'field_medic_bunker:full_repair':
       if (!pay(50)) return noGold(50);
       repairHull(b, 3);
-      return { en: 'Paid 50G: repaired 3 Hull.', zh: '支付 50G：修复 3 点船体。' };
+      return { en: 'Paid 50G: repaired 3 Hull.', zh: '支付 50G：修复 3 点车体。' };
     case 'field_medic_bunker:fortify_core':
       run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
       return { en: 'Repaired 1 Base HP.', zh: '修复了 1 点基地耐久。' };
@@ -606,9 +606,9 @@ export function resolveFieldEventChoice(
       loseHull(1);
       if (aux.length === 0) {
         gainGold(50);
-        return { en: 'All cores owned — +50G (-1 Hull).', zh: '已拥有全部核心，折算 +50G（-1 船体）。' };
+        return { en: 'All cores owned — +50G (-1 Hull).', zh: '已拥有全部核心，折算 +50G（-1 车体）。' };
       }
-      return relicOutcome(aux[rng.random(aux.length)], ' (-1 Hull)', '（-1 船体）');
+      return relicOutcome(aux[rng.random(aux.length)], ' (-1 Hull)', '（-1 车体）');
     }
     case 'ancient_armory:take_mod': {
       const guns = MAIN_GUNS.filter((g) => g.id !== b.mainGun);
@@ -636,10 +636,10 @@ export function resolveFieldEventChoice(
 
     case 'war_memorial:claim_relic':
       loseMaxHull(1);
-      return randomRelic(['rare'], ' (Max Hull -1)', '（船体上限 -1）');
+      return randomRelic(['rare'], ' (Max Hull -1)', '（车体上限 -1）');
     case 'war_memorial:salute_repair':
       repairHull(b, 1);
-      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点船体。' };
+      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点车体。' };
 
     case 'glacier_convoy:take_gyro':
       return relicOutcome('aux_antiskid');
@@ -654,7 +654,7 @@ export function resolveFieldEventChoice(
       gainGold(80);
       return safe
         ? { en: 'AntiSkid made it easy: +80G.', zh: '防滑扫雷核心轻松排雷：+80G。' }
-        : { en: 'Cleared the minefield: +80G (-1 Hull).', zh: '完成排雷：+80G（-1 船体）。' };
+        : { en: 'Cleared the minefield: +80G (-1 Hull).', zh: '完成排雷：+80G（-1 车体）。' };
     }
     case 'minefield_contract:take_detonator':
       return relicOutcome('mine_magnetizer');
@@ -663,7 +663,7 @@ export function resolveFieldEventChoice(
       return relicOutcome('flag_turret');
     case 'rogue_artillery_ai:splice_cannon':
       loseMaxHull(1);
-      return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (Max Hull -1)', '（船体上限 -1）');
+      return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (Max Hull -1)', '（车体上限 -1）');
 
     case 'ammunition_train:loot_warheads': {
       const subs = SUB_WEAPONS.filter((w) => w !== b.subWeapon);
@@ -681,7 +681,7 @@ export function resolveFieldEventChoice(
       return upgradeOutcome(lowestUpgradeSlot());
     case 'veteran_mechanic:free_patch':
       repairHull(b, 1);
-      return { en: 'Patched 1 Hull.', zh: '修补了 1 点船体。' };
+      return { en: 'Patched 1 Hull.', zh: '修补了 1 点车体。' };
 
     case 'armored_bank_vault:grab_voucher':
       return relicOutcome('tactical_blueprint');
@@ -691,7 +691,7 @@ export function resolveFieldEventChoice(
 
     case 'shield_laboratory:take_thorn':
       loseMaxHull(1);
-      return relicOutcome('capacitor_cell', ' (Max Hull -1)', '（船体上限 -1）');
+      return relicOutcome('capacitor_cell', ' (Max Hull -1)', '（车体上限 -1）');
     case 'shield_laboratory:take_dynamo':
       return relicOutcome('shield_regenerator');
 
