@@ -1,40 +1,75 @@
 import type { Lang } from '../../../../i18n';
 import { ModApi, resolveLocalizedText } from '../../../modHost';
-import { PROTOCOL_LEVELS } from '../content/affixes';
+import { BOSS_SPECS, PROTOCOL_LEVELS } from '../content/affixes';
 import { CHASSIS_LIST, getChassisDef } from '../content/chassis';
-import { FLAG_MODULE_MAP, RELICS, getRelicDef } from '../content/relics';
-import { WEAPON_MODS, getWeaponModDef } from '../content/weaponMods';
+import { RELICS, getRelicDef } from '../content/relics';
+import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { getSelectableNodeIds } from '../core/runDirector';
-import { hydrateNativeSpriteIcons, spriteImgTag } from '../render/spriteIcons';
 import {
   CHASSIS_TANK_SPRITE_COL,
   NODE_VISUALS,
-  RARITY_COLORS,
-  WEAPON_MOD_COOKIE_ICON,
   getLocalizedWeaponName,
 } from '../render/visualRegistry';
 import { isChassisUnlocked, loadMetaProfile } from '../systems/metaProgression';
-import type { ChassisId, RunState, SectorNode } from '../types';
+import type { ChassisId, PlayerBuildState, RelicDef, RunState, SectorNode } from '../types';
+import { RARITY_TONE, bmp, coin, escapeAttr, glyph, nodeSprite, pips, sprite, weaponGlyphKey } from './pixelUi';
 import { ensureRoguelikeStyles } from './styles';
+
+function mainGunLabel(b: PlayerBuildState, lang: Lang): string {
+  return `${resolveLocalizedText(getMainGunDef(b.mainGun).name, lang)} Lv${b.mainLevel}`;
+}
+
+function subWeaponLabel(b: PlayerBuildState, lang: Lang): string {
+  return `${getLocalizedWeaponName(b.subWeapon, lang)} Lv${b.subLevel}`;
+}
+
+const RARITY_ROW: Readonly<Record<string, string>> = { common: '', rare: 'r-rare', boss: 'r-boss', cursed: 'r-cursed' };
+const RARITY_NAME_COLOR: Readonly<Record<string, string>> = {
+  common: '#f3e7c0',
+  rare: '#7dd3fc',
+  boss: '#fde047',
+  cursed: '#fda4af',
+};
+
+/** Compact relic row: icon + name + one-line effect */
+export function relicRowHtml(def: RelicDef, lang: Lang, locked = false): string {
+  const name = locked ? '???' : resolveLocalizedText(def.name, lang);
+  const desc = locked ? (lang === 'zh' ? '尚未发现' : 'Undiscovered') : resolveLocalizedText(def.description, lang);
+  return `<div class="rl-row ${locked ? 'r-locked' : RARITY_ROW[def.rarity]}">
+    <span class="rl-icon-well sm w-${locked ? 'silver' : RARITY_TONE[def.rarity]}" style="width:30px;height:30px;">${glyph(def.id, 1, locked ? 'rl-sprite-mystery' : '')}</span>
+    <div class="rl-row-text">
+      <span class="rl-row-name" style="color:${locked ? '#7a7260' : RARITY_NAME_COLOR[def.rarity]}">${name}</span>
+      <span class="rl-row-desc">${desc}</span>
+    </div>
+  </div>`;
+}
+
+/** Relic icon chip with hover tooltip (name + effect) */
+export function relicChipHtml(def: RelicDef, lang: Lang): string {
+  const tip = `${resolveLocalizedText(def.name, lang)}\n${resolveLocalizedText(def.description, lang)}`;
+  return `<span class="rl-icon-well w-${RARITY_TONE[def.rarity]}" style="width:30px;height:30px;border-width:3px;" data-tip="${escapeAttr(tip)}">${glyph(def.id, 1)}</span>`;
+}
 
 export function buildConsoleStatusHtml(run: RunState, lang: Lang): string {
   const b = run.players['1'];
-  const c = getChassisDef(b.chassisId);
-  const wName = getLocalizedWeaponName(b.specialWeapon, lang);
+  const zh = lang === 'zh';
   return `
     <div class="rl-status-strip">
-      ${spriteImgTag('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 26)}
-      <span class="rl-pill" style="color:${c.accentColor}">${resolveLocalizedText(c.name, lang)}</span>
-      <span class="rl-pill" style="color:#4ade80">${lang === 'zh' ? '装甲' : 'HP'} ${b.armor}/${b.maxArmor}</span>
-      <span class="rl-pill" style="color:#38bdf8">${lang === 'zh' ? '护盾' : 'SH'} ${b.shield}/${b.maxShield}</span>
-      <span class="rl-pill" style="color:#fde047"><span class="rl-gold-coin"></span> ${run.gold}G</span>
-      <span class="rl-pill" style="color:#fbbf24">${lang === 'zh' ? '基地' : 'BASE'} ${run.flagHp}/${run.flagMaxHp}</span>
-      <span class="rl-pill" style="color:#e2e8f0">${wName} ×${b.specialAmmo}</span>
+      ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 0.75)}
+      <span class="rl-stat"><span class="rl-stat-lbl">${zh ? '船体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
+      ${b.maxShield > 0 ? `<span class="rl-stat"><span class="rl-stat-lbl">${zh ? '护盾' : 'SH'}</span>${pips(b.maxShield, b.maxShield, 'shield')}</span>` : ''}
+      <span class="rl-stat-sep"></span>
+      <span class="rl-stat">${sprite('Flag', 0, 0.5)}${pips(run.flagHp, run.flagMaxHp, 'hull')}</span>
+      <span class="rl-stat-sep"></span>
+      <span class="rl-stat">${coin()}<span style="color:#fde047;font-weight:900">${run.gold}</span></span>
+      <span class="rl-stat-sep"></span>
+      <span class="rl-stat">${glyph(`gun_${b.mainGun}`, 1)}<span>${bmp(`L${b.mainLevel}`, 'Text2')}</span></span>
+      <span class="rl-stat">${glyph(weaponGlyphKey(b.subWeapon), 1)}<span>${bmp(`L${b.subLevel}`, 'Text2')}</span><span class="rl-stat-lbl">×${b.specialAmmo}</span></span>
     </div>
   `;
 }
 
-/** Full-Screen Native Art Chassis Picker & Black-Box Codex */
+/** Chassis Picker (left: chassis list, right: briefing) & Codex */
 export function openChassisPickerOverlay(
   api: ModApi,
   twoPlayers: boolean,
@@ -43,6 +78,7 @@ export function openChassisPickerOverlay(
 ): void {
   ensureRoguelikeStyles();
   const lang = api.getLang();
+  const zh = lang === 'zh';
   const meta = loadMetaProfile();
   let p1Chassis: ChassisId = 'vanguard';
   let p2Chassis: ChassisId = 'bastion';
@@ -55,74 +91,126 @@ export function openChassisPickerOverlay(
     (root, close) => {
       const render = () => {
         const selectedChassis = pickingPlayer === 1 ? p1Chassis : p2Chassis;
-        const selectedDef = getChassisDef(selectedChassis);
+        const sel = getChassisDef(selectedChassis);
         const protoInfo = PROTOCOL_LEVELS[selectedProtocol] ?? PROTOCOL_LEVELS[0];
         const heroTitle =
           activeTab === 'codex'
-            ? lang === 'zh'
-              ? '黑匣子战备图鉴'
-              : 'BLACK-BOX CODEX'
+            ? zh ? '黑匣子图鉴' : 'BLACK-BOX CODEX'
             : twoPlayers
-              ? lang === 'zh'
-                ? `铁血轮回 · 选择 P${pickingPlayer} 战车底盘`
-                : `IRON PROTOCOL · SELECT P${pickingPlayer} CHASSIS`
-              : lang === 'zh'
-                ? '铁血轮回 · 战车整备'
-                : 'IRON PROTOCOL · DEPLOYMENT';
+              ? zh ? `选择 P${pickingPlayer} 战车` : `SELECT P${pickingPlayer} CHASSIS`
+              : zh ? '铁血轮回 · 战车整备' : 'IRON PROTOCOL';
+
+        let body = '';
+        if (activeTab === 'codex') {
+          const disc = new Set(meta.discoveredRelics);
+          const weaponRow = (iconHtml: string, name: string, levels: string[]) => `
+            <div class="rl-row r-weapon">
+              ${iconHtml}
+              <div class="rl-row-text">
+                <span class="rl-row-name" style="color:#fde047">${name}</span>
+                ${levels.map((t, i) => `<span class="rl-row-desc">${bmp(`L${i + 1}`, 'Text2')} ${t}</span>`).join('')}
+              </div>
+            </div>`;
+          body = `
+            <div class="rl-scroll">
+              <div class="rl-dossier-sec-title"><span>${zh ? '主炮' : 'MAIN CANNONS'}</span></div>
+              <div class="rl-row-list">
+                ${MAIN_GUNS.map((g) => weaponRow(glyph(`gun_${g.id}`, 1), resolveLocalizedText(g.name, lang), g.levels.map((t) => resolveLocalizedText(t, lang)))).join('')}
+              </div>
+              <div class="rl-orange-bar"></div>
+              <div class="rl-dossier-sec-title"><span>${zh ? '副武器' : 'SUB-WEAPONS'}</span></div>
+              <div class="rl-row-list">
+                ${SUB_WEAPONS.map((w) => weaponRow(glyph(weaponGlyphKey(w), 1), getLocalizedWeaponName(w, lang), [1, 2, 3].map((lv) => resolveLocalizedText(getSubWeaponLevelText(w, lv), lang)))).join('')}
+              </div>
+              <div class="rl-orange-bar"></div>
+              <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${disc.size}/${RELICS.length}</span></div>
+              <div class="rl-row-list">
+                ${RELICS.map((r) => relicRowHtml(r, lang, !disc.has(r.id))).join('')}
+              </div>
+            </div>`;
+        } else {
+          const list = CHASSIS_LIST.map((c) => {
+            const unlocked = isChassisUnlocked(meta, c.id);
+            const isSel = selectedChassis === c.id;
+            return `<div class="rl-card ${isSel ? 'selected' : 't-silver'}${unlocked ? '' : ' locked-readable'}" data-chassis="${c.id}">
+              ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[c.id] ?? 0, 1, unlocked ? '' : 'rl-sprite-mystery')}
+              <div class="rl-card-head">
+                <span class="rl-card-title" style="color:${unlocked ? c.accentColor : '#8a8270'}">${resolveLocalizedText(c.name, lang)}</span>
+                <span class="rl-row-desc">${unlocked ? resolveLocalizedText(c.title, lang) : resolveLocalizedText(c.unlockRequirement, lang)}</span>
+              </div>
+              <span class="rl-stat" style="flex-direction:column;align-items:flex-end;gap:1px;">
+                ${pips(c.baseHull, c.baseHull, 'hull')}
+                ${c.baseShield > 0 ? pips(c.baseShield, c.baseShield, 'shield') : ''}
+              </span>
+            </div>`;
+          }).join('');
+
+          const startRelics = sel.startingRelics.map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+          const spd = `${sel.speedBonusPct >= 0 ? '+' : ''}${sel.speedBonusPct}%`;
+          body = `
+            <div class="rl-chassis-layout">
+              <div class="rl-chassis-list">${list}</div>
+              <div class="rl-panel" style="padding:6px 8px;">
+                <div class="rl-brief-hero">
+                  <span class="rl-icon-well lg" style="width:84px;height:84px;">${sprite('Tank', CHASSIS_TANK_SPRITE_COL[sel.id] ?? 0, 2)}</span>
+                  <div class="rl-card-head">
+                    <span class="rl-gold-title" style="font-size:15px;color:${sel.accentColor}">${resolveLocalizedText(sel.name, lang)}</span>
+                    <span class="rl-tag">${resolveLocalizedText(sel.title, lang)}</span>
+                    <div class="rl-kv" style="margin-top:3px;">
+                      <span>${zh ? '船体' : 'HULL'}</span><span>${pips(sel.baseHull, sel.baseHull, 'hull')}</span>
+                      <span>${zh ? '护盾' : 'SHIELD'}</span><span>${sel.baseShield > 0 ? pips(sel.baseShield, sel.baseShield, 'shield') : `<span style="color:#8a8270">${zh ? '无' : 'NONE'}</span>`}</span>
+                      <span>${zh ? '机动' : 'SPEED'}</span><span>${bmp(spd, 'Text2')}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="rl-orange-bar"></div>
+                <div class="rl-card-desc">${resolveLocalizedText(sel.description, lang)}</div>
+                <div class="rl-card-desc" style="margin-top:3px;"><b>★ ${resolveLocalizedText(sel.passiveName, lang)}</b>：${resolveLocalizedText(sel.passiveDesc, lang)}</div>
+                <div class="rl-orange-bar"></div>
+                <div class="rl-dossier-sec-title"><span>${zh ? '初始装备' : 'LOADOUT'}</span></div>
+                <div style="display:flex;flex-direction:column;gap:3px;">
+                  <div class="rl-dossier-mod-row">${glyph(`gun_${sel.startingMain}`, 1)}${resolveLocalizedText(getMainGunDef(sel.startingMain).name, lang)}<span class="sub">${zh ? '主炮' : 'MAIN'}</span></div>
+                  <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(sel.startingSub), 1)}${getLocalizedWeaponName(sel.startingSub, lang)}<span class="sub">${zh ? '副武器' : 'SUB'}</span></div>
+                  ${startRelics.map((r) => relicRowHtml(r, lang)).join('')}
+                </div>
+                <div class="rl-card-meta">${zh ? `累计击毁 ${meta.totalKills} · 通关 ${meta.runsWon}/${meta.runsPlayed}` : `KILLS ${meta.totalKills} · WINS ${meta.runsWon}/${meta.runsPlayed}`}</div>
+              </div>
+            </div>`;
+        }
 
         root.innerHTML = `
-          <div class="rl-screen rl-bg-hiscore">
+          <div class="rl-screen rl-bg-title">
             <div class="rl-hero">
               <div class="rl-eyebrow">
-                <span>${lang === 'zh' ? '三幕 12 层分支策略战役' : '3-ACT · 12-FLOOR STRATEGY DAG'}</span>
-                <span>·</span>
-                <span style="color:#fde047">${lang === 'zh' ? `黑匣子积分 ${meta.blackBoxPoints}` : `BLACK-BOX ${meta.blackBoxPoints}`}</span>
-                <span>·</span>
-                <span style="color:#86efac">${lang === 'zh' ? `通关 ${meta.runsWon}/${meta.runsPlayed}` : `WINS ${meta.runsWon}/${meta.runsPlayed}`}</span>
+                <span>${zh ? '三幕 · 十二层分支战役' : '3 ACTS · 12 FLOORS'}</span><span class="sep">◆</span>
+                <span style="color:#fde047">${zh ? `黑匣子 ${meta.blackBoxPoints}` : `BLACK-BOX ${meta.blackBoxPoints}`}</span>
               </div>
               <h1 class="rl-hero-title">${heroTitle}</h1>
             </div>
-
             <div class="rl-stage-main">
-              <div class="rl-gold-frame" style="flex:1;min-height:0;">
+              <div class="rl-gold-frame" style="flex:1;">
                 <div class="rl-section-head">
-                  <span class="rl-lavender-title">
-                    ${activeTab === 'codex'
-                      ? lang === 'zh' ? '武器模组与遗物档案馆' : 'WEAPON MODS & RELIC ARCHIVE'
-                      : lang === 'zh' ? '选择主力战车底盘 (5 款特色职业)' : 'SELECT TANK CHASSIS (5 ARCHETYPES)'}
-                  </span>
+                  <span class="rl-lavender-title">${activeTab === 'codex' ? (zh ? '武器与遗物' : 'WEAPONS & RELICS') : zh ? '选择底盘' : 'CHOOSE CHASSIS'}</span>
                   <div class="rl-tabs">
-                    <button class="rl-tab${activeTab === 'deploy' ? ' active' : ''}" id="rl-cp-deploy">${lang === 'zh' ? '整备出击' : 'Deploy'}</button>
-                    <button class="rl-tab${activeTab === 'codex' ? ' active' : ''}" id="rl-cp-codex">${lang === 'zh' ? '图鉴' : 'Codex'}</button>
+                    <button class="rl-tab${activeTab === 'deploy' ? ' active' : ''}" id="rl-cp-deploy">${zh ? '整备' : 'DEPLOY'}</button>
+                    <button class="rl-tab${activeTab === 'codex' ? ' active' : ''}" id="rl-cp-codex">${zh ? '图鉴' : 'CODEX'}</button>
                   </div>
                 </div>
-                <div class="rl-scroll" id="rl-cp-body"></div>
+                ${body}
               </div>
             </div>
-
             <div class="rl-console-bar">
-              <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;">
-                <button class="rl-btn" id="rl-chassis-cancel">${lang === 'zh' ? '← 返回标题' : '← Title'}</button>
-                ${activeTab === 'deploy'
-                  ? `<div class="rl-pill" style="border-color:rgba(192,132,252,0.5);color:#f3e8ff;flex:1;min-width:0;justify-content:space-between;font-size:13px;">
-                      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                        <strong style="color:#fde047;">${lang === 'zh' ? '协议' : 'PROTO'} P${selectedProtocol}</strong>/${meta.maxProtocolUnlocked} · ${resolveLocalizedText(protoInfo.desc, lang)}
-                      </span>
-                      <span style="display:inline-flex;gap:5px;margin-left:8px;flex-shrink:0;">
-                        <button class="rl-btn" style="padding:2px 9px;" id="rl-proto-dec" ${selectedProtocol <= 0 ? 'disabled' : ''}>−</button>
-                        <button class="rl-btn" style="padding:2px 9px;" id="rl-proto-inc" ${selectedProtocol >= meta.maxProtocolUnlocked ? 'disabled' : ''}>+</button>
-                      </span>
-                    </div>`
-                  : ''}
-              </div>
+              <button class="rl-btn" id="rl-chassis-cancel">◀ ${zh ? '标题' : 'TITLE'}</button>
               ${activeTab === 'deploy'
-                ? `<div style="display:flex;gap:6px;flex-shrink:0;">
-                    ${twoPlayers && pickingPlayer === 2 ? `<button class="rl-btn" id="rl-chassis-prev">${lang === 'zh' ? '重选 P1' : 'Back P1'}</button>` : ''}
-                    <button class="rl-btn rl-btn-gold" id="rl-chassis-go">
-                      ${twoPlayers && pickingPlayer === 1
-                        ? lang === 'zh' ? '下一步：P2 底盘 →' : 'NEXT: P2 →'
-                        : lang === 'zh' ? '部署出击 →' : 'DEPLOY →'}
-                    </button>
+                ? `<div class="rl-status-strip" style="flex:1;justify-content:center;">
+                    <button class="rl-btn sm" id="rl-proto-dec" ${selectedProtocol <= 0 ? 'disabled' : ''}>◀</button>
+                    <span class="rl-stat" style="color:#e7a3fb;">${zh ? '协议' : 'PROTOCOL'} ${bmp(`P${selectedProtocol}`, 'Text2')}</span>
+                    <button class="rl-btn sm" id="rl-proto-inc" ${selectedProtocol >= meta.maxProtocolUnlocked ? 'disabled' : ''}>▶</button>
+                    <span style="overflow:hidden;text-overflow:ellipsis;">${resolveLocalizedText(protoInfo.desc, lang)}</span>
+                  </div>
+                  <div style="display:flex;gap:4px;">
+                    ${twoPlayers && pickingPlayer === 2 ? `<button class="rl-btn" id="rl-chassis-prev">P1</button>` : ''}
+                    <button class="rl-btn rl-btn-gold" id="rl-chassis-go">${twoPlayers && pickingPlayer === 1 ? (zh ? '下一步 ▶' : 'NEXT ▶') : zh ? '出击 ▶' : 'DEPLOY ▶'}</button>
                   </div>`
                 : ''}
             </div>
@@ -139,130 +227,16 @@ export function openChassisPickerOverlay(
           activeTab = 'codex';
           render();
         });
-
-        const body = root.querySelector('#rl-cp-body') as HTMLElement;
-
-        if (activeTab === 'codex') {
-          const discRelics = new Set(meta.discoveredRelics);
-          const discMods = new Set(meta.discoveredMods);
-          body.innerHTML = `
-            <div class="rl-jade-title" style="margin-bottom:8px;">
-              ${lang === 'zh' ? `武器模组 (${discMods.size}/${WEAPON_MODS.length})` : `Weapon Mods (${discMods.size}/${WEAPON_MODS.length})`}
-            </div>
-            <div class="rl-grid-3" style="margin-bottom:14px;">
-              ${WEAPON_MODS.map((m) => {
-                const seen = discMods.has(m.id);
-                const col = RARITY_COLORS[m.rarity];
-                const iconIdx = WEAPON_MOD_COOKIE_ICON[m.id] ?? 2;
-                return `<div class="rl-card ${seen ? 'static-card' : 'locked-readable'}" style="border-color:${seen ? col.border : 'rgba(148,163,184,0.28)'};padding:10px;">
-                  <div class="rl-card-top">
-                    <div class="rl-icon-well" style="width:38px;height:38px;border-color:${seen ? col.border : 'rgba(148,163,184,0.28)'};">${spriteImgTag('Cookie', iconIdx, 26, seen ? '' : 'rl-sprite-mystery')}</div>
-                    <div class="rl-card-title" style="font-size:13.5px;color:${seen ? col.text : '#94a3b8'}">${seen ? resolveLocalizedText(m.name, lang) : '???'}</div>
-                  </div>
-                  <div class="rl-card-desc" style="font-size:12px;color:${seen ? '#dbe4f0' : '#94a3b8'};">${seen ? resolveLocalizedText(m.descLv1, lang) : (lang === 'zh' ? '尚未在战局中发现' : 'Undiscovered')}</div>
-                </div>`;
-              }).join('')}
-            </div>
-            <div class="rl-orange-bar"></div>
-            <div class="rl-lavender-title" style="margin:8px 0;">
-              ${lang === 'zh' ? `遗物与战术核心 (${discRelics.size}/${RELICS.length})` : `Relics & Cores (${discRelics.size}/${RELICS.length})`}
-            </div>
-            <div class="rl-grid-3">
-              ${RELICS.map((r) => {
-                const seen = discRelics.has(r.id);
-                const col = RARITY_COLORS[r.rarity];
-                return `<div class="rl-card ${seen ? 'static-card' : 'locked-readable'}" style="border-color:${seen ? col.border : 'rgba(148,163,184,0.28)'};padding:10px;">
-                  <div class="rl-card-top">
-                    <div class="rl-icon-well" style="width:38px;height:38px;border-color:${seen ? col.border : 'rgba(148,163,184,0.28)'};">${spriteImgTag('Cookie', r.cookieIcon ?? 3, 26, seen ? '' : 'rl-sprite-mystery')}</div>
-                    <div class="rl-card-title" style="font-size:13.5px;color:${seen ? col.text : '#94a3b8'}">${seen ? resolveLocalizedText(r.name, lang) : '???'}</div>
-                  </div>
-                  <div class="rl-card-desc" style="font-size:12px;color:${seen ? '#dbe4f0' : '#94a3b8'};">${seen ? resolveLocalizedText(r.description, lang) : (lang === 'zh' ? '尚未在战局中发现' : 'Undiscovered')}</div>
-                </div>`;
-              }).join('')}
-            </div>
-          `;
-        } else {
-          const grid = document.createElement('div');
-          grid.className = 'rl-grid-2 rl-chassis-grid';
-          grid.style.gap = '8px';
-          for (const c of CHASSIS_LIST) {
-            const unlocked = isChassisUnlocked(meta, c.id);
-            const wLabel = getLocalizedWeaponName(c.startingWeapon, lang);
-            const card = document.createElement('div');
-            card.className = `rl-card${selectedChassis === c.id ? ' selected' : ''}${unlocked ? '' : ' locked-readable'}`;
-            card.style.borderColor = selectedChassis === c.id ? '#fef08a' : unlocked ? `${c.accentColor}99` : 'rgba(148,163,184,0.35)';
-            card.innerHTML = `
-              <div class="rl-card-top">
-                <div class="rl-icon-well" style="border-color:${unlocked ? c.accentColor : 'rgba(148,163,184,0.4)'};">
-                  ${spriteImgTag('Tank', CHASSIS_TANK_SPRITE_COL[c.id] ?? 0, 34, unlocked ? '' : 'rl-sprite-mystery')}
-                </div>
-                <div style="flex:1;min-width:0;">
-                  <div class="rl-card-title" style="color:${unlocked ? c.accentColor : '#cbd5e1'}">${resolveLocalizedText(c.name, lang)}</div>
-                  <span class="rl-tag" style="background:rgba(255,255,255,0.1);color:${unlocked ? '#e2e8f0' : '#fbbf24'};margin-top:3px;">
-                    ${unlocked ? resolveLocalizedText(c.title, lang) : (lang === 'zh' ? '🔒 未解锁底盘' : '🔒 LOCKED')}
-                  </span>
-                </div>
-              </div>
-              <div class="rl-card-desc">${resolveLocalizedText(c.description, lang)}</div>
-              <div class="rl-card-desc" style="color:${unlocked ? '#fde047' : '#cbd5e1'};">★ ${resolveLocalizedText(c.passiveName, lang)}：${resolveLocalizedText(c.passiveDesc, lang)}</div>
-              <div class="rl-card-meta" style="color:${unlocked ? '#94a3b8' : '#fbbf24'};">
-                ${unlocked
-                  ? `${lang === 'zh' ? '装甲' : 'HP'} ${c.baseArmor} · ${lang === 'zh' ? '护盾' : 'SH'} ${c.baseShield} · ${lang === 'zh' ? '初始特武' : 'Weapon'}：${wLabel}`
-                  : resolveLocalizedText(c.unlockRequirement, lang)}
-              </div>
-            `;
-            if (unlocked) {
-              card.addEventListener('click', () => {
-                api.engine.playSfx('Select');
-                if (pickingPlayer === 1) p1Chassis = c.id;
-                else p2Chassis = c.id;
-                render();
-              });
-            }
-            grid.appendChild(card);
-          }
-
-          // 6th balanced grid slot: Live Selected Chassis Briefing Panel (eliminates empty hole!)
-          const startModIds = [...selectedDef.startingNormalMods, ...selectedDef.startingSpecialMods];
-          const startMods = startModIds.map((id) => getWeaponModDef(id)).filter((m): m is NonNullable<typeof m> => Boolean(m));
-          const startRelics = selectedDef.startingRelics.map((id) => getRelicDef(id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
-          const spdTxt = `${selectedDef.speedBonusPct >= 0 ? '+' : ''}${selectedDef.speedBonusPct}%`;
-          const brief = document.createElement('div');
-          brief.className = 'rl-card static-card';
-          brief.style.borderColor = 'rgba(250, 204, 21, 0.65)';
-          brief.style.background = 'linear-gradient(180deg, rgba(34, 30, 22, 0.88), rgba(14, 18, 28, 0.94))';
-          brief.innerHTML = `
-            <div class="rl-card-top">
-              <div class="rl-icon-well" style="border-color:#fde047;">
-                ${spriteImgTag('Tank', CHASSIS_TANK_SPRITE_COL[selectedDef.id] ?? 0, 36)}
-              </div>
-              <div style="flex:1;min-width:0;">
-                <div class="rl-card-title" style="color:#fef08a;">
-                  ${lang === 'zh' ? `出击简报 · ${resolveLocalizedText(selectedDef.name, lang)}` : `BRIEFING · ${resolveLocalizedText(selectedDef.name, lang)}`}
-                </div>
-                <span class="rl-tag" style="background:rgba(250,204,21,0.18);color:#fde047;margin-top:3px;">
-                  ${lang === 'zh' ? `初始特武：${getLocalizedWeaponName(selectedDef.startingWeapon, lang)}` : `Weapon: ${getLocalizedWeaponName(selectedDef.startingWeapon, lang)}`}
-                </span>
-              </div>
-            </div>
-            <div class="rl-orange-bar" style="margin:2px 0;"></div>
-            <div class="rl-card-desc">
-              ${startMods.length > 0 ? `• ${lang === 'zh' ? '自带模组' : 'Starting Mods'}：<strong style="color:#7dd3fc">${startMods.map((m) => resolveLocalizedText(m.name, lang)).join('、')}</strong><br/>` : ''}
-              ${startRelics.length > 0 ? `• ${lang === 'zh' ? '自带核心' : 'Starting Cores'}：<strong style="color:#c084fc">${startRelics.map((r) => resolveLocalizedText(r.name, lang)).join('、')}</strong><br/>` : ''}
-              • ${lang === 'zh' ? '基础配置' : 'Base Stats'}：${lang === 'zh' ? '装甲' : 'HP'} <strong style="color:#4ade80">${selectedDef.baseArmor}</strong> / ${lang === 'zh' ? '护盾' : 'SH'} <strong style="color:#38bdf8">${selectedDef.baseShield}</strong> / ${lang === 'zh' ? '机动' : 'SPD'} <strong>${spdTxt}</strong>
-            </div>
-            <div class="rl-card-meta" style="color:#86efac;">
-              ${lang === 'zh'
-                ? `累计击毁 ${meta.totalKills} 敌 · 已发现 ${meta.discoveredRelics.length}/${RELICS.length} 遗物`
-                : `Total Kills ${meta.totalKills} · ${meta.discoveredRelics.length}/${RELICS.length} Relics`}
-            </div>
-          `;
-          grid.appendChild(brief);
-          body.appendChild(grid);
-        }
-
-        hydrateNativeSpriteIcons(root);
-
+        root.querySelectorAll<HTMLElement>('[data-chassis]').forEach((el) => {
+          const id = el.dataset.chassis as ChassisId;
+          if (!isChassisUnlocked(meta, id)) return;
+          el.addEventListener('click', () => {
+            api.engine.playSfx('Select');
+            if (pickingPlayer === 1) p1Chassis = id;
+            else p2Chassis = id;
+            render();
+          });
+        });
         root.querySelector('#rl-proto-dec')?.addEventListener('click', () => {
           if (selectedProtocol > 0) {
             api.engine.playSfx('Select');
@@ -306,7 +280,66 @@ export function openChassisPickerOverlay(
   );
 }
 
-/** Full-Screen Native Art Split-Pane 12-Floor DAG Sector Map + Live Command Dossier */
+// ---------- Sector map ----------
+
+const MAP_W = 316; // inner width of the map viewport (CSS px on the 640x480 grid, minus scrollbar)
+const MAP_ROW = 34; // vertical spacing between floors
+const MAP_PAD_TOP = 26;
+const MAP_PAD_BOT = 18;
+const MAP_LEFT = 24; // keeps the floor-label gutter clear
+
+function mapColX(c: number): number {
+  return Math.round(MAP_LEFT + 20 + c * ((MAP_W - MAP_LEFT - 40) / 4));
+}
+
+/** Draws pixel-art route lines (1px dotted for unexplored, 2px solid for travelled / available). */
+function drawMapLines(cv: HTMLCanvasElement, run: RunState, floorY: (f: number) => number, selectable: Set<string>, tick: number): void {
+  const ctx = cv.getContext('2d');
+  const map = run.sectorMap;
+  if (!ctx || !map) return;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  const plot = (x0: number, y0: number, x1: number, y1: number, color: string, size: number, dash: number, gap: number, phase: number) => {
+    const dx = Math.abs(x1 - x0);
+    const dy = -Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx + dy;
+    let i = phase;
+    ctx.fillStyle = color;
+    for (let g = 0; g < 1000; g++) {
+      if (gap === 0 || i % (dash + gap) < dash) ctx.fillRect(x0 - (size >> 1), y0 - (size >> 1), size, size);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+      i++;
+    }
+  };
+  for (const n of map.nodes) {
+    for (const nid of n.nextIds) {
+      const next = byId.get(nid);
+      if (!next) continue;
+      const x0 = mapColX(n.col);
+      const y0 = floorY(n.floor);
+      const x1 = mapColX(next.col);
+      const y1 = floorY(next.floor);
+      const available = n.id === run.lastCompletedNodeId && selectable.has(next.id);
+      const travelled = n.visited && next.visited;
+      if (travelled) {
+        plot(x0 + 1, y0 + 1, x1 + 1, y1 + 1, '#000', 2, 0, 0, 0);
+        plot(x0, y0, x1, y1, '#a3e635', 2, 0, 0, 0);
+      } else if (available) {
+        plot(x0 + 1, y0 + 1, x1 + 1, y1 + 1, '#000', 2, 0, 0, 0);
+        plot(x0, y0, x1, y1, '#fde047', 2, 4, 3, -tick);
+      } else {
+        plot(x0, y0, x1, y1, '#6c5e3b', 1, 2, 3, 0);
+      }
+    }
+  }
+}
+
+/** Sector Map + Dossier */
 export function openSectorMapOverlay(
   api: ModApi,
   run: RunState,
@@ -315,49 +348,51 @@ export function openSectorMapOverlay(
 ): void {
   ensureRoguelikeStyles();
   const lang = api.getLang();
+  const zh = lang === 'zh';
   let activeTab: 'map' | 'loadout' = 'map';
+  let lineTimer: ReturnType<typeof setInterval> | null = null;
 
-  const actBgClass =
-    run.act % 3 === 1 ? 'rl-bg-act1' : run.act % 3 === 2 ? 'rl-bg-act2' : 'rl-bg-act3';
+  const actBgClass = run.act % 3 === 1 ? 'rl-bg-act1' : run.act % 3 === 2 ? 'rl-bg-act2' : 'rl-bg-act3';
 
   api.ui.openOverlay(
     'sector_map',
     (root, close) => {
+      const finish = (fn: () => void) => {
+        if (lineTimer) clearInterval(lineTimer);
+        close();
+        fn();
+      };
+
       const render = () => {
+        if (lineTimer) {
+          clearInterval(lineTimer);
+          lineTimer = null;
+        }
         const map = run.sectorMap;
         const selectable = new Set(getSelectableNodeIds(run));
         const actTitle =
           run.act <= 3
-            ? lang === 'zh'
-              ? `第 ${run.act} 战区 · 战术推进路线图`
-              : `ACT ${run.act} · TACTICAL SECTOR MAP`
-            : lang === 'zh'
-              ? `无尽深渊 · 第 ${run.act} 战区`
-              : `ENDLESS ABYSS · ACT ${run.act}`;
+            ? zh ? `第 ${run.act} 战区` : `ACT ${run.act}`
+            : zh ? `无尽深渊 · 第 ${run.act} 战区` : `ENDLESS · ACT ${run.act}`;
+        const bossName = map ? resolveLocalizedText(BOSS_SPECS[map.nodes.find((n) => n.type === 'boss')?.bossId ?? 'inferno_juggernaut'].name, lang) : '';
 
         root.innerHTML = `
           <div class="rl-screen ${actBgClass}">
             <div class="rl-hero">
               <div class="rl-eyebrow">
-                <span>${lang === 'zh' ? `协议难度 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span>
-                <span>·</span>
-                <span>${lang === 'zh' ? `已攻克 ${run.stats.floorsCleared} 层` : `${run.stats.floorsCleared} FLOORS CLEARED`}</span>
-                <span>·</span>
-                <span>${lang === 'zh' ? `击毁 ${run.stats.kills} 敌` : `${run.stats.kills} KILLS`}</span>
+                <span>${zh ? `协议 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span><span class="sep">◆</span>
+                <span>${zh ? `已攻克 ${run.stats.floorsCleared} 层` : `${run.stats.floorsCleared} FLOORS`}</span><span class="sep">◆</span>
+                <span>${zh ? `击毁 ${run.stats.kills}` : `${run.stats.kills} KILLS`}</span>
               </div>
               <h1 class="rl-hero-title">${actTitle}</h1>
             </div>
-
             <div class="rl-stage-main" id="rl-sector-main"></div>
-
             <div class="rl-console-bar">
               ${buildConsoleStatusHtml(run, lang)}
-              <div style="display:flex;gap:6px;flex-shrink:0;">
-                <button class="rl-tab${activeTab === 'map' ? ' active' : ''}" id="rl-tab-map">${lang === 'zh' ? '路线图' : 'Map'}</button>
-                <button class="rl-tab${activeTab === 'loadout' ? ' active' : ''}" id="rl-tab-loadout">${lang === 'zh' ? '完整配装' : 'Loadout'}</button>
-                ${onReturnTitle
-                  ? `<button class="rl-btn" id="rl-map-title">${lang === 'zh' ? '主菜单' : 'Title'}</button>`
-                  : ''}
+              <div style="display:flex;gap:3px;flex-shrink:0;">
+                <button class="rl-tab${activeTab === 'map' ? ' active' : ''}" id="rl-tab-map">${zh ? '路线' : 'MAP'}</button>
+                <button class="rl-tab${activeTab === 'loadout' ? ' active' : ''}" id="rl-tab-loadout">${zh ? '配装' : 'BUILD'}</button>
+                ${onReturnTitle ? `<button class="rl-btn" id="rl-map-title">${zh ? '菜单' : 'MENU'}</button>` : ''}
               </div>
             </div>
           </div>
@@ -375,235 +410,133 @@ export function openSectorMapOverlay(
         });
         root.querySelector('#rl-map-title')?.addEventListener('click', () => {
           api.engine.playSfx('Select');
-          close();
-          onReturnTitle?.();
+          finish(() => onReturnTitle?.());
         });
 
         const main = root.querySelector('#rl-sector-main') as HTMLElement;
 
         if (activeTab === 'loadout') {
           main.innerHTML = `
-            <div class="rl-gold-frame" style="flex:1;min-height:0;">
-              <div class="rl-section-head">
-                <span class="rl-lavender-title">${lang === 'zh' ? '主力战车配装清单' : 'TANK LOADOUT & RELICS'}</span>
-              </div>
+            <div class="rl-gold-frame" style="flex:1;">
+              <div class="rl-section-head"><span class="rl-lavender-title">${zh ? '战车配装' : 'LOADOUT'}</span></div>
               <div class="rl-scroll" id="rl-loadout-scroll"></div>
-            </div>
-          `;
+            </div>`;
           renderLoadoutInspector(main.querySelector('#rl-loadout-scroll') as HTMLElement, run, lang, api.engine.twoPlayerMode);
-          hydrateNativeSpriteIcons(root);
           return;
         }
-
         if (!map) return;
 
-        // Split Pane: Left = Spacious 12-Floor DAG Map, Right = Readable Command Dossier & Legend
+        const H = MAP_PAD_TOP + MAP_PAD_BOT + (map.floors - 1) * MAP_ROW;
+        const floorY = (f: number) => H - MAP_PAD_BOT - f * MAP_ROW;
+        const lastNode = map.nodes.find((n) => n.id === run.lastCompletedNodeId);
+        const nextFloor = lastNode ? lastNode.floor + 1 : 0;
+
         main.innerHTML = `
           <div class="rl-map-split">
-            <div class="rl-gold-frame" style="min-height:0;">
+            <div class="rl-gold-frame" style="padding:6px 4px 6px 6px;">
               <div class="rl-section-head">
-                <span class="rl-lavender-title">${lang === 'zh' ? '战区节点网络 (点击闪光节点出击)' : 'SECTOR DAG (SELECT GLOWING NODE)'}</span>
+                <span class="rl-lavender-title">${zh ? '战区路线' : 'SECTOR ROUTE'}</span>
+                <span class="rl-head-badge" style="color:#fca5a5">${nodeSprite('boss', 0.6)}${bossName}</span>
               </div>
               <div class="rl-map-viewport" id="rl-map-vp"></div>
             </div>
-            <div class="rl-gold-frame" style="min-height:0;">
-              <div class="rl-section-head">
-                <span class="rl-jade-title">${lang === 'zh' ? '战备速览' : 'COMMAND DOSSIER'}</span>
-              </div>
+            <div class="rl-gold-frame">
+              <div class="rl-section-head"><span class="rl-jade-title">${zh ? '战备速览' : 'DOSSIER'}</span></div>
               <div class="rl-scroll rl-dossier-pane" id="rl-dossier-pane"></div>
             </div>
-          </div>
-        `;
+          </div>`;
 
         const vp = main.querySelector('#rl-map-vp') as HTMLElement;
-        const canvas = document.createElement('div');
-        canvas.className = 'rl-map-canvas';
+        const canvasEl = document.createElement('div');
+        canvasEl.className = 'rl-map-canvas';
+        canvasEl.style.height = `${H}px`;
 
-        const H = 680;
-        const padTop = 46;
-        const padBot = 40;
-        const stepY = (H - padTop - padBot) / (map.floors - 1);
-        // Exact horizontal percentage positions for columns 0..4 (keeps left margin clear for F1..BOSS labels)
-        const colPct = (c: number) => 16 + c * 18;
-        const floorY = (f: number) => Math.round(H - padBot - f * stepY);
-
-        // SVG WITHOUT viewBox aspect-ratio squashing: percentage x1/x2 + exact pixel y1/y2 guarantees
-        // 100% center-to-center alignment with every HTML node at EVERY viewport size!
-        const svgNS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(svgNS, 'svg');
-        svg.setAttribute('class', 'rl-map-svg');
-        svg.setAttribute('width', '100%');
-        svg.setAttribute('height', String(H));
-
-        const nodeById = new Map(map.nodes.map((n) => [n.id, n]));
-
-        for (const n of map.nodes) {
-          const x1 = `${colPct(n.col)}%`;
-          const y1 = String(floorY(n.floor));
-          for (const nid of n.nextIds) {
-            const next = nodeById.get(nid);
-            if (!next) continue;
-            const x2 = `${colPct(next.col)}%`;
-            const y2 = String(floorY(next.floor));
-            const line = document.createElementNS(svgNS, 'line');
-            line.setAttribute('x1', x1);
-            line.setAttribute('y1', y1);
-            line.setAttribute('x2', x2);
-            line.setAttribute('y2', y2);
-            const highlight = n.id === run.lastCompletedNodeId && selectable.has(next.id);
-            const traversed = n.visited && next.visited;
-            line.setAttribute(
-              'stroke',
-              highlight ? '#fde047' : traversed ? '#4ade80' : 'rgba(148, 163, 184, 0.42)'
-            );
-            line.setAttribute('stroke-width', highlight || traversed ? '3' : '2');
-            line.setAttribute('stroke-linecap', 'round');
-            if (!highlight && !traversed) line.setAttribute('stroke-dasharray', '5 5');
-            svg.appendChild(line);
-          }
-        }
-        canvas.appendChild(svg);
+        const cv = document.createElement('canvas');
+        cv.className = 'rl-map-lines';
+        cv.width = MAP_W;
+        cv.height = H;
+        cv.style.width = `${MAP_W}px`;
+        cv.style.height = `${H}px`;
+        canvasEl.appendChild(cv);
 
         for (let f = 0; f < map.floors; f++) {
           const lbl = document.createElement('div');
-          lbl.className = 'rl-map-floor-lbl';
+          lbl.className = `rl-map-floor-lbl${f === nextFloor ? ' here' : ''}`;
           lbl.style.top = `${floorY(f)}px`;
-          lbl.textContent = f === map.floors - 1 ? 'BOSS' : `F${f + 1}`;
-          canvas.appendChild(lbl);
+          lbl.innerHTML = bmp(f === map.floors - 1 ? 'B' : String(f + 1).padStart(2, '0'), 'Text2');
+          lbl.style.opacity = f < nextFloor ? '0.45' : '1';
+          canvasEl.appendChild(lbl);
         }
 
         let scrollTargetY = H;
         for (const n of map.nodes) {
           const vis = NODE_VISUALS[n.type];
           const isSel = selectable.has(n.id);
+          const isCurrent = n.id === run.lastCompletedNodeId;
           const btn = document.createElement('button');
           btn.type = 'button';
-          btn.className = `rl-map-node${n.visited ? ' visited' : ''}${isSel ? ' selectable' : ''}${n.type === 'boss' ? ' boss-node' : ''}`;
-          btn.style.left = `${colPct(n.col)}%`;
+          const passed = !n.visited && n.floor < nextFloor;
+          btn.className = `rl-map-node${n.visited ? ' visited' : ''}${isCurrent ? ' current' : ''}${isSel ? ' selectable' : ''}${passed ? ' dim' : ''}${n.type === 'boss' ? ' boss-node' : ''}`;
+          btn.style.left = `${mapColX(n.col)}px`;
           btn.style.top = `${floorY(n.floor)}px`;
-          btn.style.color = vis.color;
-          btn.textContent = vis.icon;
-          btn.title = `${lang === 'zh' ? vis.labelZh : vis.labelEn} (F${n.floor + 1})`;
+          btn.classList.add(`n-${vis.tone}`);
+          btn.innerHTML = nodeSprite(n.type, n.type === 'boss' ? 1.4 : 1);
+          btn.dataset.tip = `${zh ? vis.labelZh : vis.labelEn}`;
           if (isSel) {
             scrollTargetY = Math.min(scrollTargetY, floorY(n.floor));
             btn.addEventListener('click', () => {
               api.engine.playSfx('Select');
-              close();
-              onSelectNode(n);
+              finish(() => onSelectNode(n));
             });
           }
-          canvas.appendChild(btn);
+          canvasEl.appendChild(btn);
         }
 
-        vp.appendChild(canvas);
+        vp.appendChild(canvasEl);
+        let tick = 0;
+        drawMapLines(cv, run, floorY, selectable, tick);
+        lineTimer = setInterval(() => {
+          if (!cv.isConnected) {
+            if (lineTimer) clearInterval(lineTimer);
+            return;
+          }
+          tick++;
+          drawMapLines(cv, run, floorY, selectable, tick);
+        }, 120);
 
-        // Populate Right Command Dossier with large, crisp typography & complete tactical overview
+        // Dossier
         const dossier = main.querySelector('#rl-dossier-pane') as HTMLElement;
         const p1 = run.players['1'];
-        const relicEntries = Object.entries(p1.relics).filter(([, s]) => s > 0);
-        const relicChips = relicEntries
-          .map(([id, s]) => {
-            const def = getRelicDef(id);
-            if (!def) return '';
-            const col = RARITY_COLORS[def.rarity];
-            return `<span class="rl-relic-tile" title="${resolveLocalizedText(def.name, lang)}：${resolveLocalizedText(def.description, lang)}" style="border-color:${col.border};">
-              ${spriteImgTag('Cookie', def.cookieIcon ?? 3, 24)}
-              <span style="font-size:12px;font-weight:700;color:${col.text};">${resolveLocalizedText(def.name, lang)}${s > 1 ? ` ×${s}` : ''}</span>
-            </span>`;
-          })
-          .join('');
-
-        const modRows = [
-          ...p1.normalMods.map((m) => ({ m, slotLabel: lang === 'zh' ? '主炮' : 'NRM' })),
-          ...p1.specialMods.map((m) => ({ m, slotLabel: lang === 'zh' ? '特武' : 'SPC' })),
-        ]
-          .map(({ m, slotLabel }) => {
-            const d = getWeaponModDef(m.id);
-            if (!d) return '';
-            return `<div class="rl-dossier-mod-row">
-              ${spriteImgTag('Cookie', WEAPON_MOD_COOKIE_ICON[d.id] ?? 2, 22)}
-              <span style="color:${m.upgraded ? '#fde047' : '#f1f5f9'};font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${resolveLocalizedText(d.name, lang)}${m.upgraded ? ' +' : ''}
-              </span>
-              <span class="rl-tag" style="background:rgba(255,255,255,0.08);color:#94a3b8;">${slotLabel}</span>
-            </div>`;
-          })
-          .join('');
-
-        const flagModHtml =
-          run.flagModules.length > 0
-            ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
-                ${run.flagModules
-                  .map((id) => {
-                    const fm = FLAG_MODULE_MAP[id];
-                    return fm
-                      ? `<span class="rl-pill" style="color:#fde047;font-size:12px;">${spriteImgTag('Flag', 0, 16)} ${resolveLocalizedText(fm.name, lang)}</span>`
-                      : '';
-                  })
-                  .join('')}
-              </div>`
-            : '';
-
-        const legendHtml = (['skirmish', 'elite', 'blitz', 'vault', 'event', 'depot', 'shop', 'boss'] as const)
+        const relics = Object.keys(p1.relics).map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+        const legend = (['skirmish', 'elite', 'blitz', 'vault', 'event', 'depot', 'shop', 'boss'] as const)
           .map((t) => {
             const v = NODE_VISUALS[t];
-            return `<div class="rl-legend-item">
-              <span class="rl-legend-dot" style="color:${v.color};border-color:${v.color}66;">${v.icon}</span>
-              <span>${lang === 'zh' ? v.labelZh : v.labelEn}</span>
-            </div>`;
+            return `<div class="rl-legend-item"><span class="rl-map-node rl-legend-dot n-${v.tone}">${nodeSprite(t, 0.7)}</span><span>${zh ? v.labelZh : v.labelEn}</span></div>`;
           })
           .join('');
 
         dossier.innerHTML = `
           <div class="rl-dossier-stat-grid">
-            <div class="rl-dossier-stat">
-              <span>${lang === 'zh' ? '战车装甲' : 'Armor'}</span>
-              <strong style="color:#4ade80;">${p1.armor}/${p1.maxArmor}</strong>
-            </div>
-            <div class="rl-dossier-stat">
-              <span>${lang === 'zh' ? '能量护盾' : 'Shield'}</span>
-              <strong style="color:#38bdf8;">${p1.shield}/${p1.maxShield}</strong>
-            </div>
-            <div class="rl-dossier-stat">
-              <span>${lang === 'zh' ? '基地耐久' : 'Base HP'}</span>
-              <strong style="color:#fbbf24;">${run.flagHp}/${run.flagMaxHp}</strong>
-            </div>
-            <div class="rl-dossier-stat">
-              <span>${lang === 'zh' ? '主力特武' : 'Special'}</span>
-              <strong style="color:#fde047;">${getLocalizedWeaponName(p1.specialWeapon, lang)}</strong>
-            </div>
+            <div class="rl-dossier-stat"><span>${zh ? '船体' : 'HULL'}</span>${pips(p1.hull, p1.maxHull, 'hull')}</div>
+            <div class="rl-dossier-stat"><span>${zh ? '护盾' : 'SHIELD'}</span>${p1.maxShield > 0 ? pips(p1.maxShield, p1.maxShield, 'shield') : '<span style="color:#6f6a5c">—</span>'}</div>
+            <div class="rl-dossier-stat"><span>${zh ? '基地' : 'BASE'}</span>${pips(run.flagHp, run.flagMaxHp, 'hull')}</div>
+            <div class="rl-dossier-stat"><span>${zh ? '金币' : 'GOLD'}</span><span class="rl-stat">${coin()}<b style="color:#fde047">${run.gold}</b></span></div>
           </div>
-          ${flagModHtml}
-
           <div class="rl-orange-bar"></div>
-          <div class="rl-dossier-sec-title" style="color:#fde047;">
-            <span>${lang === 'zh' ? '已装武器模组' : 'Installed Mods'}</span>
-            <span style="font-size:12px;color:#94a3b8;">${lang === 'zh' ? `主${p1.normalMods.length}/${p1.normalSlotsMax} · 特${p1.specialMods.length}/${p1.specialSlotsMax}` : `${p1.normalMods.length}/${p1.normalSlotsMax} · ${p1.specialMods.length}/${p1.specialSlotsMax}`}</span>
+          <div class="rl-dossier-sec-title"><span>${zh ? '武器' : 'WEAPONS'}</span></div>
+          <div style="display:flex;flex-direction:column;gap:2px;">
+            <div class="rl-dossier-mod-row">${glyph(`gun_${p1.mainGun}`, 1)}${mainGunLabel(p1, lang)}<span class="sub">${zh ? '主炮' : 'MAIN'}</span></div>
+            <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(p1.subWeapon), 1)}${subWeaponLabel(p1, lang)}<span class="sub">×${p1.specialAmmo}</span></div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
-            ${modRows || `<div style="font-size:13px;color:#64748b;padding:4px 2px;">${lang === 'zh' ? '暂未安装模组' : 'No mods installed'}</div>`}
-          </div>
-
           <div class="rl-orange-bar"></div>
-          <div class="rl-dossier-sec-title" style="color:#7dd3fc;">
-            <span>${lang === 'zh' ? '遗物与战术核心' : 'Relics & Cores'}</span>
-            <span style="font-size:12px;color:#94a3b8;">${relicEntries.length}</span>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-            ${relicChips || `<div style="font-size:13px;color:#64748b;">-</div>`}
-          </div>
-
+          <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${relics.length}</span></div>
+          <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r, lang)).join('') || `<span class="rl-row-desc">—</span>`}</div>
           <div class="rl-orange-bar"></div>
-          <div class="rl-dossier-sec-title" style="color:#cbd5e1;">
-            <span>${lang === 'zh' ? '节点图例' : 'NODE LEGEND'}</span>
-          </div>
-          <div class="rl-grid-2" style="gap:6px;">${legendHtml}</div>
+          <div class="rl-legend">${legend}</div>
         `;
 
-        hydrateNativeSpriteIcons(root);
-
         requestAnimationFrame(() => {
-          vp.scrollTop = Math.max(0, scrollTargetY - 150);
+          vp.scrollTop = Math.max(0, scrollTargetY - vp.clientHeight + 60);
         });
       };
 
@@ -613,99 +546,39 @@ export function openSectorMapOverlay(
   );
 }
 
-function renderLoadoutInspector(
-  container: HTMLElement,
-  run: RunState,
-  lang: Lang,
-  twoPlayers: boolean
-): void {
-  const players = twoPlayers ? ([run.players['1'], run.players['2']] as const) : ([run.players['1']] as const);
+function renderLoadoutInspector(container: HTMLElement, run: RunState, lang: Lang, twoPlayers: boolean): void {
+  const zh = lang === 'zh';
+  const players = twoPlayers ? [run.players['1'], run.players['2']] : [run.players['1']];
 
-  const blocks = players.map((b) => {
-    const c = getChassisDef(b.chassisId);
-    const renderModList = (title: string, mods: typeof b.normalMods, maxSlots: number) => {
-      const items = mods
-        .map((m) => {
-          const def = getWeaponModDef(m.id);
-          if (!def) return '';
-          const col = RARITY_COLORS[def.rarity];
-          return `
-            <div class="rl-card static-card" style="border-color:${col.border};padding:10px;">
-              <div class="rl-card-top">
-                <div class="rl-icon-well" style="width:38px;height:38px;border-color:${col.border};">${spriteImgTag('Cookie', WEAPON_MOD_COOKIE_ICON[def.id] ?? 2, 26)}</div>
-                <div class="rl-card-title" style="color:${m.upgraded ? '#fde047' : col.text};font-size:14px;">
-                  ${resolveLocalizedText(def.name, lang)}${m.upgraded ? ' +' : ''}
-                </div>
-              </div>
-              <div class="rl-card-desc" style="font-size:12.5px;">${resolveLocalizedText(m.upgraded ? def.descLv2 : def.descLv1, lang)}</div>
-            </div>
-          `;
-        })
-        .join('');
-      const empties = Array.from({ length: Math.max(0, maxSlots - mods.length) })
-        .map(() => `<div class="rl-empty-slot">+ ${lang === 'zh' ? '空模组槽' : 'Empty Slot'}</div>`)
-        .join('');
-      return `
-        <div style="margin-bottom:12px;">
-          <div style="font-size:14px;font-weight:800;color:#fde047;margin-bottom:7px;">${title} (${mods.length}/${maxSlots})</div>
-          <div class="rl-grid-3">${items}${empties}</div>
-        </div>
-      `;
-    };
-
-    const relicHtml = Object.entries(b.relics)
-      .filter(([, s]) => s > 0)
-      .map(([id, stacks]) => {
-        const def = getRelicDef(id);
-        if (!def) return '';
-        const col = RARITY_COLORS[def.rarity];
-        return `
-          <div class="rl-card static-card" style="border-color:${col.border};padding:10px;">
-            <div class="rl-card-top">
-              <div class="rl-icon-well" style="width:38px;height:38px;border-color:${col.border};">${spriteImgTag('Cookie', def.cookieIcon ?? 3, 26)}</div>
-              <div class="rl-card-title" style="color:${col.text};font-size:14px;">
-                ${resolveLocalizedText(def.name, lang)}${stacks > 1 ? ` ×${stacks}` : ''}
-              </div>
-            </div>
-            <div class="rl-card-desc" style="font-size:12.5px;">${resolveLocalizedText(def.description, lang)}</div>
+  container.innerHTML = players
+    .map((b) => {
+      const c = getChassisDef(b.chassisId);
+      const gun = getMainGunDef(b.mainGun);
+      const relics = Object.keys(b.relics).map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+      const weaponRow = (iconHtml: string, name: string, slot: string, desc: string) => `
+        <div class="rl-row r-weapon">
+          ${iconHtml}
+          <div class="rl-row-text">
+            <span class="rl-row-name" style="color:#fde047">${name} <span style="color:#b3a57a;font-size:9px">${slot}</span></span>
+            <span class="rl-row-desc">${desc}</span>
           </div>
-        `;
-      })
-      .join('');
-
-    return `
-      <div style="margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-          ${spriteImgTag('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 32)}
-          <span class="rl-jade-title" style="font-size:16px;">P${b.playerNum} · ${resolveLocalizedText(c.name, lang)}</span>
+        </div>`;
+      return `
+        <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+          ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0, 1)}
+          <span class="rl-jade-title">P${b.playerNum} · ${resolveLocalizedText(c.name, lang)}</span>
+          <span class="rl-stat" style="margin-left:auto;"><span class="rl-stat-lbl">${zh ? '船体' : 'HULL'}</span>${pips(b.hull, b.maxHull, 'hull')}</span>
+          ${b.maxShield > 0 ? `<span class="rl-stat"><span class="rl-stat-lbl">${zh ? '护盾' : 'SH'}</span>${pips(b.maxShield, b.maxShield, 'shield')}</span>` : ''}
         </div>
-        ${renderModList(lang === 'zh' ? '主炮模组槽（常规主炮）' : 'Normal Cannon Mod Slots', b.normalMods, b.normalSlotsMax)}
-        ${renderModList(
-          lang === 'zh'
-            ? `特武模组槽（${getLocalizedWeaponName(b.specialWeapon, lang)}）`
-            : `Special Mod Slots (${getLocalizedWeaponName(b.specialWeapon, lang)})`,
-          b.specialMods,
-          b.specialSlotsMax
-        )}
-        <div style="font-size:14px;font-weight:800;color:#7dd3fc;margin-bottom:7px;">
-          ${lang === 'zh' ? '已持有遗物与核心芯片' : 'Relics & Aux Cores'} (${Object.keys(b.relics).length})
+        <div class="rl-row-list" style="margin-bottom:4px;">
+          ${weaponRow(glyph(`gun_${b.mainGun}`, 1), mainGunLabel(b, lang), zh ? '主炮' : 'MAIN', resolveLocalizedText(gun.levels[b.mainLevel - 1], lang))}
+          ${weaponRow(glyph(weaponGlyphKey(b.subWeapon), 1), subWeaponLabel(b, lang), zh ? '副武器' : 'SUB', resolveLocalizedText(getSubWeaponLevelText(b.subWeapon, b.subLevel), lang))}
         </div>
-        <div class="rl-grid-3">${relicHtml || `<div class="rl-empty-slot">${lang === 'zh' ? '暂无遗物' : 'None'}</div>`}</div>
-      </div>
-    `;
-  });
-
-  const flagHtml = run.flagModules
-    .map((id) => {
-      const fm = FLAG_MODULE_MAP[id];
-      return fm
-        ? `<span class="rl-pill" style="color:#fde047;font-size:13px;">${spriteImgTag('Flag', 0, 20)} ${resolveLocalizedText(fm.name, lang)}</span>`
-        : '';
+        <div class="rl-orange-bar"></div>
+        <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${relics.length}</span></div>
+        <div class="rl-row-list">${relics.map((r) => relicRowHtml(r, lang)).join('') || `<div class="rl-empty-slot">${zh ? '暂无遗物' : 'NONE'}</div>`}</div>
+      `;
     })
-    .join('');
-
-  container.innerHTML = `
-    ${blocks.join('<div class="rl-orange-bar"></div>')}
-    ${flagHtml ? `<div class="rl-orange-bar"></div><div style="font-size:14px;font-weight:800;color:#fbbf24;margin:8px 0 6px;">${lang === 'zh' ? '基地防御模块' : 'Base Defense Modules'}</div><div style="display:flex;flex-wrap:wrap;gap:8px;">${flagHtml}</div>` : ''}
-  `;
+    .join('<div class="rl-orange-bar" style="margin:8px 0;"></div>');
 }
+

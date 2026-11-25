@@ -80,17 +80,8 @@ export function generateRoguelikeStageForNode(
     }
   }
 
-  // Bounty Ledger relic increases Red tank density
-  if (hasRelic(p1, 'bounty_ledger')) {
-    for (let i = 0; i < 24; i += 2) {
-      const convert = Math.ceil(counts[i] * 0.45);
-      counts[i] -= convert;
-      counts[i + 1] += convert;
-    }
-  }
-
   // Cursed Blood Debt / Protocol concurrency modifiers
-  if (hasRelic(p1, 'cursed_blood_gold')) {
+  if (hasRelic(p1, 'cursed_blood_gold') || hasRelic(run.players['2'], 'cursed_blood_gold')) {
     stage.enemyAppearMax = Math.min(14, stage.enemyAppearMax + 2);
   }
   if (run.protocol >= 6) stage.enemyAppearMax = Math.min(14, stage.enemyAppearMax + 1);

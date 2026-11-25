@@ -4,194 +4,163 @@ import type { Lang } from '../../../../i18n';
 import type { Renderer } from '../../../../render/renderer';
 import { resolveLocalizedText } from '../../../modHost';
 import { BOSS_SPECS } from '../content/affixes';
-import { getChassisDef } from '../content/chassis';
-import { getRelicDef } from '../content/relics';
+import { RL_GLYPH, SUB_WEAPON_GLYPH } from './iconAtlas';
 import { findSectorNode } from '../core/runDirector';
-import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS } from './visualRegistry';
+import { NODE_VISUALS } from './visualRegistry';
+import {
+  COIN_PALETTE,
+  COIN_ROWS,
+  GOLD,
+  SHIELD_PIP_EMPTY,
+  SHIELD_PIP_PALETTE,
+  SHIELD_PIP_ROWS,
+  dither,
+  gauge,
+  label,
+  pattern,
+  rect,
+} from './pixelDraw';
 import type { PlayerBuildState, RunState } from '../types';
 
-const UI_FONT = '"Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif';
-const MONO_FONT = '"Cascadia Mono", Consolas, monospace';
-
-function drawGoldFrameCard(
-  ctx: CanvasRenderingContext2D,
-  renderer: Renderer,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  radius = 8,
-  borderColor?: string
-): void {
-  ctx.save();
-  renderer.drawRoundedRect(x, y, w, h, radius);
-  const bg = ctx.createLinearGradient(x, y, x, y + h);
-  bg.addColorStop(0, 'rgba(18, 23, 35, 0.86)');
-  bg.addColorStop(1, 'rgba(10, 14, 22, 0.90)');
-  ctx.fillStyle = bg;
-  ctx.fill();
-
-  if (borderColor) {
-    ctx.strokeStyle = borderColor;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-  } else {
-    const gold = ctx.createLinearGradient(x, y, x + w, y + h);
-    gold.addColorStop(0, 'rgba(254, 240, 138, 0.78)');
-    gold.addColorStop(0.5, 'rgba(212, 154, 42, 0.62)');
-    gold.addColorStop(1, 'rgba(245, 208, 97, 0.78)');
-    ctx.strokeStyle = gold;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
+/** Native Text.png armor capsules exactly like vanilla: 16 = full (2 Hull), 17 = half (1 Hull); missing Hull dimmed. */
+function drawHullAndShield(ctx: CanvasRenderingContext2D, renderer: Renderer, b: PlayerBuildState, x: number, y: number, blink: boolean): number {
+  const hull = Math.max(0, b.hull);
+  const caps = Math.ceil(b.maxHull / 2);
+  for (let i = 0; i < caps; i++) {
+    const cap = Math.min(2, b.maxHull - i * 2);
+    const have = Math.max(0, Math.min(cap, hull - i * 2));
+    const cx = x + i * 12;
+    if (have < cap) {
+      ctx.save();
+      ctx.globalAlpha *= 0.25;
+      renderer.drawSprite('Text', cap === 2 ? 16 : 17, cx, y);
+      ctx.restore();
+    }
+    if (have > 0) {
+      ctx.save();
+      if (hull <= 1 && blink) ctx.globalAlpha *= 0.4;
+      renderer.drawSprite('Text', have === 2 ? 16 : 17, cx, y);
+      ctx.restore();
+    }
   }
+  let sx = x + caps * 12 + (b.maxShield > 0 ? 2 : 0);
+  for (let i = 0; i < b.maxShield; i++) {
+    pattern(ctx, SHIELD_PIP_ROWS, i < b.shield ? SHIELD_PIP_PALETTE : SHIELD_PIP_EMPTY, sx, y + 8);
+    sx += 6;
+  }
+  return sx;
+}
+
+/** Bottom-corner player deck mirroring the vanilla HUD rows (y 418 / 446). */
+function renderPlayerDeck(engine: GameEngine, ctx: CanvasRenderingContext2D, renderer: Renderer, b: PlayerBuildState, baseX: number, lang: Lang): void {
+  const profile = engine.players[b.playerNum - 1];
+  const alive = profile.joined && profile.lives > 0;
+  const blink = (engine.tickCount >> 3) & 1 ? true : false;
+
+  ctx.save();
+  ctx.globalAlpha = alive ? 1 : 0.4;
+
+  // Row 1: heart + hull capsules + shield pips, then sub-weapon icon + ammo (Text.png digits)
+  renderer.drawTextIcon(10, baseX, 418);
+  const afterBars = drawHullAndShield(ctx, renderer, b, baseX + 24, 418, blink);
+
+  if (b.subWeapon >= WeaponType.Rapid && b.subWeapon <= WeaponType.Mine) {
+    const ammoW = String(b.specialAmmo).length * 12;
+    const wx = Math.min(Math.max(baseX + 72, afterBars + 4), SCREEN_WIDTH - 26 - ammoW);
+    renderer.drawTextIcon(128 + (b.subWeapon - 1) * 2, wx, 418);
+    renderer.drawBitmapText(String(b.specialAmmo), wx + 24, 418, 'Text', 1);
+  }
+
+  // Row 2: main / sub weapon icons with level gauges (native 0/1/2/MAX wedge glyphs) + aux cores
+  renderer.drawSprite('RlGlyphs', RL_GLYPH[`gun_${b.mainGun}`] ?? 0, baseX, 449);
+  renderer.drawTextIcon(Math.min(3, b.mainLevel) * 2, baseX + 22, 446);
+  renderer.drawSprite('RlGlyphs', RL_GLYPH[SUB_WEAPON_GLYPH[b.subWeapon] ?? 'sub_rapid'] ?? 0, baseX + 48, 449);
+  renderer.drawTextIcon(Math.min(3, b.subLevel) * 2, baseX + 70, 446);
+  let ax = baseX + 98;
+  for (const aux of b.auxCores) {
+    if (aux === AuxItem.None || ax + 24 > SCREEN_WIDTH) continue;
+    renderer.drawTextIcon(18 + (aux - 1) * 2, ax, 446);
+    ax += 24;
+  }
+
+  // Tiny P1/P2 badge above the heart (keeps decks distinguishable in co-op)
+  if (engine.twoPlayerMode || engine.players[1].joined) {
+    label(ctx, `P${b.playerNum}`, baseX, 404, b.playerNum === 1 ? '#fde047' : '#7dd3fc', { size: 9 });
+  }
+  void lang;
   ctx.restore();
 }
 
-function renderPlayerDeck(
-  engine: GameEngine,
-  ctx: CanvasRenderingContext2D,
-  renderer: Renderer,
-  b: PlayerBuildState,
-  x: number,
-  y: number,
-  lang: Lang
-): void {
-  const w = 236;
-  const h = 54;
-  const chassis = getChassisDef(b.chassisId);
-  const profile = engine.players[b.playerNum - 1];
-  const alive = profile.joined && profile.lives > 0;
+const CAPTION_FONT = '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif';
+const STAR_ROWS = ['...X...', '..XYX..', 'XXYYYXX', '.XYYYX.', '.XYXYX.', 'XYX.XYX', 'X.....X'] as const;
+const RELIC_STEP = 23;
+const MAX_RELICS_SHOWN = 6;
 
-  ctx.save();
-  ctx.globalAlpha = alive ? 0.95 : 0.42;
-  drawGoldFrameCard(ctx, renderer, x, y, w, h, 8);
-
-  // Left: Real Tank.png Chassis Sprite (28x28) + P1/P2 tag
-  const spriteCol = CHASSIS_TANK_SPRITE_COL[b.chassisId] ?? 0;
-  ctx.save();
-  ctx.imageSmoothingEnabled = false;
-  renderer.drawSprite('Tank', spriteCol, x + 7, y + 7, 28, 28);
-  ctx.restore();
-
-  ctx.font = `800 9.5px ${MONO_FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = chassis.accentColor;
-  ctx.fillText(`P${b.playerNum}`, x + 21, y + 44);
-
-  // Center-Left: Spacious Armor Bar (13px), Shield Bar (12px) & Labeled Overdrive Bar (10px)
-  const barX = x + 40;
-  const barW = 100;
-
-  // Armor row (y + 6, h = 13)
-  const armorPct = Math.max(0, Math.min(1, b.armor / Math.max(1, b.maxArmor)));
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-  ctx.fillRect(barX, y + 6, barW, 13);
-  ctx.fillStyle = armorPct > 0.45 ? '#22c55e' : armorPct > 0.22 ? '#f59e0b' : '#ef4444';
-  ctx.fillRect(barX + 1, y + 7, Math.round((barW - 2) * armorPct), 11);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(barX + 0.5, y + 6.5, barW - 1, 12);
-
-  ctx.save();
-  ctx.font = `800 10px ${UI_FONT}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-  ctx.shadowBlur = 2;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(lang === 'zh' ? '甲' : 'HP', barX + 4, y + 13);
-  ctx.font = `800 10px ${MONO_FONT}`;
-  ctx.textAlign = 'right';
-  ctx.fillText(`${Math.max(0, b.armor)}/${b.maxArmor}`, barX + barW - 4, y + 13);
-  ctx.restore();
-
-  // Shield row (y + 22, h = 12)
-  const shieldPct = b.maxShield > 0 ? Math.max(0, Math.min(1, b.shield / b.maxShield)) : 0;
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-  ctx.fillRect(barX, y + 22, barW, 12);
-  if (shieldPct > 0) {
-    ctx.fillStyle = '#0ea5e9';
-    ctx.fillRect(barX + 1, y + 23, Math.round((barW - 2) * shieldPct), 10);
+/** One player's relics as 22px glyphs, anchored to their HUD column */
+function renderRelicStrip(ctx: CanvasRenderingContext2D, renderer: Renderer, b: PlayerBuildState, x: number, y: number, align: 'left' | 'right'): void {
+  const ids = Object.keys(b.relics);
+  if (ids.length === 0) return;
+  const shown = ids.slice(0, MAX_RELICS_SHOWN);
+  const w = shown.length * RELIC_STEP;
+  const x0 = align === 'left' ? x : x - w;
+  shown.forEach((rid, i) => renderer.drawSprite('RlGlyphs', RL_GLYPH[rid] ?? 0, x0 + i * RELIC_STEP, y));
+  if (ids.length > MAX_RELICS_SHOWN) {
+    const more = `+${ids.length - MAX_RELICS_SHOWN}`;
+    if (align === 'left') label(ctx, more, x0 + w + 1, y + 6, GOLD.pale, { size: 9 });
+    else label(ctx, more, x0 - 3, y + 6, GOLD.pale, { size: 9, align: 'right' });
   }
-  ctx.strokeStyle = 'rgba(125, 211, 252, 0.25)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(barX + 0.5, y + 22.5, barW - 1, 11);
+}
 
-  ctx.save();
-  ctx.font = `800 10px ${UI_FONT}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-  ctx.shadowBlur = 2;
-  ctx.fillStyle = '#e0f2fe';
-  ctx.fillText(lang === 'zh' ? '盾' : 'SH', barX + 4, y + 28.5);
-  ctx.font = `800 10px ${MONO_FONT}`;
-  ctx.textAlign = 'right';
-  ctx.fillText(`${b.shield}/${b.maxShield}`, barX + barW - 4, y + 28.5);
-  ctx.restore();
+function renderCombo(renderer: Renderer, engine: GameEngine, idx: 0 | 1, x: number, y: number, align: CanvasTextAlign, zh: boolean): void {
+  const combos = engine.players[idx].combos;
+  if (combos < 2) return;
+  renderer.drawArcadeText(zh ? `${combos} 连杀` : `${combos} Combo`, x, y, 'Text2', 1, align);
+}
 
-  // Overdrive gauge strip (y + 37, h = 10) with metallic track + subtle label
-  const odPct = Math.max(0, Math.min(1, b.overdrivePct / 100));
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-  ctx.fillRect(barX, y + 37, barW, 10);
-  if (odPct > 0) {
-    const odGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-    odGrad.addColorStop(0, '#f97316');
-    odGrad.addColorStop(1, odPct >= 1 ? '#f43f5e' : '#facc15');
-    ctx.fillStyle = odGrad;
-    ctx.fillRect(barX + 1, y + 38, Math.round((barW - 2) * odPct), 8);
-  }
-  ctx.strokeStyle = odPct >= 1 ? 'rgba(251, 146, 60, 0.85)' : 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(barX + 0.5, y + 37.5, barW - 1, 9);
+/** Segmented boss bar framed with the StageScore bevel; one pip-row per boss for the twins. */
+function renderBossBar(engine: GameEngine, ctx: CanvasRenderingContext2D, renderer: Renderer, run: RunState, lang: Lang): void {
+  const spec = BOSS_SPECS[run.bosses[0].bossId];
+  const w = 240;
+  const x = Math.floor((SCREEN_WIDTH - w) / 2);
+  const name = resolveLocalizedText(spec.name, lang);
+  const enraged = run.bosses.some((bm) => bm.enraged);
 
-  ctx.font = `700 8.5px ${MONO_FONT}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = odPct >= 1 ? '#fff7ed' : '#94a3b8';
-  ctx.fillText(lang === 'zh' ? '狂热' : 'OD', barX + 4, y + 42.5);
-  ctx.textAlign = 'right';
-  ctx.fillText(`${Math.round(b.overdrivePct)}%`, barX + barW - 4, y + 42.5);
+  // Dithered backing plate keeps the bar readable over any terrain
+  const plateH = 20 + run.bosses.length * 11 + (run.bosses[0].generators?.some((g) => g.alive) ? 12 : 0);
+  dither(ctx, x - 6, 3, w + 12, plateH, 'rgba(0,0,0,0.9)');
+  rect(ctx, x - 6, 3 + plateH, w + 12, 1, GOLD.mid);
 
-  // Right side of deck: Native Special Weapon Sprite + Ammo + Stacked Aux Core Icons
-  const rightX = x + 148;
-  const hasAux = b.auxCores.length > 0;
-  const weaponY = hasAux ? y + 6 : y + 16;
-  if (b.specialWeapon >= WeaponType.Rapid && b.specialWeapon <= WeaponType.Mine) {
-    const wIcon = 128 + (b.specialWeapon - 1) * 2;
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    renderer.drawSprite('Text', wIcon, rightX, weaponY, 12, 21);
-    renderer.drawSprite('Text', wIcon + 1, rightX + 12, weaponY, 12, 21);
-    ctx.restore();
+  // Name plate
+  label(ctx, name, SCREEN_WIDTH / 2, 6, enraged && (engine.tickCount >> 2) & 1 ? '#ffffff' : spec.accentColor, { size: 11, align: 'center', weight: 900 });
 
-    ctx.font = `800 14px ${MONO_FONT}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = b.specialAmmo > 0 ? '#fde047' : '#64748b';
-    ctx.fillText(String(b.specialAmmo), rightX + 28, weaponY + 11);
+  let y = 22;
+  for (const bm of run.bosses) {
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    const hp = Math.max(0, tank?.armor ?? 0);
+    const pct = hp / Math.max(1, bm.maxHp);
+    gauge(ctx, x, y, w, 6, pct, bm.enraged ? '#f43f5e' : spec.accentColor, {
+      segments: 10,
+      highlight: 'rgba(255,255,255,0.55)',
+    });
+    // Phase notch at enrage threshold (50%)
+    rect(ctx, x + Math.round(w / 2), y - 2, 1, 10, GOLD.pale);
+    y += 11;
   }
 
-  // Stacked Aux Cores mini icons (up to 4 native icons from Text.png!)
-  for (let i = 0; i < b.auxCores.length && i < 4; i++) {
-    const aux = b.auxCores[i];
-    if (aux === AuxItem.None) continue;
-    const auxIdx = 18 + (aux - 1) * 2;
-    const ax = rightX + i * 20;
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    renderer.drawSprite('Text', auxIdx, ax, y + 31, 9, 16);
-    renderer.drawSprite('Text', auxIdx + 1, ax + 9, y + 31, 9, 16);
-    ctx.restore();
+  // Act 3 pylons remaining
+  const gens = run.bosses[0].generators;
+  if (gens) {
+    const alive = gens.filter((g) => g.alive).length;
+    if (alive > 0) {
+      label(ctx, lang === 'zh' ? `能量塔 ×${alive}` : `PYLONS ×${alive}`, SCREEN_WIDTH / 2, y + 1, '#7dd3fc', { size: 9, align: 'center' });
+    }
   }
-
-  ctx.restore();
+  void renderer;
 }
 
 /**
- * Full custom Roguelike HUD (replaces vanilla HUD completely via `beforeRenderHud` cancel!).
- * Zero duplication between top and bottom corners, native StageScore gold-bevel styling & sprites.
+ * Iron Protocol HUD (replaces the vanilla HUD via `beforeRenderHud` cancel) — same corner layout
+ * and native Text.png glyphs as Tank.exe, with no translucent "web cards".
  */
 export function renderRoguelikeHud(
   engine: GameEngine,
@@ -206,156 +175,59 @@ export function renderRoguelikeHud(
   const node = findSectorNode(run.sectorMap, run.currentNodeId);
   const nodeVis = node ? NODE_VISUALS[node.type] : NODE_VISUALS.skirmish;
   const floorNum = (node?.floor ?? 0) + 1;
+  const zh = lang === 'zh';
 
   ctx.save();
+  ctx.imageSmoothingEnabled = false;
 
-  // ---------- 1. TOP-LEFT: Sector Location, Gold & Protocol Pill (No duplicate HP/Shield!) ----------
-  drawGoldFrameCard(ctx, renderer, 8, 7, 198, 28, 7);
-  ctx.font = `700 11px ${UI_FONT}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fde047';
-  const sectorLabel =
-    lang === 'zh'
-      ? `第${run.act}幕 F${floorNum}·${nodeVis.labelZh}`
-      : `ACT${run.act} F${floorNum}·${nodeVis.labelEn}`;
-  ctx.fillText(sectorLabel, 15, 21.5);
+  // ---------- TOP-LEFT: shared gold & sector caption (+ perfect-battle star; shared by both players) ----------
+  pattern(ctx, COIN_ROWS, COIN_PALETTE, 12, 18, 1);
+  renderer.drawBitmapText(String(run.gold), 24, 10, 'Text', 1);
+  const caption = zh ? `第${run.act}战区 · ${floorNum}层 · ${nodeVis.labelZh}` : `ACT ${run.act}-${floorNum} ${nodeVis.labelEn.toUpperCase()}`;
+  label(ctx, caption, 12, 36, nodeVis.color, { size: 10 });
+  if (run.battlePerfect) {
+    ctx.save();
+    ctx.font = `700 10px ${CAPTION_FONT}`;
+    const sx = 12 + Math.ceil(ctx.measureText(caption).width) + 6;
+    ctx.restore();
+    pattern(ctx, STAR_ROWS, { X: GOLD.dark, Y: GOLD.pale }, sx, 38);
+    label(ctx, zh ? '完美' : 'PERFECT', sx + 9, 36, GOLD.pale, { size: 10 });
+  }
 
-  ctx.font = `800 11.5px ${MONO_FONT}`;
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#fbbf24';
-  ctx.fillText(`${run.gold}G`, 199, 21.5);
-
-  // ---------- 2. TOP-CENTER: Boss Health Bar / Survival Timer / Enemy Counter ----------
+  // ---------- TOP-CENTER: boss bar / survival timer / enemy count ----------
   if (run.bosses.length > 0) {
-    let totalHp = 0;
-    let totalMax = 0;
-    const bossSpec = BOSS_SPECS[run.bosses[0].bossId];
-    for (const bm of run.bosses) {
-      totalMax += bm.maxHp;
-      const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
-      if (tank) totalHp += Math.max(0, tank.armor);
-    }
-    const barW = 246;
-    const bx = Math.floor((SCREEN_WIDTH - barW) / 2);
-    drawGoldFrameCard(ctx, renderer, bx - 6, 6, barW + 12, 30, 7, bossSpec.accentColor);
-
-    ctx.font = `800 10.5px ${UI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = bossSpec.accentColor;
-    ctx.fillText(
-      `${resolveLocalizedText(bossSpec.name, lang)}  ${totalHp}/${totalMax}`,
-      SCREEN_WIDTH / 2,
-      15
-    );
-
-    const pct = Math.max(0, Math.min(1, totalHp / Math.max(1, totalMax)));
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.fillRect(bx, 23, barW, 8);
-    ctx.fillStyle = bossSpec.accentColor;
-    ctx.fillRect(bx + 1, 24, Math.round((barW - 2) * pct), 6);
+    renderBossBar(engine, ctx, renderer, run, lang);
   } else if (run.battleNodeType === 'blitz' && run.battleSurvivalTargetMs > 0) {
-    const remSec = Math.max(0, (run.battleSurvivalTargetMs - run.battleSurvivalElapsedMs) / 1000);
+    const rem = Math.max(0, Math.ceil((run.battleSurvivalTargetMs - run.battleSurvivalElapsedMs) / 1000));
     const pct = Math.min(1, run.battleSurvivalElapsedMs / Math.max(1, run.battleSurvivalTargetMs));
-    const bw = 200;
-    const bx = Math.floor((SCREEN_WIDTH - bw) / 2);
-    drawGoldFrameCard(ctx, renderer, bx - 6, 6, bw + 12, 28, 7, '#38bdf8');
-    ctx.font = `800 11px ${UI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#7dd3fc';
-    ctx.fillText(
-      lang === 'zh' ? `⏱ 突围倒计时 ${remSec.toFixed(1)}s` : `⏱ SURVIVE ${remSec.toFixed(1)}s`,
-      SCREEN_WIDTH / 2,
-      16
-    );
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-    ctx.fillRect(bx, 25, bw, 5);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(bx + 1, 26, Math.round((bw - 2) * pct), 3);
+    const txt = String(rem).padStart(2, '0');
+    renderer.drawBitmapText(txt, SCREEN_WIDTH / 2 - txt.length * 6, 6, 'Text', 1);
+    gauge(ctx, SCREEN_WIDTH / 2 - 60, 34, 120, 3, 1 - pct, '#38bdf8', { highlight: '#e0f7ff' });
   } else {
     const aliveEnemies = engine.tanks.filter((t) => !t.isPlayer && !t.dead).length;
     const totalLeft = engine.enemiesRemainingToSpawn + aliveEnemies;
-    const bw = 116;
-    const bx = Math.floor((SCREEN_WIDTH - bw) / 2);
-    drawGoldFrameCard(ctx, renderer, bx, 7, bw, 26, 7);
-    ctx.font = `800 11.5px ${UI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(
-      lang === 'zh' ? `剩余敌军 ${String(totalLeft).padStart(2, '0')}` : `ENEMIES ${String(totalLeft).padStart(2, '0')}`,
-      SCREEN_WIDTH / 2,
-      20.5
-    );
+    const enemyStr = zh ? `敌军 ${String(totalLeft).padStart(2, '0')}` : `Enemy ${String(totalLeft).padStart(2, '0')}`;
+    renderer.drawArcadeText(enemyStr, SCREEN_WIDTH / 2, 10, 'Text2', 1, 'center');
   }
 
-  // Global freeze banners (Hold Enemy / Hold Player)
+  // Freeze banners (native Text2 style)
   if (engine.holdEnemyMs > 0) {
-    const text =
-      lang === 'zh'
-        ? `电磁冻结敌军 ${(engine.holdEnemyMs / 1000).toFixed(1)}s`
-        : `EMP FREEZE ${(engine.holdEnemyMs / 1000).toFixed(1)}s`;
-    renderer.drawArcadeText(text, SCREEN_WIDTH / 2, 40, 'Text2', 1, 'center');
+    renderer.drawArcadeText(zh ? `敌军冻结 ${(engine.holdEnemyMs / 1000).toFixed(1)}` : `HOLD ${(engine.holdEnemyMs / 1000).toFixed(1)}`, SCREEN_WIDTH / 2, 50, 'Text2', 1, 'center');
   } else if (engine.holdPlayerMs > 0) {
-    const text =
-      lang === 'zh'
-        ? `系统干扰 ${(engine.holdPlayerMs / 1000).toFixed(1)}s`
-        : `JAMMED ${(engine.holdPlayerMs / 1000).toFixed(1)}s`;
-    renderer.drawArcadeText(text, SCREEN_WIDTH / 2, 40, 'Text2', 1, 'center');
+    renderer.drawArcadeText(zh ? `系统干扰 ${(engine.holdPlayerMs / 1000).toFixed(1)}` : `JAMMED ${(engine.holdPlayerMs / 1000).toFixed(1)}`, SCREEN_WIDTH / 2, 50, 'Text2', 1, 'center');
   }
 
-  // ---------- 3. TOP-RIGHT: Active Combo & Collected Relic Cookie Icons ----------
-  const relicIds = Object.keys(p1.relics).filter((id) => (p1.relics[id] ?? 0) > 0);
-  if (relicIds.length > 0) {
-    const shown = relicIds.slice(0, 6);
-    const extra = relicIds.length - shown.length;
-    const rw = shown.length * 20 + (extra > 0 ? 28 : 10);
-    const rx = SCREEN_WIDTH - rw - 8;
-    drawGoldFrameCard(ctx, renderer, rx, 7, rw, 26, 7);
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    shown.forEach((rid, idx) => {
-      const def = getRelicDef(rid);
-      const iconIdx = def?.cookieIcon ?? 3;
-      renderer.drawSprite('Cookie', iconIdx, rx + 5 + idx * 20, 11, 18, 18);
-    });
-    ctx.restore();
-    if (extra > 0) {
-      ctx.font = `700 10px ${MONO_FONT}`;
-      ctx.textAlign = 'right';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#fde047';
-      ctx.fillText(`+${extra}`, rx + rw - 5, 20.5);
-    }
-  }
-
-  const p1Profile = engine.players[0];
-  if (p1Profile.combos >= 2) {
-    const comboText = lang === 'zh' ? `${p1Profile.combos} 连杀!` : `${p1Profile.combos} COMBO!`;
-    renderer.drawArcadeText(comboText, SCREEN_WIDTH - 12, 38, 'Text2', 1, 'right');
-  }
-
-  // ---------- 4. BOTTOM-LEFT: Dedicated P1 Tank Status Deck ----------
-  renderPlayerDeck(engine, ctx, renderer, p1, 8, 420, lang);
-
-  // ---------- 5. BOTTOM-RIGHT: Dedicated P2 Deck (in 2P) OR Compact Mod-Slot Badge (in 1P) ----------
-  if (engine.twoPlayerMode || engine.players[1].joined) {
-    renderPlayerDeck(engine, ctx, renderer, run.players['2'], SCREEN_WIDTH - 244, 420, lang);
-  } else {
-    const mw = 152;
-    const mx = SCREEN_WIDTH - mw - 8;
-    drawGoldFrameCard(ctx, renderer, mx, 446, mw, 28, 7);
-    ctx.font = `700 11px ${UI_FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#e2e8f0';
-    const modTxt =
-      lang === 'zh'
-        ? `主炮 ${p1.normalMods.length}/${p1.normalSlotsMax} · 特武 ${p1.specialMods.length}/${p1.specialSlotsMax}`
-        : `NRM ${p1.normalMods.length}/${p1.normalSlotsMax} · SPC ${p1.specialMods.length}/${p1.specialSlotsMax}`;
-    ctx.fillText(modTxt, mx + mw / 2, 460.5);
+  // ---------- PLAYER COLUMNS (vanilla layout: P1 left, P2 right) ----------
+  // Top: relic strip + combo under each player's column; bottom: status deck.
+  const twoP = engine.twoPlayerMode || engine.players[1].joined;
+  renderRelicStrip(ctx, renderer, p1, 12, 50, 'left');
+  renderCombo(renderer, engine, 0, 12, 74, 'left', zh);
+  renderPlayerDeck(engine, ctx, renderer, p1, 12, lang);
+  if (twoP) {
+    const p2 = run.players['2'];
+    renderRelicStrip(ctx, renderer, p2, SCREEN_WIDTH - 12, 8, 'right');
+    renderCombo(renderer, engine, 1, SCREEN_WIDTH - 12, 32, 'right', zh);
+    renderPlayerDeck(engine, ctx, renderer, p2, 506, lang);
   }
 
   ctx.restore();

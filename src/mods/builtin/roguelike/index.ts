@@ -1,6 +1,7 @@
-import { AuxItem, CookieType, WeaponType } from '../../../data/constants';
+import { AuxItem, WeaponType } from '../../../data/constants';
 import type { ModApi, ModPlugin } from '../../modHost';
 import { FIELD_EVENTS } from './content/events';
+import { getMainGunProfile } from './content/weapons';
 import { advanceToNextAct, findSectorNode, generateSectorMap } from './core/runDirector';
 import { computeEffectiveBuildStats } from './core/statPipeline';
 import { renderRoguelikeHud } from './render/hudOverlay';
@@ -9,12 +10,17 @@ import {
   createFreshRunState,
   createPlayerBuildFromChassis,
   getPlayerBuild,
+  anyPlayerHasRelic,
   getRunState,
-  hasInstalledMod,
   hasRelic,
-  isModUpgraded,
+  removeRelicFromBuild,
 } from './state';
 import {
+  HULL_HIT_INVULN_MS,
+  PLAYER_MAX_DAMAGE_PER_HIT,
+  BOSS_MAX_DAMAGE_PER_HIT,
+  SHIELD_ABSORB_INVULN_MS,
+  SHIELD_BREAK_INVULN_MS,
   applyPostBattleRecovery,
   handleAfterBulletSpawn,
   handleBulletHitWall,
@@ -28,6 +34,8 @@ import {
   generateDraftOptions,
   generateShopStock,
   handleRoguelikeCookiePickup,
+  rollRoguelikeDrop,
+  SHOP_PRICES,
 } from './systems/lootSystem';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { ROGUELIKE_MOD_ID, RunState, SectorNode } from './types';
@@ -50,11 +58,11 @@ export const ironProtocolMod: ModPlugin = {
   manifest: {
     id: ROGUELIKE_MOD_ID,
     name: { en: 'Iron Protocol (Roguelike)', zh: '铁血轮回 (大型肉鸽模式)' },
-    version: '1.0.0',
+    version: '2.0.0',
     author: 'Official Built-in',
     description: {
-      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 5 tank chassis, upgradable weapon mod slots, 30+ relics, stackable Aux cores, elite affixes, field events & multi-phase Act Bosses.',
-      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、5 款坦克底盘、可锻造武器模组槽、30+ 遗物与可叠加四大核心、精英词缀、奇遇事件与多阶段战区首领。',
+      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 5 tank chassis, swappable main & sub weapons (Lv1-3), 30+ one-line relics, persistent Hull, elite affixes, field events & multi-phase Act Bosses.',
+      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、5 款坦克底盘、可换装可升级的主炮与副武器、30+ 简明遗物、跨关持续的船体、精英词缀、奇遇事件与多阶段战区首领。',
     },
     source: 'builtin',
   },
@@ -100,7 +108,7 @@ export const ironProtocolMod: ModPlugin = {
 
       if (node.type === 'shop') {
         run.phase = 'shop';
-        run.shopRerollCost = 35;
+        run.shopRerollCost = SHOP_PRICES.rerollBase;
         run.activeShop = generateShopStock(run, engine.rng);
         if (isInteractiveDom()) {
           openShopOverlay(api, run, () => completeNonCombatNode(run, node));
@@ -162,11 +170,11 @@ export const ironProtocolMod: ModPlugin = {
         return;
       }
 
-      const bonusRerolls = run.players['1'].relics['tactical_blueprint'] ?? 0;
+      const rerollsFor = (pn: 1 | 2) => (wasBoss ? 0 : hasRelic(getPlayerBuild(run, pn), 'tactical_blueprint') ? 1 : 0);
       run.phase = wasBoss ? 'boss_reward' : 'reward_draft';
       run.draftIsBoss = wasBoss;
-      run.draftRerollsLeft = wasBoss ? 0 : 1 + bonusRerolls;
-      run.activeDraft = generateDraftOptions(run, wasBoss, wasElite, engine.rng);
+      run.draftRerollsLeft = rerollsFor(1);
+      run.activeDraft = generateDraftOptions(run, wasBoss, wasElite, engine.rng, 1);
 
       const finishDraft = () => {
         if (wasBoss) {
@@ -182,8 +190,8 @@ export const ironProtocolMod: ModPlugin = {
           () => {
             if (engine.twoPlayerMode) {
               // In 2P local co-op, P2 gets their own draft pick immediately after P1!
-              run.activeDraft = generateDraftOptions(run, wasBoss, wasElite, engine.rng);
-              run.draftRerollsLeft = wasBoss ? 0 : 1 + (run.players['2'].relics['tactical_blueprint'] ?? 0);
+              run.activeDraft = generateDraftOptions(run, wasBoss, wasElite, engine.rng, 2);
+              run.draftRerollsLeft = rerollsFor(2);
               openDraftOverlay(api, run, finishDraft, 2);
             } else {
               finishDraft();
@@ -322,7 +330,7 @@ export const ironProtocolMod: ModPlugin = {
         const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
         const stats = computeEffectiveBuildStats(run, b, engine, ctx.tank);
         ctx.maxSpeed = Math.trunc(ctx.maxSpeed * stats.maxSpeedMult);
-        ctx.accel = Math.trunc(ctx.accel * stats.accelMult);
+        ctx.accel = Math.trunc(ctx.accel * stats.maxSpeedMult);
       } else {
         if (run.protocol >= 7) {
           ctx.maxSpeed = Math.trunc(ctx.maxSpeed * 1.1);
@@ -335,7 +343,7 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 10. Weapon Fire Stats (Cooldown, Bullet Life, Velocity, Slots, Free-Shot Chance)
+    // 10. Weapon Fire Stats (main-gun profile, cooldown, damage/pierce, shell speed)
     api.on('computeFireStats', (ctx) => {
       if (!ctx.tank.isPlayer) return;
       const run = getRunState(engine);
@@ -347,13 +355,11 @@ export const ironProtocolMod: ModPlugin = {
       ctx.bulletLife = Math.max(1, ctx.bulletLife + stats.bulletLifeBonus);
       ctx.bulletSpeed = Math.trunc(ctx.bulletSpeed * stats.bulletSpeedMult);
       ctx.bulletMaxSpeed = Math.trunc(ctx.bulletMaxSpeed * stats.bulletSpeedMult);
-      ctx.maxSlots += stats.maxSlotsBonus;
-
-      if (ctx.weapon !== WeaponType.Normal && hasInstalledMod(b, 'overclock_mag')) {
-        const freePct = isModUpgraded(b, 'overclock_mag') ? 45 : 25;
-        if (engine.rng.random(100) < freePct) {
-          ctx.consumeAmmo = false;
-        }
+      // Bullet slots are an engine detail: give multi-shot main guns room for their extra shells
+      if (ctx.weapon === WeaponType.Normal) {
+        ctx.maxSlots += (getMainGunProfile(b.mainGun, b.mainLevel).shells - 1) * 16;
+      } else if (ctx.weapon === WeaponType.Rapid && b.subLevel >= 3) {
+        ctx.maxSlots += 16;
       }
     });
 
@@ -364,7 +370,7 @@ export const ironProtocolMod: ModPlugin = {
       handleAfterBulletSpawn(engine, run, ctx.tank, ctx.bullet.id, ctx.weapon);
     });
 
-    // 12. Ricochet Rifling on Wall Hit
+    // 12. Ricochet main cannon on Wall Hit
     api.on('onBulletHitWall', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
@@ -373,7 +379,7 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 13. Incendiary / Forged HE / Cluster / Napalm on Bullet Kill
+    // 13. Impact effects (Incendiary Tip, Lv3 sub-weapon impacts)
     api.on('onBulletKill', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
@@ -389,19 +395,18 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 15. Damage Pipeline (Crits, Dodge, Fire Immunity, Energy Shield, No Hit-Downgrade!)
+    // 15. Damage Pipeline (fire immunity, Shield, Hull, integer bonus damage, boss cap)
     api.on('beforeTankDamage', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
 
       if (ctx.tank.isPlayer) {
         const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
-        const stats = computeEffectiveBuildStats(run, b, engine, ctx.tank);
 
-        // Remove vanilla hit-downgrade / aux-strip punishment in Roguelike mode!
+        // Remove vanilla hit-downgrade / aux-strip punishment in Roguelike mode
         ctx.skipGroundSideEffects = true;
 
-        // Fire immunity for Pyromancer / Thermal Insulation (updateFires sets fireDmgCooldownMs to 1500 or 750 right before damageTank)
+        // Fire immunity (updateFires sets fireDmgCooldownMs to 1500 or 750 right before damageTank)
         if (
           (b.chassisId === 'pyromancer' || hasRelic(b, 'asbestos_plating')) &&
           ctx.damage === 1 &&
@@ -411,144 +416,71 @@ export const ironProtocolMod: ModPlugin = {
           return;
         }
 
-        // Dodge roll
-        if (stats.dodgeChancePct > 0 && engine.rng.random(100) < stats.dodgeChancePct) {
+        ctx.damage = Math.min(PLAYER_MAX_DAMAGE_PER_HIT, ctx.damage);
+        b.shieldRegenTimerMs = 0;
+
+        // Shield absorbs whole hits first
+        if (b.shield > 0) {
+          b.shield -= 1;
           ctx.cancel = true;
-          ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, 400);
-          engine.spawnFloatingText('DODGE!', ctx.tank.x, ctx.tank.y - 10, 'Text2', {
+          engine.playSfx('HitTank2');
+          ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, b.shield === 0 ? SHIELD_BREAK_INVULN_MS : SHIELD_ABSORB_INVULN_MS);
+          if (b.shield === 0) {
+            if (hasRelic(b, 'shield_discharge')) {
+              engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 3000);
+              engine.spawnFloatingText('EMP BURST!', ctx.tank.x - 10, ctx.tank.y - 14, 'Text2', {
+                kind: 'localized',
+                en: 'EMP BURST!',
+                zh: '电磁震荡!',
+              });
+            }
+          }
+          engine.spawnFloatingText('SHIELD', ctx.tank.x, ctx.tank.y - 10, 'Text2', {
             kind: 'localized',
-            en: 'DODGE!',
-            zh: '闪避!',
+            en: 'SHIELD',
+            zh: '护盾格挡',
           });
           return;
         }
 
-        // Energy Shield absorbs damage before Armor!
-        if (b.shield > 0) {
-          const absorbed = Math.min(b.shield, ctx.damage);
-          b.shield -= absorbed;
-          ctx.damage -= absorbed;
-
-          // Bastion Aegis Counterfire
-          if (b.chassisId === 'bastion' && b.shieldCounterCdMs <= 0) {
-            b.shieldCounterCdMs = 1500;
-            engine.spawnBullet({
-              weapon: WeaponType.Armor,
-              dir: ctx.tank.dir,
-              team: ctx.tank.team,
-              ownerId: ctx.tank.id,
-              x: ctx.tank.x + 8,
-              y: ctx.tank.y + 8,
-              life: 4,
-              speed: 10500,
-              maxSpeed: 10500,
-            });
-            engine.playSfx('S_Armor');
-          }
-
-          // Thorn Aegis Matrix: fire 2 rapid retaliation shots forward on shield absorb
-          if (hasRelic(b, 'thorn_aegis')) {
-            for (const sp of [-1, 1]) {
-              engine.spawnBullet({
-                weapon: WeaponType.Rapid,
-                dir: ctx.tank.dir,
-                team: ctx.tank.team,
-                ownerId: ctx.tank.id,
-                x: ctx.tank.x + 8,
-                y: ctx.tank.y + 8,
-                perpSpread: sp,
-                speed: 10000,
-              });
-            }
-          }
-
-          // EMP Shield Capacitor on shield break
-          if (b.shield === 0 && hasRelic(b, 'shield_discharge')) {
-            engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 4000);
-            engine.spawnExplosion(ctx.tank.x + 16, ctx.tank.y + 16, ctx.tank.team, ctx.tank.id, 2);
-            engine.spawnFloatingText('EMP BURST!', ctx.tank.x - 10, ctx.tank.y - 14, 'Text2', {
-              kind: 'localized',
-              en: 'EMP BURST!',
-              zh: '电磁震荡!',
-            });
-          }
-
-          if (ctx.damage <= 0) {
-            ctx.cancel = true;
-            ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, 650);
-            engine.playSfx('HitTank2');
-            engine.spawnFloatingText('SHIELD', ctx.tank.x, ctx.tank.y - 10, 'Text2', {
-              kind: 'localized',
-              en: 'SHIELD',
-              zh: '护盾格挡',
-            });
-            return;
-          }
-        }
-
-        // Brief i-frames after armor hit
-        ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, 650);
+        run.battlePerfect = false;
+        ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
         return;
       }
 
-      // Enemy taking damage from Player: apply damage mults & Critical Hits!
+      // Enemy taking damage from a Player
       if (ctx.attackerTeam === 1 || ctx.attackerTeam === 2) {
         const b = getPlayerBuild(run, ctx.attackerTeam);
-        const attackerTank = engine.tanks.find((t) => t.id === ctx.attackerId && !t.dead);
-        const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
-
-        let dmg = Math.max(1, Math.round((ctx.damage + stats.damageFlat) * stats.damageMult));
-
-        // Crit check (+ Stabilized Bipod guaranteed crit)
-        const staticGuaranteed = hasRelic(b, 'static_sniper') && b.stillTimerMs >= 600;
-        const isCrit = staticGuaranteed || engine.rng.random(100) < stats.critChancePct;
-        if (isCrit) {
-          dmg = Math.max(dmg + 1, Math.round(dmg * stats.critDamageMult));
-          if (staticGuaranteed) b.stillTimerMs = 0;
-          engine.spawnFloatingText(`CRIT ${dmg}!`, ctx.tank.x, ctx.tank.y - 12, 'Text2', {
-            kind: 'localized',
-            en: `CRIT ${dmg}!`,
-            zh: `暴击 ${dmg}!`,
-          });
-
-          // Quantum Trigger: crit refunds +1 special ammo
-          if (hasRelic(b, 'epic_crit_overload') && attackerTank) {
-            attackerTank.specialAmmo += 1;
-            b.specialAmmo = attackerTank.specialAmmo;
-          }
+        let dmg = ctx.damage;
+        if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
+          dmg += 2;
+          b.stillTimerMs = 0;
         }
-
-        // Armored Elite resists unboosted 1-dmg frontal chip slightly
-        const elite = run.elites.find((e) => e.tankId === ctx.tank.id);
-        if (elite?.affixes.includes('armored') && !isCrit && dmg > 1) {
-          dmg = Math.max(1, dmg - 1);
+        if (run.bosses.some((bm) => bm.tankId === ctx.tank.id)) {
+          dmg = Math.min(BOSS_MAX_DAMAGE_PER_HIT, dmg);
         }
-
-        ctx.damage = dmg;
-        run.stats.damageDealt += dmg;
+        ctx.damage = Math.max(1, dmg);
+        run.stats.damageDealt += ctx.damage;
       }
     });
 
-    // 16. Death Defy (Memory of Sea Core)
+    // 16. Memory of Sea: survive one fatal hit per run, then the core shatters
     api.on('onPlayerDeath', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
       const b = getPlayerBuild(run, ctx.profile.playerNum);
-      if (
-        !b.deathDefyUsedThisStage &&
-        (b.auxCores.includes(AuxItem.MemoryOfSea) || hasRelic(b, 'aux_memory_sea'))
-      ) {
-        b.deathDefyUsedThisStage = true;
+      if (hasRelic(b, 'aux_memory_sea')) {
+        removeRelicFromBuild(b, 'aux_memory_sea');
         ctx.tank.dead = false;
         ctx.tank.armor = 1;
-        b.armor = 1;
-        b.shield = b.maxShield;
+        b.hull = 1;
         ctx.tank.invulnMs = 3000;
+        if (ctx.tank.auxItem === AuxItem.MemoryOfSea) ctx.tank.auxItem = b.auxCores[0] ?? AuxItem.None;
         engine.playSfx('UpRest');
-        engine.spawnFloatingText('MEMORY SAVED!', ctx.tank.x - 16, ctx.tank.y - 16, 'Text', {
+        engine.spawnFloatingText('MEMORY SHATTERED!', ctx.tank.x - 16, ctx.tank.y - 16, 'Text', {
           kind: 'localized',
-          en: 'MEMORY SAVED!',
-          zh: '沧海锁血!',
+          en: 'MEMORY SHATTERED!',
+          zh: '沧海记忆碎裂!',
         });
         ctx.cancel = true;
       }
@@ -570,13 +502,14 @@ export const ironProtocolMod: ModPlugin = {
         return;
       }
       run.flagHp = Math.max(0, run.flagHp - 1);
+      run.battlePerfect = false;
       engine.playSfx('ExploseShort1');
-      if (run.flagModules.includes('flag_auto_iron') && !run.flagAutoGuardUsed) {
+      if (!run.flagAutoGuardUsed && anyPlayerHasRelic(engine, run, 'flag_auto_iron')) {
         run.flagAutoGuardUsed = true;
         engine.guardFlag(false);
       }
       if (run.flagHp > 0) {
-        ctx.flag.invulnMs = 2500;
+        ctx.flag.invulnMs = 1500;
         engine.spawnFloatingText(`BASE HP ${run.flagHp}/${run.flagMaxHp}`, ctx.flag.x - 18, ctx.flag.y - 14, 'Text2', {
           kind: 'localized',
           en: `BASE HP ${run.flagHp}/${run.flagMaxHp}`,
@@ -599,7 +532,6 @@ export const ironProtocolMod: ModPlugin = {
       }
 
       if (run.battleNodeType === 'blitz' && run.battleSurvivalElapsedMs >= run.battleSurvivalTargetMs) {
-        // Clear remaining enemies with celebratory FX!
         for (const e of engine.tanks) {
           if (!e.isPlayer && !e.dead) {
             e.dead = true;
@@ -618,20 +550,12 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 20. Reworked Battlefield Tactical Cookies (with fair enemy stealing!)
+    // 20. Battlefield drops: gold, ammo and short tactical tools (never Hull)
     api.on('beforeEnemyDrop', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      // Bias drops toward tactical items & gold caches rather than vanilla stat upgrades
-      const r = engine.rng.random(100);
-      if (r < 28) ctx.cookieType = CookieType.Score1000;
-      else if (r < 48) ctx.cookieType = CookieType.ArmorUp;
-      else if (r < 64) ctx.cookieType = CookieType.Caisson;
-      else if (r < 76) ctx.cookieType = CookieType.Helmet;
-      else if (r < 86) ctx.cookieType = CookieType.HoldEnemy;
-      else if (r < 94) ctx.cookieType = CookieType.FlagGuard;
-      else ctx.cookieType = CookieType.Bomb;
-      ctx.lifeMs = 22000;
+      ctx.cookieType = rollRoguelikeDrop(engine.rng);
+      ctx.lifeMs = 15000;
     });
 
     api.on('beforeCookiePickup', (ctx) => {

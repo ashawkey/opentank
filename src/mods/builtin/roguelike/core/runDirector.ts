@@ -204,12 +204,12 @@ export function advanceToNextAct(run: RunState, rng: DelphiRng): void {
   run.sectorMap = generateSectorMap(run.act, run.protocol, rng);
   run.currentNodeId = null;
   run.lastCompletedNodeId = null;
-  // Cross-act partial rest: heal 35% armor & 3 Flag HP
+  // Cross-act rest: Hull fully restored (the only free full heal in a run); base +1
   for (const key of ['1', '2'] as const) {
     const b = run.players[key];
-    b.armor = Math.min(b.maxArmor, b.armor + Math.max(2, Math.round(b.maxArmor * 0.35)));
+    b.hull = b.maxHull;
     b.shield = b.maxShield;
   }
-  run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 3);
+  run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
   run.phase = 'sector_map';
 }

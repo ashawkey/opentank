@@ -3,22 +3,18 @@ import type { LocalizedText } from '../../modHost';
 
 export const ROGUELIKE_MOD_ID = 'builtin-roguelike-iron-protocol';
 export const STORAGE_ROGUELIKE_META = 'tank1d22_roguelike_meta_v1';
+/** Bump to invalidate in-progress runs from older saves */
+export const RUN_STATE_VERSION = 2;
 
-export type Rarity = 'common' | 'rare' | 'epic' | 'boss' | 'cursed';
-
-export type SynergyTag =
-  | 'fire'
-  | 'mine'
-  | 'rapid'
-  | 'ap'
-  | 'explose'
-  | 'shield'
-  | 'economy'
-  | 'flag'
-  | 'mobility'
-  | 'normal';
+export type Rarity = 'common' | 'rare' | 'boss' | 'cursed';
 
 export type ChassisId = 'vanguard' | 'bastion' | 'pyromancer' | 'sapper' | 'amphibian';
+
+/** Main cannon attack type (always fires WeaponType.Normal shells, with different firing patterns) */
+export type MainGunId = 'standard' | 'twin' | 'ricochet' | 'tungsten';
+
+/** The two upgradable weapon slots */
+export type WeaponSlot = 'main' | 'sub';
 
 export interface ChassisDef {
   id: ChassisId;
@@ -30,79 +26,36 @@ export interface ChassisDef {
   accentColor: string;
   visualKey: string;
   unlockRequirement?: LocalizedText;
-  baseArmor: number;
+  baseHull: number;
   baseShield: number;
   speedBonusPct: number;
-  fireCooldownPct: number;
-  startingWeapon: WeaponType;
-  startingAmmoBonusPct: number;
-  startingAux: readonly AuxItem[];
+  startingMain: MainGunId;
+  startingSub: WeaponType;
   startingRelics: readonly string[];
-  startingNormalMods: readonly string[];
-  startingSpecialMods: readonly string[];
 }
 
-export type WeaponModSlotKind = 'normal' | 'special';
-
+/** Integer-only stat modifiers (no crits, no dodge, no % damage) */
 export interface StatModifiers {
   maxSpeedPct?: number;
-  accelPct?: number;
   fireCooldownPct?: number;
-  maxArmorFlat?: number;
+  maxHullFlat?: number;
   maxShieldFlat?: number;
-  critChancePct?: number;
-  critDamagePct?: number;
-  dodgeChancePct?: number;
   bulletLifeFlat?: number;
   bulletSpeedPct?: number;
-  maxSlotsFlat?: number;
   goldMultPct?: number;
   ammoRegenFlat?: number;
-  damageFlat?: number;
-  damageMultPct?: number;
   magnetRadiusFlat?: number;
-}
-
-export interface WeaponModDef {
-  id: string;
-  slot: WeaponModSlotKind;
-  rarity: Rarity;
-  tags: readonly SynergyTag[];
-  /** Optional weapon restriction for special mods (omit = applies to all special weapons) */
-  weaponFilter?: readonly WeaponType[];
-  name: LocalizedText;
-  descLv1: LocalizedText;
-  descLv2: LocalizedText;
-  visualKey: string;
-  modifiersLv1?: StatModifiers;
-  modifiersLv2?: StatModifiers;
-}
-
-export interface InstalledWeaponMod {
-  id: string;
-  upgraded: boolean;
 }
 
 export interface RelicDef {
   id: string;
   rarity: Rarity;
-  tags: readonly SynergyTag[];
   name: LocalizedText;
+  /** One sentence: at most one condition and one effect */
   description: LocalizedText;
   visualKey: string;
-  /** Optional Cookie.png index (0..24) used as crisp icon fallback */
-  cookieIcon?: number;
-  maxStacks?: number;
   grantsAux?: AuxItem;
   modifiers?: StatModifiers;
-}
-
-export interface FlagModuleDef {
-  id: string;
-  name: LocalizedText;
-  description: LocalizedText;
-  cost: number;
-  visualKey: string;
 }
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
@@ -132,41 +85,41 @@ export interface SectorMap {
 export interface PlayerBuildState {
   playerNum: 1 | 2;
   chassisId: ChassisId;
-  maxArmor: number;
-  armor: number;
+  /** Hull persists across battles and is the run's key resource (only fully restored between Acts) */
+  maxHull: number;
+  hull: number;
+  /** Permanent max-hull changes from events / protocol (not derived from chassis or relics) */
+  hullMaxBonus: number;
+  /** Shield refills at battle start; regenerates in battle ONLY with the Aegis Dynamo relic */
   maxShield: number;
   shield: number;
   shieldRegenTimerMs: number;
-  normalSlotsMax: number;
-  specialSlotsMax: number;
-  normalMods: InstalledWeaponMod[];
-  specialMods: InstalledWeaponMod[];
-  relics: Record<string, number>; // relicId -> stacks
-  auxCores: AuxItem[];            // stacked AuxItem capabilities
-  specialWeapon: WeaponType;
+  mainGun: MainGunId;
+  mainLevel: number; // 1..3
+  subWeapon: WeaponType;
+  subLevel: number; // 1..3 (also drives vanilla powerLvl)
   specialAmmo: number;
-  overdrivePct: number;           // 0..100
-  deathDefyUsedThisStage: boolean;
-  stillTimerMs: number;           // for static sniper relics
-  distMovedPx: number;            // for sapper passive auto-mine
-  shieldCounterCdMs: number;
-  impactBlastCdMs: number;
+  relics: Record<string, number>; // relicId -> 1 (relics never stack)
+  auxCores: AuxItem[];
+  stillTimerMs: number;
+  distMovedPx: number;
 }
+
+export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
 
 export interface ShopStockItem {
   uid: string;
-  kind: 'relic' | 'weapon_mod' | 'flag_module' | 'repair' | 'weapon_switch';
+  kind: OfferKind | 'repair_hull' | 'repair_base';
+  /** relic id | 'main' / 'sub' for upgrade | MainGunId | String(WeaponType) */
   refId: string;
   price: number;
   sold: boolean;
-  weaponType?: WeaponType;
 }
 
 export interface DraftOption {
   uid: string;
-  kind: 'relic' | 'weapon_mod' | 'weapon_switch' | 'gold_pack';
+  kind: OfferKind | 'gold_pack';
   refId: string;
-  weaponType?: WeaponType;
   goldAmount?: number;
 }
 
@@ -220,6 +173,7 @@ export interface BossRuntimeMeta {
   moveCdMs: number;
   desiredDir: number;
   enraged: boolean;
+  summonCdMs: number;
   /** Act 3 shield generator tile coords (4 generators) */
   generators?: { tx: number; ty: number; hp: number; maxHp: number; alive: boolean }[];
   ringShrinkStage?: number;
@@ -256,9 +210,7 @@ export interface RunState extends Record<string, unknown> {
   gold: number;
   flagHp: number;
   flagMaxHp: number;
-  flagModules: string[];
   flagTurretCdMs: number;
-  flagRepairCdMs: number;
   flagAutoGuardUsed: boolean;
   sectorMap: SectorMap | null;
   currentNodeId: string | null;
@@ -277,6 +229,8 @@ export interface RunState extends Record<string, unknown> {
   battleSurvivalTargetMs: number;
   battleSurvivalElapsedMs: number;
   battleBossId: BossId | null;
+  /** True until the player's hull or the base takes damage this battle */
+  battlePerfect: boolean;
   coins: ScrapCoin[];
   nextLocalId: number;
   elites: EliteRuntimeMeta[];
@@ -312,6 +266,5 @@ export interface RoguelikeMetaProfile {
   maxProtocolUnlocked: number;
   unlockedChassis: ChassisId[];
   discoveredRelics: string[];
-  discoveredMods: string[];
   blackBoxPoints: number;
 }

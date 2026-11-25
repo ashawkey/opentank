@@ -2,45 +2,60 @@ import { AuxItem, CookieType, WEAPONS, WeaponType } from '../../../../data/const
 import type { TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { DelphiRng } from '../../../../engine/rng';
-import { FLAG_MODULES, RELICS, getRelicDef } from '../content/relics';
-import { WEAPON_MODS, getWeaponModDef } from '../content/weaponMods';
+import type { LocalizedText } from '../../../modHost';
+import { RELICS, getRelicDef } from '../content/relics';
+import {
+  MAIN_GUNS,
+  SUB_WEAPONS,
+  getMainGunDef,
+  getSubWeaponLevelText,
+} from '../content/weapons';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
-  getInstalledMod,
+  canUpgradeWeapon,
   getPlayerBuild,
+  getWeaponLevel,
   grantRelicToBuild,
   hasRelic,
-  installWeaponMod,
+  maxAmmoFor,
+  repairHull,
+  switchMainGun,
+  switchSubWeapon,
   syncBuildCapacities,
+  upgradeWeapon,
 } from '../state';
 import type {
   DraftOption,
+  MainGunId,
+  OfferKind,
   PlayerBuildState,
   Rarity,
   RelicDef,
   RunState,
   ShopStockItem,
-  SynergyTag,
-  WeaponModDef,
+  WeaponSlot,
 } from '../types';
 
-function collectBuildTags(build: PlayerBuildState): Set<SynergyTag> {
-  const tags = new Set<SynergyTag>();
-  for (const rid of Object.keys(build.relics)) {
-    const r = getRelicDef(rid);
-    if (r) r.tags.forEach((t) => tags.add(t));
-  }
-  for (const m of [...build.normalMods, ...build.specialMods]) {
-    const def = getWeaponModDef(m.id);
-    if (def) def.tags.forEach((t) => tags.add(t));
-  }
-  if (build.specialWeapon === WeaponType.Rapid) tags.add('rapid');
-  if (build.specialWeapon === WeaponType.Fire) tags.add('fire');
-  if (build.specialWeapon === WeaponType.Armor) tags.add('ap');
-  if (build.specialWeapon === WeaponType.Explose) tags.add('explose');
-  if (build.specialWeapon === WeaponType.Mine) tags.add('mine');
-  return tags;
-}
+const WEAPON_NAMES: Readonly<Record<number, LocalizedText>> = {
+  [WeaponType.Rapid]: { en: 'Rapid Gun', zh: '连发炮' },
+  [WeaponType.Fire]: { en: 'Fire Gun', zh: '火焰弹' },
+  [WeaponType.Armor]: { en: 'AP Gun', zh: '穿甲炮' },
+  [WeaponType.Explose]: { en: 'Explose Gun', zh: '爆破弹' },
+  [WeaponType.Mine]: { en: 'Mine', zh: '战术地雷' },
+};
+
+export const SHOP_PRICES = {
+  common: 140,
+  rare: 200,
+  upgrade: 160,
+  swap: 100,
+  repairHull: 80,
+  repairBase: 70,
+  rerollBase: 40,
+  rerollStep: 20,
+} as const;
+export const SHOP_REPAIR_HULL_AMOUNT = 2;
+export const DRAFT_SKIP_GOLD = 15;
 
 function pickWeighted<T>(items: T[], weights: number[], rng: DelphiRng): T {
   let total = 0;
@@ -53,210 +68,211 @@ function pickWeighted<T>(items: T[], weights: number[], rng: DelphiRng): T {
   return items[items.length - 1];
 }
 
-export function getEligibleRelics(
-  build: PlayerBuildState,
-  rarities: readonly Rarity[]
-): RelicDef[] {
-  return RELICS.filter((r) => {
-    if (!rarities.includes(r.rarity)) return false;
-    const stacks = build.relics[r.id] ?? 0;
-    if (r.maxStacks !== undefined && stacks >= r.maxStacks) return false;
-    return true;
-  });
+function nameOf(text: LocalizedText, lang: 'en' | 'zh'): string {
+  return typeof text === 'string' ? text : text[lang];
 }
 
-export function getEligibleWeaponMods(build: PlayerBuildState): WeaponModDef[] {
-  return WEAPON_MODS.filter((m) => {
-    const inst = getInstalledMod(build, m.id);
-    if (inst?.upgraded) return false; // Already maxed
-    if (m.weaponFilter && !m.weaponFilter.includes(build.specialWeapon)) return false;
-    return true;
-  });
+export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Rarity[]): RelicDef[] {
+  return RELICS.filter((r) => rarities.includes(r.rarity) && !hasRelic(build, r.id));
 }
 
+function pickRelic(build: PlayerBuildState, rarities: readonly Rarity[], exclude: Set<string>, rng: DelphiRng): RelicDef | null {
+  const pool = getEligibleRelics(build, rarities).filter((r) => !exclude.has(r.id));
+  if (pool.length === 0) return null;
+  const weights = pool.map((r) => (r.rarity === 'common' ? 70 : r.rarity === 'rare' ? 30 : 20));
+  const pick = pickWeighted(pool, weights, rng);
+  exclude.add(pick.id);
+  return pick;
+}
+
+function pickUpgradeSlot(build: PlayerBuildState, rng: DelphiRng): WeaponSlot | null {
+  const slots = (['main', 'sub'] as const).filter((s) => canUpgradeWeapon(build, s));
+  if (slots.length === 0) return null;
+  return slots[rng.random(slots.length)];
+}
+
+function pickSwap(build: PlayerBuildState, rng: DelphiRng): { kind: OfferKind; refId: string } {
+  if (rng.random(2) === 0) {
+    const guns = MAIN_GUNS.filter((g) => g.id !== build.mainGun);
+    return { kind: 'main_swap', refId: guns[rng.random(guns.length)].id };
+  }
+  const subs = SUB_WEAPONS.filter((w) => w !== build.subWeapon);
+  return { kind: 'sub_swap', refId: String(subs[rng.random(subs.length)]) };
+}
+
+/**
+ * Post-battle reward (pick 1 of 3):
+ * - Boss: 3 Boss relics.
+ * - Elite: 1 weapon upgrade + 2 Rare relics.
+ * - Normal: 1 weapon refit (swap) + 2 relics (Common-weighted); a perfect battle guarantees 1 Rare.
+ */
 export function generateDraftOptions(
   run: RunState,
   isBoss: boolean,
   isElite: boolean,
-  rng: DelphiRng
+  rng: DelphiRng,
+  playerNum: 1 | 2 = 1
 ): DraftOption[] {
-  const build = run.players['1'];
-  const buildTags = collectBuildTags(build);
+  const build = getPlayerBuild(run, playerNum);
   const options: DraftOption[] = [];
-  const usedIds = new Set<string>();
+  const used = new Set<string>();
+  const uid = () => `draft_${run.nextLocalId++}`;
+  const pushRelic = (rarities: readonly Rarity[]) => {
+    const r = pickRelic(build, rarities, used, rng) ?? pickRelic(build, ['common', 'rare'], used, rng);
+    if (r) options.push({ uid: uid(), kind: 'relic', refId: r.id });
+    else options.push({ uid: uid(), kind: 'gold_pack', refId: 'gold_pack', goldAmount: 40 });
+  };
 
   if (isBoss) {
-    // Boss reward: 3 Boss/Epic Relics
-    const pool = getEligibleRelics(build, ['boss', 'epic']);
-    for (let i = 0; i < 3 && pool.length > 0; i++) {
-      const avail = pool.filter((r) => !usedIds.has(r.id));
-      if (avail.length === 0) break;
-      const weights = avail.map((r) => (r.rarity === 'boss' ? 40 : 18));
-      const pick = pickWeighted(avail, weights, rng);
-      usedIds.add(pick.id);
-      options.push({
-        uid: `draft_${run.nextLocalId++}`,
-        kind: 'relic',
-        refId: pick.id,
-      });
-    }
+    for (let i = 0; i < 3; i++) pushRelic(['boss']);
     return options;
   }
 
-  // Standard / Elite reward: mix of Relics + Weapon Mods (+ occasional Special Weapon swap)
-  const relicRarities: Rarity[] = isElite ? ['rare', 'epic'] : ['common', 'rare'];
-  const relicPool = getEligibleRelics(build, relicRarities);
-  const modPool = getEligibleWeaponMods(build);
-
-  for (let i = 0; i < 3; i++) {
-    // Slot 0 prefers Weapon Mod, Slot 1 prefers Relic (guaranteed Rare+ on Elite), Slot 2 mixed
-    const wantMod =
-      (i === 0 && modPool.length > 0) ||
-      (i === 2 && !isElite && rng.random(100) < 48 && modPool.length > 0);
-
-    if (wantMod) {
-      const availMods = modPool.filter((m) => !usedIds.has(`mod:${m.id}`));
-      if (availMods.length > 0) {
-        const weights = availMods.map((m) => {
-          const tagBonus = m.tags.some((t) => buildTags.has(t)) ? 14 : 0;
-          return 12 + tagBonus;
-        });
-        const pick = pickWeighted(availMods, weights, rng);
-        usedIds.add(`mod:${pick.id}`);
-        options.push({
-          uid: `draft_${run.nextLocalId++}`,
-          kind: 'weapon_mod',
-          refId: pick.id,
-        });
-        continue;
-      }
-    }
-
-    const availRelics = relicPool.filter((r) => !usedIds.has(`rel:${r.id}`));
-    if (availRelics.length > 0) {
-      const weights = availRelics.map((r) => {
-        const tagBonus = r.tags.some((t) => buildTags.has(t)) ? 12 : 0;
-        const rarW = r.rarity === 'epic' ? 8 : r.rarity === 'rare' ? 14 : 20;
-        return rarW + tagBonus;
-      });
-      const pick = pickWeighted(availRelics, weights, rng);
-      usedIds.add(`rel:${pick.id}`);
-      options.push({
-        uid: `draft_${run.nextLocalId++}`,
-        kind: 'relic',
-        refId: pick.id,
-      });
-    } else {
-      options.push({
-        uid: `draft_${run.nextLocalId++}`,
-        kind: 'gold_pack',
-        refId: 'gold_pack',
-        goldAmount: isElite ? 90 : 55,
-      });
-    }
+  if (isElite) {
+    const slot = pickUpgradeSlot(build, rng);
+    if (slot) options.push({ uid: uid(), kind: 'upgrade', refId: slot });
+    else pushRelic(['rare']);
+    pushRelic(['rare']);
+    pushRelic(['rare']);
+    return options;
   }
 
+  const swap = pickSwap(build, rng);
+  options.push({ uid: uid(), ...swap });
+  pushRelic(run.battlePerfect ? ['rare'] : ['common', 'rare']);
+  pushRelic(['common', 'rare']);
   return options;
 }
 
-export function generateShopStock(run: RunState, rng: DelphiRng): ShopStockItem[] {
-  const build = run.players['1'];
-  const priceMult = run.protocol >= 3 ? 1.2 : 1.0;
-  const scalePrice = (base: number) => Math.round((base * priceMult) / 5) * 5;
+export function getShopPriceMult(run: RunState, build: PlayerBuildState): number {
+  return (run.protocol >= 3 ? 1.2 : 1) * (hasRelic(build, 'kinetic_penetrator') ? 1.25 : 1);
+}
+
+export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 2 = 1): ShopStockItem[] {
+  const build = getPlayerBuild(run, playerNum);
+  const mult = getShopPriceMult(run, build);
+  const price = (base: number) => Math.round((base * mult) / 5) * 5;
   const stock: ShopStockItem[] = [];
   const used = new Set<string>();
+  const uid = () => `shop_${run.nextLocalId++}`;
 
-  // 1. 2 Relics
-  const relicPool = getEligibleRelics(build, ['common', 'rare', 'epic']);
-  for (let i = 0; i < 2; i++) {
-    const avail = relicPool.filter((r) => !used.has(r.id));
-    if (avail.length === 0) break;
-    const pick = avail[rng.random(avail.length)];
-    used.add(pick.id);
-    const base = pick.rarity === 'epic' ? 165 : pick.rarity === 'rare' ? 115 : 75;
-    stock.push({
-      uid: `shop_${run.nextLocalId++}`,
-      kind: 'relic',
-      refId: pick.id,
-      price: scalePrice(base),
-      sold: false,
-    });
+  for (let i = 0; i < 3; i++) {
+    const r = pickRelic(build, i === 2 ? ['rare'] : ['common', 'rare'], used, rng);
+    if (!r) break;
+    stock.push({ uid: uid(), kind: 'relic', refId: r.id, price: price(SHOP_PRICES[r.rarity === 'rare' ? 'rare' : 'common']), sold: false });
   }
 
-  // 2. 2 Weapon Mods
-  const modPool = getEligibleWeaponMods(build);
-  for (let i = 0; i < 2; i++) {
-    const avail = modPool.filter((m) => !used.has(m.id));
-    if (avail.length === 0) break;
-    const pick = avail[rng.random(avail.length)];
-    used.add(pick.id);
-    const base = pick.rarity === 'epic' ? 150 : pick.rarity === 'rare' ? 110 : 80;
-    stock.push({
-      uid: `shop_${run.nextLocalId++}`,
-      kind: 'weapon_mod',
-      refId: pick.id,
-      price: scalePrice(base),
-      sold: false,
-    });
-  }
+  const slot = pickUpgradeSlot(build, rng);
+  if (slot) stock.push({ uid: uid(), kind: 'upgrade', refId: slot, price: price(SHOP_PRICES.upgrade), sold: false });
 
-  // 3. 1 Unowned Flag Fortress Module
-  const unownedFlagMods = FLAG_MODULES.filter((fm) => !run.flagModules.includes(fm.id));
-  if (unownedFlagMods.length > 0) {
-    const fm = unownedFlagMods[rng.random(unownedFlagMods.length)];
-    stock.push({
-      uid: `shop_${run.nextLocalId++}`,
-      kind: 'flag_module',
-      refId: fm.id,
-      price: scalePrice(fm.cost),
-      sold: false,
-    });
-  }
+  const swap = pickSwap(build, rng);
+  stock.push({ uid: uid(), ...swap, price: price(SHOP_PRICES.swap), sold: false });
 
-  // 4. 1 Alternative Special Weapon Refit
-  const altWeapons = [
-    WeaponType.Rapid,
-    WeaponType.Fire,
-    WeaponType.Armor,
-    WeaponType.Explose,
-    WeaponType.Mine,
-  ].filter((w) => w !== build.specialWeapon);
-  const chosenW = altWeapons[rng.random(altWeapons.length)];
-  stock.push({
-    uid: `shop_${run.nextLocalId++}`,
-    kind: 'weapon_switch',
-    refId: `weapon_${chosenW}`,
-    weaponType: chosenW,
-    price: scalePrice(65),
-    sold: false,
-  });
-
-  // 5. Emergency Armor Repair Pack
-  stock.push({
-    uid: `shop_${run.nextLocalId++}`,
-    kind: 'repair',
-    refId: 'repair_pack',
-    price: scalePrice(50),
-    sold: false,
-  });
-
+  stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
+  stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
   return stock;
 }
 
-export function spawnScrapCoin(
-  run: RunState,
-  x: number,
-  y: number,
-  value: number
-): void {
-  run.coins.push({
-    id: run.nextLocalId++,
-    x,
-    y,
-    value,
-    ageMs: 0,
-    lifeMs: 14000,
-  });
+/** Applies a draft / shop offer to the build. Returns false if it cannot be applied. */
+export function applyOffer(run: RunState, build: PlayerBuildState, kind: DraftOption['kind'] | ShopStockItem['kind'], refId: string, goldAmount = 0): boolean {
+  switch (kind) {
+    case 'relic':
+      return grantRelicToBuild(build, refId, true, run);
+    case 'upgrade':
+      return upgradeWeapon(build, refId as WeaponSlot);
+    case 'main_swap':
+      switchMainGun(build, refId as MainGunId);
+      return true;
+    case 'sub_swap':
+      switchSubWeapon(build, Number(refId) as WeaponType);
+      return true;
+    case 'repair_hull':
+      return repairHull(build, SHOP_REPAIR_HULL_AMOUNT) > 0;
+    case 'repair_base':
+      if (run.flagHp >= run.flagMaxHp) return false;
+      run.flagHp += 1;
+      return true;
+    case 'gold_pack':
+      run.gold += goldAmount;
+      run.stats.goldEarned += goldAmount;
+      return true;
+  }
+  return false;
+}
+
+/** Human-readable title + one-line description for any offer */
+export function describeOffer(
+  build: PlayerBuildState,
+  kind: DraftOption['kind'] | ShopStockItem['kind'],
+  refId: string,
+  lang: 'en' | 'zh',
+  goldAmount = 0
+): { title: string; desc: string; tag: string; rarity?: Rarity } {
+  const zh = lang === 'zh';
+  switch (kind) {
+    case 'relic': {
+      const def = getRelicDef(refId);
+      return {
+        title: def ? nameOf(def.name, lang) : refId,
+        desc: def ? nameOf(def.description, lang) : '',
+        tag: zh ? '遗物' : 'RELIC',
+        rarity: def?.rarity,
+      };
+    }
+    case 'upgrade': {
+      const slot = refId as WeaponSlot;
+      const next = getWeaponLevel(build, slot) + 1;
+      const weaponName = slot === 'main' ? nameOf(getMainGunDef(build.mainGun).name, lang) : nameOf(WEAPON_NAMES[build.subWeapon], lang);
+      const lvText =
+        slot === 'main'
+          ? getMainGunDef(build.mainGun).levels[Math.min(2, next - 1)]
+          : getSubWeaponLevelText(build.subWeapon, next);
+      return {
+        title: `${weaponName} → Lv${next}`,
+        desc: nameOf(lvText, lang),
+        tag: zh ? (slot === 'main' ? '主炮升级' : '副武器升级') : slot === 'main' ? 'MAIN UPGRADE' : 'SUB UPGRADE',
+      };
+    }
+    case 'main_swap': {
+      const def = getMainGunDef(refId as MainGunId);
+      return {
+        title: `${nameOf(def.name, lang)} Lv${build.mainLevel}`,
+        desc: nameOf(def.levels[build.mainLevel - 1], lang),
+        tag: zh ? '主炮换装' : 'MAIN REFIT',
+      };
+    }
+    case 'sub_swap': {
+      const w = Number(refId) as WeaponType;
+      return {
+        title: `${nameOf(WEAPON_NAMES[w], lang)} Lv${build.subLevel}`,
+        desc: nameOf(getSubWeaponLevelText(w, build.subLevel), lang),
+        tag: zh ? '副武器换装' : 'SUB REFIT',
+      };
+    }
+    case 'repair_hull':
+      return {
+        title: zh ? '战地维修' : 'Field Repair',
+        desc: zh ? `修复 ${SHOP_REPAIR_HULL_AMOUNT} 点船体。` : `Repair ${SHOP_REPAIR_HULL_AMOUNT} Hull.`,
+        tag: zh ? '维修服务' : 'REPAIR',
+      };
+    case 'repair_base':
+      return {
+        title: zh ? '基地抢修' : 'Base Repair',
+        desc: zh ? '修复 1 点基地耐久。' : 'Repair 1 Base HP.',
+        tag: zh ? '维修服务' : 'REPAIR',
+      };
+    case 'gold_pack':
+      return {
+        title: `+${goldAmount}G`,
+        desc: zh ? '领取一箱废铁金币。' : 'Claim a crate of Scrap Gold.',
+        tag: zh ? '金币' : 'GOLD',
+      };
+  }
+  return { title: refId, desc: '', tag: '' };
+}
+
+export function spawnScrapCoin(run: RunState, x: number, y: number, value: number): void {
+  run.coins.push({ id: run.nextLocalId++, x, y, value, ageMs: 0, lifeMs: 14000 });
 }
 
 export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number): void {
@@ -267,8 +283,6 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
     const coin = run.coins[i];
     coin.ageMs += dt;
     if (coin.ageMs >= coin.lifeMs) {
-      // Auto-collect remaining coins softly if very old? No, let them expire to encourage active movement,
-      // except during stage_out when all remaining coins magnetize to player!
       run.coins.splice(i, 1);
       continue;
     }
@@ -310,9 +324,21 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
   }
 }
 
+/** Battlefield drop table: gold, ammo and short tactical tools — never Hull repairs. */
+export function rollRoguelikeDrop(rng: DelphiRng): CookieType {
+  const r = rng.random(100);
+  if (r < 40) return CookieType.Score500;
+  if (r < 50) return CookieType.Score1000;
+  if (r < 72) return CookieType.Caisson;
+  if (r < 82) return CookieType.HoldEnemy;
+  if (r < 90) return CookieType.Helmet;
+  if (r < 96) return CookieType.FlagGuard;
+  return CookieType.Bomb;
+}
+
 /**
- * Reworked tactical battlefield Cookie handler (both Player AND Enemy stealing!).
- * Preserves enemy cookie-stealing tension while removing unfair enemy Bomb insta-kill.
+ * Battlefield cookie handler (both Player AND Enemy pickups).
+ * Cookies never repair Hull: Hull is the run's key resource.
  */
 export function handleRoguelikeCookiePickup(
   engine: GameEngine,
@@ -325,6 +351,16 @@ export function handleRoguelikeCookiePickup(
   if (tank.isPlayer) {
     const build = getPlayerBuild(run, tank.playerNum as 1 | 2);
     const stats = computeEffectiveBuildStats(run, build, engine, tank);
+    const addGold = (base: number) => {
+      const gained = Math.round(base * stats.goldMult);
+      run.gold += gained;
+      run.stats.goldEarned += gained;
+      return gained;
+    };
+    const addAmmo = (amount: number) => {
+      tank.specialAmmo = Math.min(maxAmmoFor(build.subWeapon), tank.specialAmmo + amount);
+      build.specialAmmo = tank.specialAmmo;
+    };
 
     switch (cookie) {
       case CookieType.Score200:
@@ -332,52 +368,37 @@ export function handleRoguelikeCookiePickup(
       case CookieType.Score1000:
       case CookieType.Score2000: {
         const base =
-          cookie === CookieType.Score2000
-            ? 80
-            : cookie === CookieType.Score1000
-              ? 50
-              : cookie === CookieType.Score500
-                ? 30
-                : 20;
-        const gained = Math.round(base * stats.goldMult);
-        run.gold += gained;
-        run.stats.goldEarned += gained;
-        engine.spawnFloatingText(`+${gained}G`, tank.x, tank.y - 12, 'Text2');
+          cookie === CookieType.Score2000 ? 20 : cookie === CookieType.Score1000 ? 12 : cookie === CookieType.Score500 ? 8 : 5;
+        engine.spawnFloatingText(`+${addGold(base)}G`, tank.x, tank.y - 12, 'Text2');
         break;
       }
       case CookieType.ArmorUp:
       case CookieType.ExtraLife:
       case CookieType.LevelUp: {
+        // Only tops up an existing Shield (no Hull repair)
         if (build.shield < build.maxShield) {
-          build.shield = Math.min(build.maxShield, build.shield + 2);
-          engine.spawnFloatingText('+2 SHIELD', tank.x, tank.y - 12, 'Text2', {
+          build.shield += 1;
+          engine.spawnFloatingText('+1 SHIELD', tank.x, tank.y - 12, 'Text2', {
             kind: 'localized',
-            en: '+2 SHIELD',
-            zh: '+2 护盾',
+            en: '+1 SHIELD',
+            zh: '+1 护盾',
           });
         } else {
-          build.armor = Math.min(build.maxArmor, build.armor + 1);
-          tank.armor = build.armor;
-          engine.spawnFloatingText('+1 ARMOR', tank.x, tank.y - 12, 'Text2', {
-            kind: 'localized',
-            en: '+1 ARMOR',
-            zh: '+1 装甲',
-          });
+          engine.spawnFloatingText(`+${addGold(8)}G`, tank.x, tank.y - 12, 'Text2');
         }
         break;
       }
       case CookieType.Helmet: {
-        tank.invulnMs = Math.max(tank.invulnMs, 7500);
-        build.shield = build.maxShield;
-        engine.spawnFloatingText('AEGIS 7s', tank.x, tank.y - 12, 'Text2', {
+        tank.invulnMs = Math.max(tank.invulnMs, 3000);
+        engine.spawnFloatingText('AEGIS 3s', tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
-          en: 'AEGIS 7s',
-          zh: '无敌护盾 7秒',
+          en: 'AEGIS 3s',
+          zh: '无敌 3秒',
         });
         break;
       }
       case CookieType.HoldEnemy: {
-        engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 10000);
+        engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 5000);
         engine.spawnFloatingText('EMP FREEZE', tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
           en: 'EMP FREEZE',
@@ -386,10 +407,10 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.Bomb: {
-        // Deals heavy 5 damage to all active enemies (respects Boss HP instead of one-shotting Bosses!)
+        // 3 damage to all active enemies (Bosses take it as normal capped damage)
         for (const e of engine.tanks) {
           if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-            engine.damageTank(e, 5, tank.team, tank.id, true);
+            engine.damageTank(e, 3, tank.team, tank.id, true);
           }
         }
         for (const b of engine.bullets) {
@@ -405,70 +426,49 @@ export function handleRoguelikeCookiePickup(
       }
       case CookieType.FlagGuard: {
         if (run.battleNoFlag) {
-          build.shield = build.maxShield;
-          run.gold += 30;
-          engine.spawnFloatingText('FULL SHIELD +30G', tank.x, tank.y - 12, 'Text2', {
-            kind: 'localized',
-            en: 'FULL SHIELD +30G',
-            zh: '满护盾 +30G',
-          });
+          engine.spawnFloatingText(`+${addGold(15)}G`, tank.x, tank.y - 12, 'Text2');
         } else {
           engine.guardFlag(false);
-          run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
           engine.spawnFloatingText('BASE FORTIFY', tank.x, tank.y - 12, 'Text2', {
             kind: 'localized',
             en: 'BASE FORTIFY',
-            zh: '基地加固 +1',
+            zh: '基地加固',
           });
         }
         break;
       }
       case CookieType.MaxSpeedPower:
       case CookieType.MaxCaissonArmor: {
-        build.shield = build.maxShield;
-        build.overdrivePct = 100;
-        const base = WEAPONS[build.specialWeapon].ammoBase;
-        tank.specialAmmo = Math.min(base * 5, tank.specialAmmo + base * 2);
-        build.specialAmmo = tank.specialAmmo;
-        run.gold += 60;
-        run.stats.goldEarned += 60;
-        engine.spawnFloatingText('VAULT CACHE +60G', tank.x - 16, tank.y - 14, 'Text', {
+        addAmmo(WEAPONS[build.subWeapon].ammoBase);
+        const gained = addGold(40);
+        engine.spawnFloatingText(`VAULT CACHE +${gained}G`, tank.x - 16, tank.y - 14, 'Text', {
           kind: 'localized',
-          en: 'VAULT CACHE +60G',
-          zh: '金库秘宝 +60G',
+          en: `VAULT CACHE +${gained}G`,
+          zh: `金库秘宝 +${gained}G`,
         });
         break;
       }
       default: {
-        // Caisson / Weapon / Speed / Power cookies -> Special Ammo + Overdrive + Gold!
-        const base = WEAPONS[build.specialWeapon].ammoBase;
-        const refill = Math.max(4, Math.round(base * 0.45));
-        tank.specialAmmo = Math.min(base * 5, tank.specialAmmo + refill);
-        build.specialAmmo = tank.specialAmmo;
-        build.overdrivePct = Math.min(100, build.overdrivePct + 25);
-        const bonusGold = Math.round(15 * stats.goldMult);
-        run.gold += bonusGold;
-        run.stats.goldEarned += bonusGold;
-        engine.spawnFloatingText(`+AMMO +${bonusGold}G`, tank.x, tank.y - 12, 'Text2', {
+        // Caisson / weapon cookies -> sub-weapon ammo
+        const refill = Math.max(4, Math.round(WEAPONS[build.subWeapon].ammoBase * 0.4));
+        addAmmo(refill);
+        engine.spawnFloatingText(`+${refill} AMMO`, tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
-          en: `+AMMO +${bonusGold}G`,
-          zh: `弹药补给 +${bonusGold}G`,
+          en: `+${refill} AMMO`,
+          zh: `弹药 +${refill}`,
         });
         break;
       }
     }
-    tank.invulnMs = Math.max(tank.invulnMs, 800);
+    tank.invulnMs = Math.max(tank.invulnMs, 300);
     return true;
   }
 
-  // ENEMY STEALING TACTICAL COOKIES (Fair & exciting, no instant-kill Bomb!)
+  // ENEMY PICKUPS (fair but punishing: grab drops before they do!)
   switch (cookie) {
     case CookieType.Bomb:
-      // Enemy frenzy instead of unfair instant-kill
       for (const e of engine.tanks) {
-        if (!e.isPlayer && !e.dead) {
-          e.speedLvl = Math.min(4, e.speedLvl + 1);
-        }
+        if (!e.isPlayer && !e.dead) e.speedLvl = Math.min(4, e.speedLvl + 1);
       }
       engine.spawnFloatingText('ENEMY FRENZY!', tank.x, tank.y - 12, 'Text2', {
         kind: 'localized',
@@ -477,7 +477,6 @@ export function handleRoguelikeCookiePickup(
       });
       break;
     case CookieType.HoldEnemy:
-      // Mild slow on player instead of full 10s freeze
       engine.holdPlayerMs = Math.max(engine.holdPlayerMs, 2500);
       engine.spawnFloatingText('JAMMED 2.5s!', tank.x, tank.y - 12, 'Text2', {
         kind: 'localized',
@@ -507,290 +506,197 @@ export function handleRoguelikeCookiePickup(
   return true;
 }
 
+type Outcome = { en: string; zh: string };
+
 export function resolveFieldEventChoice(
   run: RunState,
   eventId: string,
   choiceId: string,
   rng: DelphiRng
-): { en: string; zh: string } {
+): Outcome {
   const b = run.players['1'];
-
-  const grantRandomRelic = (rarities: readonly Rarity[]) => {
+  const gainGold = (n: number) => {
+    run.gold += n;
+    run.stats.goldEarned += n;
+  };
+  const loseHull = (n: number) => {
+    b.hull = Math.max(1, b.hull - n);
+  };
+  const loseMaxHull = (n: number) => {
+    b.hullMaxBonus -= n;
+    syncBuildCapacities(b);
+  };
+  const relicOutcome = (id: string, extraEn = '', extraZh = ''): Outcome => {
+    if (!grantRelicToBuild(b, id, true, run)) {
+      gainGold(50);
+      return { en: `Already owned — salvaged +50G.${extraEn}`, zh: `已拥有该遗物，拆解获得 +50G。${extraZh}` };
+    }
+    const def = getRelicDef(id)!;
+    return { en: `Gained ${nameOf(def.name, 'en')}!${extraEn}`, zh: `获得遗物【${nameOf(def.name, 'zh')}】！${extraZh}` };
+  };
+  const randomRelic = (rarities: readonly Rarity[], extraEn = '', extraZh = ''): Outcome => {
     const pool = getEligibleRelics(b, rarities);
     if (pool.length === 0) {
-      run.gold += 80;
-      return null;
+      gainGold(50);
+      return { en: `Nothing left to find — +50G.${extraEn}`, zh: `一无所获，折算 +50G。${extraZh}` };
     }
-    const pick = pool[rng.random(pool.length)];
-    grantRelicToBuild(b, pick.id, true, run);
-    return pick;
+    return relicOutcome(pool[rng.random(pool.length)].id, extraEn, extraZh);
   };
+  const upgradeOutcome = (slot: WeaponSlot | null, extraEn = '', extraZh = ''): Outcome => {
+    if (!slot || !upgradeWeapon(b, slot)) {
+      gainGold(60);
+      return { en: `Weapons already maxed — +60G.${extraEn}`, zh: `武器已满级，折算 +60G。${extraZh}` };
+    }
+    const lvl = getWeaponLevel(b, slot);
+    return slot === 'main'
+      ? { en: `Main cannon upgraded to Lv${lvl}!${extraEn}`, zh: `主炮升级至 Lv${lvl}！${extraZh}` }
+      : { en: `Sub-weapon upgraded to Lv${lvl}!${extraEn}`, zh: `副武器升级至 Lv${lvl}！${extraZh}` };
+  };
+  const lowestUpgradeSlot = (): WeaponSlot | null => {
+    const slots = (['main', 'sub'] as const).filter((s) => canUpgradeWeapon(b, s));
+    if (slots.length === 0) return null;
+    return slots.reduce((a, s) => (getWeaponLevel(b, s) < getWeaponLevel(b, a) ? s : a));
+  };
+  const refillAmmo = () => {
+    b.specialAmmo = maxAmmoFor(b.subWeapon);
+  };
+  const pay = (cost: number): boolean => {
+    if (run.gold < cost) return false;
+    run.gold -= cost;
+    return true;
+  };
+  const noGold = (cost: number): Outcome => ({ en: `Not enough Gold (need ${cost}G).`, zh: `金币不足 ${cost}G。` });
 
   switch (`${eventId}:${choiceId}`) {
-    case 'abandoned_foundry:forge_risk': {
-      b.armor = Math.max(1, b.armor - 2);
-      const unupgraded = [
-        ...b.normalMods.map((m, i) => ({ slot: 'normal' as const, i, m })),
-        ...b.specialMods.map((m, i) => ({ slot: 'special' as const, i, m })),
-      ].filter((x) => !x.m.upgraded);
-      if (unupgraded.length > 0) {
-        const pick = unupgraded[rng.random(unupgraded.length)];
-        pick.m.upgraded = true;
-        syncBuildCapacities(b, run);
-        const def = getWeaponModDef(pick.m.id);
-        return {
-          en: `Overclocked ${def?.name ? (typeof def.name === 'string' ? def.name : def.name.en) : pick.m.id}+! (-2 Armor)`,
-          zh: `成功超频锻造【${def?.name ? (typeof def.name === 'string' ? def.name : def.name.zh) : pick.m.id}+】！（损失 2 点装甲）`,
-        };
-      }
-      const mods = getEligibleWeaponMods(b);
-      if (mods.length > 0) {
-        const m = mods[rng.random(mods.length)];
-        installWeaponMod(b, m.id);
-        return {
-          en: `Forged new weapon mod! (-2 Armor)`,
-          zh: `锻造获得新武器模组！（损失 2 点装甲）`,
-        };
-      }
-      run.gold += 90;
-      return { en: 'Salvaged +90G from the forge.', zh: '从锻炉回收了 +90 金币。' };
-    }
+    case 'abandoned_foundry:forge_risk':
+      loseHull(1);
+      return upgradeOutcome(lowestUpgradeSlot(), ' (-1 Hull)', '（-1 船体）');
     case 'abandoned_foundry:salvage_scrap':
-      run.gold += 90;
-      run.stats.goldEarned += 90;
-      return { en: 'Collected +90 Scrap Gold.', zh: '回收了 +90 废铁金币。' };
+      gainGold(40);
+      return { en: 'Collected +40G.', zh: '回收了 +40G。' };
     case 'abandoned_foundry:rest_bay':
-      b.armor = Math.min(b.maxArmor, b.armor + 3);
-      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 2);
-      return { en: 'Repaired +3 Armor and +2 Flag HP.', zh: '修复了 3 点装甲与 2 点基地耐久。' };
+      repairHull(b, 1);
+      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点船体。' };
 
-    case 'smuggler_convoy:buy_mystery': {
-      if (run.gold < 75) {
-        return { en: 'Not enough Gold (need 75G). Moved on empty-handed.', zh: '金币不足 75G，只能空手离开。' };
-      }
-      run.gold -= 75;
-      const r = grantRandomRelic(['rare', 'epic']);
-      return r
-        ? {
-            en: `Acquired ${typeof r.name === 'string' ? r.name : r.name.en}!`,
-            zh: `开箱获得遗物【${typeof r.name === 'string' ? r.name : r.name.zh}】！`,
-          }
-        : { en: 'Crate held +80G refund.', zh: '箱内返还了 +80 金币。' };
-    }
+    case 'smuggler_convoy:buy_mystery':
+      if (!pay(80)) return noGold(80);
+      return randomRelic(['rare']);
     case 'smuggler_convoy:sell_armor':
-      b.maxArmor = Math.max(3, b.maxArmor - 2);
-      b.armor = Math.min(b.armor, b.maxArmor);
-      run.gold += 160;
-      run.stats.goldEarned += 160;
-      return { en: 'Traded plating (-2 Max Armor) for +160G.', zh: '出售装甲板（上限 -2），获得 +160 金币。' };
-    case 'smuggler_convoy:move_on': {
-      const base = WEAPONS[b.specialWeapon].ammoBase;
-      b.specialAmmo = base * 5;
-      return { en: 'Special Weapon ammo refilled to maximum!', zh: '当前特武弹药已补满！' };
-    }
+      loseMaxHull(1);
+      gainGold(90);
+      return { en: 'Sold plating: Max Hull -1, +90G.', zh: '出售装甲板：船体上限 -1，+90G。' };
+    case 'smuggler_convoy:move_on':
+      refillAmmo();
+      return { en: 'Sub-weapon ammo refilled.', zh: '副武器弹药已补满。' };
 
-    case 'cursed_monolith:embrace_curse': {
-      const r = grantRandomRelic(['cursed']);
-      run.gold += 120;
-      run.stats.goldEarned += 120;
-      return r
-        ? {
-            en: `Absorbed ${typeof r.name === 'string' ? r.name : r.name.en} and +120G!`,
-            zh: `吸收了【${typeof r.name === 'string' ? r.name : r.name.zh}】并获得 +120G！`,
-          }
-        : { en: 'Gained +120G from the monolith.', zh: '从方尖碑获得了 +120G。' };
-    }
+    case 'cursed_monolith:embrace_curse':
+      gainGold(60);
+      return randomRelic(['cursed'], ' (+60G)', '（+60G）');
     case 'cursed_monolith:tune_shield':
-      grantRelicToBuild(b, 'capacitor_cell', true, run);
-      return { en: 'Shield harmonics boosted (+2 Max Shield).', zh: '护盾共振完成（护盾上限 +2）。' };
+      loseHull(2);
+      return relicOutcome('capacitor_cell', ' (-2 Hull)', '（-2 船体）');
 
-    case 'field_medic_bunker:full_repair': {
-      const heal = Math.max(2, Math.round(b.maxArmor * 0.5));
-      b.armor = Math.min(b.maxArmor, b.armor + heal);
-      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 3);
-      return { en: `Repaired +${heal} Armor and +3 Flag HP.`, zh: `修复了 ${heal} 点装甲与 3 点基地耐久。` };
-    }
+    case 'field_medic_bunker:full_repair':
+      if (!pay(50)) return noGold(50);
+      repairHull(b, 3);
+      return { en: 'Paid 50G: repaired 3 Hull.', zh: '支付 50G：修复 3 点船体。' };
     case 'field_medic_bunker:fortify_core':
-      run.flagMaxHp += 3;
-      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 3);
-      return { en: 'Base Flag Max HP +3 (repaired +3).', zh: '基地耐久上限永久 +3 并回复 3 点！' };
+      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
+      return { en: 'Repaired 1 Base HP.', zh: '修复了 1 点基地耐久。' };
 
     case 'ancient_armory:take_aux': {
-      b.armor = Math.max(1, b.armor - 1);
-      const auxRelics = ['aux_amphi', 'aux_antiskid', 'aux_moon_shield', 'aux_memory_sea'].filter(
-        (id) => !hasRelic(b, id)
-      );
-      if (auxRelics.length > 0) {
-        const pickId = auxRelics[rng.random(auxRelics.length)];
-        grantRelicToBuild(b, pickId, true, run);
-        const r = getRelicDef(pickId)!;
-        return {
-          en: `Installed ${typeof r.name === 'string' ? r.name : r.name.en}! (-1 Armor)`,
-          zh: `提取并安装了【${typeof r.name === 'string' ? r.name : r.name.zh}】！（-1 装甲）`,
-        };
+      const aux = ['aux_amphi', 'aux_antiskid', 'aux_moon_shield'].filter((id) => !hasRelic(b, id));
+      loseHull(1);
+      if (aux.length === 0) {
+        gainGold(50);
+        return { en: 'All cores owned — +50G (-1 Hull).', zh: '已拥有全部核心，折算 +50G（-1 船体）。' };
       }
-      run.gold += 100;
-      return { en: 'All Aux Cores already owned — salvaged +100G!', zh: '已集齐全部四大核心，拆解获得 +100G！' };
+      return relicOutcome(aux[rng.random(aux.length)], ' (-1 Hull)', '（-1 船体）');
     }
     case 'ancient_armory:take_mod': {
-      const pool = getEligibleWeaponMods(b);
-      if (pool.length > 0) {
-        const pick = pool[rng.random(pool.length)];
-        const res = installWeaponMod(b, pick.id);
-        if (res.ok) {
-          return {
-            en: `Installed ${typeof pick.name === 'string' ? pick.name : pick.name.en}!`,
-            zh: `装备了武器模组【${typeof pick.name === 'string' ? pick.name : pick.name.zh}】！`,
-          };
-        }
-      }
-      run.gold += 80;
-      return { en: 'Slots full — salvaged mod for +80G.', zh: '模组槽已满，拆解换得 +80 金币。' };
+      const guns = MAIN_GUNS.filter((g) => g.id !== b.mainGun);
+      const g = guns[rng.random(guns.length)];
+      switchMainGun(b, g.id);
+      return { en: `Main cannon refitted: ${nameOf(g.name, 'en')}.`, zh: `主炮换装为【${nameOf(g.name, 'zh')}】。` };
     }
 
-    case 'scrap_gambler:bet_gold': {
-      if (run.gold < 60) {
-        return { en: 'Need 60G to wager. The drone flies away.', zh: '金币不足 60G，无人机飞走了。' };
-      }
+    case 'scrap_gambler:bet_gold':
+      if (!pay(50)) return noGold(50);
       if (rng.random(2) === 0) {
-        run.gold += 80; // net +80 (or +140 after -60)
-        run.stats.goldEarned += 80;
-        const r = grantRandomRelic(['common', 'rare']);
-        return {
-          en: `JACKPOT! Won +80 net Gold${r ? ` & ${typeof r.name === 'string' ? r.name : r.name.en}` : ''}!`,
-          zh: `博弈大胜！净赚 +80G${r ? ` 并获得【${typeof r.name === 'string' ? r.name : r.name.zh}】` : ''}！`,
-        };
+        gainGold(100);
+        return randomRelic(['common'], ' Won +100G!', '赢得 +100G！');
       }
-      run.gold -= 60;
-      return { en: 'Bust! Lost 60 Scrap Gold.', zh: '手气不佳，损失了 60 金币。' };
-    }
+      return { en: 'Bust! Lost 50G.', zh: '手气不佳，损失 50G。' };
     case 'scrap_gambler:hack_drone':
-      run.gold += 45;
-      run.stats.goldEarned += 45;
-      b.maxArmor += 1;
-      b.armor = Math.min(b.maxArmor, b.armor + 1);
-      return { en: 'Salvaged +45G and +1 Max Armor.', zh: '拆解获得 +45G 与装甲上限 +1。' };
+      gainGold(30);
+      return { en: 'Salvaged +30G.', zh: '拆解获得 +30G。' };
 
     case 'orbital_relay:calibrate_optics':
-      grantRelicToBuild(b, 'optical_sight', true, run);
-      return { en: 'Installed Optical Rangefinder!', zh: '成功装配「光学测距仪」遗物！' };
+      return relicOutcome('high_velocity');
     case 'orbital_relay:download_bounties':
-      run.gold += 110;
-      run.stats.goldEarned += 110;
-      return { en: 'Downloaded bounty codes: +110G.', zh: '下载赏金指令：立即获得 +110G。' };
+      gainGold(60);
+      return { en: 'Bounty codes: +60G.', zh: '下载悬赏：+60G。' };
 
-    case 'war_memorial:claim_relic': {
-      const r = grantRandomRelic(['rare', 'epic']);
-      return r
-        ? {
-            en: `Recovered ${typeof r.name === 'string' ? r.name : r.name.en}!`,
-            zh: `回收了遗物【${typeof r.name === 'string' ? r.name : r.name.zh}】！`,
-          }
-        : { en: 'Recovered +80G.', zh: '回收了 +80G。' };
-    }
+    case 'war_memorial:claim_relic':
+      loseMaxHull(1);
+      return randomRelic(['rare'], ' (Max Hull -1)', '（船体上限 -1）');
     case 'war_memorial:salute_repair':
-      b.maxArmor += 2;
-      b.armor = Math.min(b.maxArmor, b.armor + 4);
-      return { en: '+2 Max Armor and repaired +4 Armor.', zh: '装甲上限 +2 并修复 4 点装甲。' };
+      repairHull(b, 1);
+      return { en: 'Repaired 1 Hull.', zh: '修复了 1 点船体。' };
 
     case 'glacier_convoy:take_gyro':
-      grantRelicToBuild(b, 'cryo_drift_gyro', true, run);
-      return { en: 'Installed Glacier Drift Gyro!', zh: '成功装配「冰面漂移陀螺」遗物！' };
-    case 'glacier_convoy:melt_crates': {
-      run.gold += 85;
-      run.stats.goldEarned += 85;
-      const base = WEAPONS[b.specialWeapon].ammoBase;
-      b.specialAmmo = base * 5;
-      return { en: 'Gained +85G and refilled Special ammo!', zh: '获得 +85G 并补满特武弹药！' };
-    }
+      return relicOutcome('aux_antiskid');
+    case 'glacier_convoy:melt_crates':
+      gainGold(40);
+      refillAmmo();
+      return { en: '+40G and ammo refilled.', zh: '+40G 并补满弹药。' };
 
     case 'minefield_contract:clear_mines': {
-      const safe = b.auxCores.includes(AuxItem.AntiSkid) || hasRelic(b, 'aux_antiskid');
-      if (!safe) b.armor = Math.max(1, b.armor - 1);
-      run.gold += 135;
-      run.stats.goldEarned += 135;
+      const safe = b.auxCores.includes(AuxItem.AntiSkid);
+      if (!safe) loseHull(1);
+      gainGold(80);
       return safe
-        ? { en: 'AntiSkid Core made clearing effortless! +135G (0 damage).', zh: '防滑扫雷核心大显身手！无伤排雷获得 +135G。' }
-        : { en: 'Cleared minefield: +135G (-1 Armor).', zh: '完成排雷悬赏：+135G（损失 1 点装甲）。' };
+        ? { en: 'AntiSkid made it easy: +80G.', zh: '防滑扫雷核心轻松排雷：+80G。' }
+        : { en: 'Cleared the minefield: +80G (-1 Hull).', zh: '完成排雷：+80G（-1 船体）。' };
     }
     case 'minefield_contract:take_detonator':
-      grantRelicToBuild(b, 'mine_magnetizer', true, run);
-      return { en: 'Acquired Seismic Detonator!', zh: '获得遗物「震荡地雷增幅器」！' };
+      return relicOutcome('mine_magnetizer');
 
     case 'rogue_artillery_ai:splice_base':
-      if (!run.flagModules.includes('flag_turret')) {
-        run.flagModules.push('flag_turret');
-        return { en: 'Base Flag Auto-Defense Turret online!', zh: '基地「自动防卫炮塔」已上线！' };
-      }
-      run.gold += 110;
-      run.stats.goldEarned += 110;
-      return { en: 'Turret already installed — salvaged AI for +110G.', zh: '已拥有基地炮塔，拆解 AI 核心获得 +110G。' };
+      return relicOutcome('flag_turret');
     case 'rogue_artillery_ai:splice_cannon':
-      grantRelicToBuild(b, 'kinetic_penetrator', true, run);
-      return { en: 'Installed Kinetic Penetrator!', zh: '装配「动能贯穿弹芯」遗物！' };
+      loseMaxHull(1);
+      return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (Max Hull -1)', '（船体上限 -1）');
 
     case 'ammunition_train:loot_warheads': {
-      const spMods = getEligibleWeaponMods(b).filter((m) => m.slot === 'special');
-      const base = WEAPONS[b.specialWeapon].ammoBase;
-      b.specialAmmo = base * 5;
-      if (spMods.length > 0) {
-        const pick = spMods[rng.random(spMods.length)];
-        const res = installWeaponMod(b, pick.id);
-        if (res.ok) {
-          return {
-            en: `Installed ${typeof pick.name === 'string' ? pick.name : pick.name.en} & refilled ammo!`,
-            zh: `装配特武模组【${typeof pick.name === 'string' ? pick.name : pick.name.zh}】并补满弹药！`,
-          };
-        }
-      }
-      run.gold += 75;
-      return { en: 'Refilled ammo & salvaged +75G.', zh: '补满弹药并回收 +75G。' };
+      const subs = SUB_WEAPONS.filter((w) => w !== b.subWeapon);
+      const w = subs[rng.random(subs.length)];
+      switchSubWeapon(b, w);
+      refillAmmo();
+      return { en: `Sub-weapon refitted: ${nameOf(WEAPON_NAMES[w], 'en')} (full ammo).`, zh: `副武器换装为【${nameOf(WEAPON_NAMES[w], 'zh')}】并补满弹药。` };
     }
     case 'ammunition_train:loot_fuel':
-      grantRelicToBuild(b, 'wildfire_accelerant', true, run);
-      run.gold += 60;
-      run.stats.goldEarned += 60;
-      return { en: 'Acquired Wildfire Accelerant & +60G!', zh: '获得「野火助燃剂」遗物与 +60G！' };
+      gainGold(30);
+      return relicOutcome('incendiary_tip', ' (+30G)', '（+30G）');
 
-    case 'veteran_mechanic:tune_all': {
-      if (run.gold < 80) {
-        return { en: 'Not enough Gold (need 80G).', zh: '金币不足 80G。' };
-      }
-      run.gold -= 80;
-      const unup = [...b.normalMods, ...b.specialMods].filter((m) => !m.upgraded);
-      let count = 0;
-      for (let i = 0; i < 2 && unup.length > 0; i++) {
-        const idx = rng.random(unup.length);
-        unup[idx].upgraded = true;
-        unup.splice(idx, 1);
-        count++;
-      }
-      syncBuildCapacities(b, run);
-      if (count === 0) run.gold += 80;
-      return {
-        en: count > 0 ? `Master-forged ${count} Weapon Mod(s) to +!` : 'All mods already maxed! Refunded +80G.',
-        zh: count > 0 ? `大师级锻造完成！成功强化 ${count} 个武器模组至 (+)！` : '所有模组已满级！（已退还 80G）',
-      };
-    }
+    case 'veteran_mechanic:tune_all':
+      if (!pay(100)) return noGold(100);
+      return upgradeOutcome(lowestUpgradeSlot());
     case 'veteran_mechanic:free_patch':
-      b.armor = Math.min(b.maxArmor, b.armor + 4);
-      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 3);
-      return { en: 'Patched +4 Armor and +3 Base Flag HP.', zh: '免费修补了 4 点装甲与 3 点基地耐久。' };
+      repairHull(b, 1);
+      return { en: 'Patched 1 Hull.', zh: '修补了 1 点船体。' };
 
     case 'armored_bank_vault:grab_voucher':
-      grantRelicToBuild(b, 'tactical_blueprint', true, run);
-      return { en: 'Claimed Quartermaster Voucher!', zh: '获得「军需官折扣券」遗物！' };
+      return relicOutcome('tactical_blueprint');
     case 'armored_bank_vault:grab_gold':
-      run.gold += 140;
-      run.stats.goldEarned += 140;
-      return { en: 'Hauled away +140 Scrap Gold!', zh: '装满了一车 +140 废铁金币！' };
+      gainGold(80);
+      return { en: 'Hauled away +80G.', zh: '搬走了 +80G。' };
 
     case 'shield_laboratory:take_thorn':
-      grantRelicToBuild(b, 'thorn_aegis', true, run);
-      return { en: 'Integrated Thorn Aegis Matrix!', zh: '成功装载「荆棘护盾矩阵」！' };
+      loseMaxHull(1);
+      return relicOutcome('capacitor_cell', ' (Max Hull -1)', '（船体上限 -1）');
     case 'shield_laboratory:take_dynamo':
-      grantRelicToBuild(b, 'shield_regenerator', true, run);
-      return { en: 'Acquired Aegis Dynamo!', zh: '获得「神盾发电机」遗物！' };
+      return relicOutcome('shield_regenerator');
 
     default:
       return { en: 'Moved onward.', zh: '继续前进。' };

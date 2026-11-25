@@ -1,27 +1,46 @@
-import {
-  AuxItem,
-  DIR_DX,
-  DIR_DY,
-  TILE_SIZE,
-} from '../../../../data/constants';
+import { AuxItem, DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
 import { BOSS_SPECS, ELITE_AFFIXES } from '../content/affixes';
-import { getPlayerBuild, hasRelic } from '../state';
+import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
 import type { RunState } from '../types';
+import {
+  COIN_PALETTE,
+  COIN_ROWS,
+  GOLD,
+  SHIELD_PIP_EMPTY,
+  SHIELD_PIP_PALETTE,
+  SHIELD_PIP_ROWS,
+  box,
+  ditherDisc,
+  gauge,
+  label,
+  line,
+  pattern,
+  rect,
+  ring,
+} from './pixelDraw';
 
 const OX = -TILE_SIZE;
 const OY = -TILE_SIZE;
 
+/** 5x5 corner bracket used for target locks (top-left orientation; mirrored for others) */
+function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, len = 5): void {
+  for (const [bx, by, sx, sy] of [
+    [x, y, 1, 1],
+    [x + w - 1, y, -1, 1],
+    [x, y + h - 1, 1, -1],
+    [x + w - 1, y + h - 1, -1, -1],
+  ] as const) {
+    rect(ctx, sx > 0 ? bx : bx - len + 1, by, len, 1, color);
+    rect(ctx, bx, sy > 0 ? by : by - len + 1, 1, len, color);
+  }
+}
+
 /**
- * Renders Roguelike in-world combat telegraphing & visual feedback on top of the playfield:
- * - Magnetic Scrap Gold coins
- * - Player Energy Shield aura, Overdrive fiery ring, Sniper crosshair & stacked Moon Shield glow
- * - Flag Radial Angular HP Arc (hidden completely when Flag is invulnerable / no-flag node!)
- * - Elite affix rings, Commander links, HP bars & short tags
- * - Pending Volatile / Airstrike / Fire-Cross telegraph red circles
- * - Boss sniper laser telegraphs, Twin link, and Act 3 Shield Generators
+ * In-world Iron Protocol feedback, drawn as integer pixel art so it sits naturally on Tank.exe sprites:
+ * scrap coins, telegraphed blasts & lasers, player shield bubble, elite tags/HP, boss lock-on, base HP pips.
  */
 export function renderRoguelikePlayfield(
   engine: GameEngine,
@@ -30,77 +49,58 @@ export function renderRoguelikePlayfield(
   lang: Lang
 ): void {
   if (!run.active || run.phase !== 'in_battle') return;
+  const tick = engine.tickCount;
+  const blink = ((tick >> 2) & 1) === 1;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = false;
 
-  // 1. Scrap Gold Coins
+  // 1. Scrap coins: 8x8 sprite with a 1px bob; blink before despawning
   for (const c of run.coins) {
-    const sx = c.x + OX;
-    const sy = c.y + OY;
-    const pulse = 1 + Math.sin(c.ageMs * 0.012) * 0.15;
-    const r = (c.value >= 50 ? 6 : c.value >= 25 ? 5 : 4) * pulse;
-    ctx.fillStyle = c.value >= 50 ? '#fbbf24' : '#fde047';
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(sx, sy, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    const remaining = c.lifeMs - c.ageMs;
+    if (remaining < 3000 && ((tick >> 1) & 1) === 1) continue;
+    const bob = ((tick + c.id * 7) >> 3) & 1;
+    pattern(ctx, COIN_ROWS, COIN_PALETTE, c.x + OX - 4, c.y + OY - 4 - bob);
+    if (c.value >= 30) pattern(ctx, COIN_ROWS, COIN_PALETTE, c.x + OX - 1, c.y + OY - 7 - bob);
   }
 
-  // 2. Pending Blast Telegraph Circles (Volatile Elites / Boss Airstrikes / Orbital Strikes)
+  // 2. Telegraphed blasts: dithered danger disc + shrinking marching ring + center cross
   for (const bl of run.blasts) {
     const sx = bl.x + OX;
     const sy = bl.y + OY;
     const progress = 1 - Math.max(0, bl.timerMs / bl.maxTimerMs);
-    const isFriendly = bl.team > 0;
-    const baseColor = isFriendly ? '56, 189, 248' : '244, 63, 94';
-
-    ctx.fillStyle = `rgba(${baseColor}, ${0.14 + progress * 0.22})`;
-    ctx.beginPath();
-    ctx.arc(sx, sy, bl.radiusPx, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = `rgba(${baseColor}, 0.9)`;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(sx, sy, bl.radiusPx, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(sx, sy, Math.max(4, bl.radiusPx * progress), 0, Math.PI * 2);
-    ctx.stroke();
-
+    const friendly = bl.team > 0;
+    const hot = friendly ? '#7dd3fc' : '#ff4040';
+    const dark = friendly ? 'rgba(14,116,144,0.55)' : 'rgba(160,0,0,0.5)';
+    ditherDisc(ctx, sx, sy, bl.radiusPx, dark, tick >> 2);
+    ring(ctx, sx, sy, bl.radiusPx, hot, { dash: 3, gap: 2, phase: tick >> 1 });
+    ring(ctx, sx, sy, Math.max(3, Math.round(bl.radiusPx * (1 - progress))), progress > 0.7 && blink ? '#ffffff' : hot);
+    rect(ctx, sx - 3, sy, 7, 1, hot);
+    rect(ctx, sx, sy - 3, 1, 7, hot);
     if (bl.kind === 'fire_cross') {
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(sx - 64, sy);
-      ctx.lineTo(sx + 64, sy);
-      ctx.moveTo(sx, sy - 64);
-      ctx.lineTo(sx, sy + 64);
-      ctx.stroke();
+      const arm = 64;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        line(ctx, sx, sy, sx + dx * arm, sy + dy * arm, '#fb923c', { dash: 4, gap: 3, phase: -(tick >> 1), size: 2 });
+      }
     }
   }
 
-  // 3. Boss Sniper Laser Telegraphs
+  // 3. Boss sniper laser: dashed red guide that turns solid white just before firing
   for (const ls of run.lasers) {
     const sx = ls.x + OX;
     const sy = ls.y + OY;
     const ex = sx + DIR_DX[ls.dir] * 640;
     const ey = sy + DIR_DY[ls.dir] * 640;
     const urgent = ls.timerMs < 350;
-    ctx.strokeStyle = urgent ? 'rgba(255, 255, 255, 0.95)' : 'rgba(244, 63, 94, 0.82)';
-    ctx.lineWidth = urgent ? 3.5 : 2;
-    ctx.setLineDash(urgent ? [] : [8, 5]);
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (urgent) {
+      line(ctx, sx, sy, ex, ey, '#ff4040', { size: 3 });
+      line(ctx, sx, sy, ex, ey, blink ? '#ffffff' : '#ffd0d0', { size: 1 });
+    } else {
+      line(ctx, sx, sy, ex, ey, '#ff4040', { dash: 6, gap: 4, phase: -(tick >> 1) });
+    }
   }
 
-  // 4. Player Energy Shield Aura, Overdrive Ring, Sniper Crosshair & Stacked Aux indicator
+  // 4. Players: shield bubble (native Tank_T style arcs), sniper lock, Moon-shield front plate
   for (const pt of engine.tanks) {
     if (!pt.isPlayer || pt.dead || pt.spawnAnimMs > 0) continue;
     const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
@@ -108,193 +108,92 @@ export function renderRoguelikePlayfield(
     const cy = pt.y + 16 + OY;
 
     if (b.shield > 0) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-      ctx.stroke();
+      // Rotating 4-arc bubble, one arc per 90° — brighter with more shields
+      const r = 19;
+      ring(ctx, cx, cy, r, 'rgba(14,116,144,0.9)', { dash: 9, gap: 6, phase: tick >> 1 });
+      ring(ctx, cx, cy, r - 1, '#7dd3fc', { dash: 6, gap: 9, phase: (tick >> 1) + 1 });
+      // Shield count pips beside the bubble (above the tank when near the bottom edge)
+      const py = cy + 30 > 480 ? cy - 31 : cy + 21;
+      for (let i = 0; i < b.maxShield; i++) {
+        pattern(ctx, SHIELD_PIP_ROWS, i < b.shield ? SHIELD_PIP_PALETTE : SHIELD_PIP_EMPTY, cx - b.maxShield * 3 + i * 6, py);
+      }
     }
 
-    if (b.overdrivePct >= 100) {
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.88)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 4]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, 23 + Math.sin(engine.tickCount * 0.3) * 1.5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 600) {
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.9)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(cx - 22, cy); ctx.lineTo(cx - 15, cy);
-      ctx.moveTo(cx + 15, cy); ctx.lineTo(cx + 22, cy);
-      ctx.moveTo(cx, cy - 22); ctx.lineTo(cx, cy - 15);
-      ctx.moveTo(cx, cy + 15); ctx.lineTo(cx, cy + 22);
-      ctx.stroke();
+    if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
+      brackets(ctx, cx - 20, cy - 20, 41, 41, blink ? '#ffffff' : GOLD.pale);
     }
 
     if (b.auxCores.includes(AuxItem.ShieldOfMoon) && pt.auxItem !== AuxItem.ShieldOfMoon) {
-      const fx = cx + DIR_DX[pt.dir] * 17;
-      const fy = cy + DIR_DY[pt.dir] * 17;
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      if (pt.dir === 0 || pt.dir === 2) {
-        ctx.moveTo(fx - 16, fy);
-        ctx.lineTo(fx + 16, fy);
-      } else {
-        ctx.moveTo(fx, fy - 16);
-        ctx.lineTo(fx, fy + 16);
-      }
-      ctx.stroke();
+      const fx = cx + DIR_DX[pt.dir] * 18;
+      const fy = cy + DIR_DY[pt.dir] * 18;
+      const horiz = pt.dir === 0 || pt.dir === 2;
+      rect(ctx, horiz ? fx - 12 : fx - 1, horiz ? fy - 1 : fy - 12, horiz ? 24 : 3, horiz ? 3 : 24, '#0b2a4a');
+      rect(ctx, horiz ? fx - 11 : fx, horiz ? fy : fy - 11, horiz ? 22 : 1, horiz ? 1 : 22, '#e0f7ff');
     }
   }
 
-  // 5. Base Flag Radial Angular HP Gauge (Hidden completely on special no-flag / permanently invulnerable stages!)
-  const flagIsPermanentlyInvuln = run.battleNoFlag || engine.flag.invulnMs > 999999;
-  if (!flagIsPermanentlyInvuln && engine.flag.alive) {
-    const fcx = engine.flag.x + 16 + OX;
-    const fcy = engine.flag.y + 16 + OY;
-
-    // Optional Repair Aura range circle
-    if (run.flagModules.includes('flag_repair_aura')) {
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.22)';
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([6, 6]);
-      ctx.beginPath();
-      ctx.arc(fcx, fcy, 88, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
+  // 5. Base HP: native-style capsule pips above the eagle (hidden on no-flag / invulnerable nodes)
+  const flagPermInvuln = run.battleNoFlag || engine.flag.invulnMs > 999999;
+  if (!flagPermInvuln && engine.flag.alive) {
+    const fx = engine.flag.x + OX;
+    const fy = engine.flag.y + OY;
+    const n = run.flagMaxHp;
+    const pw = n * 6 + 3;
+    const px = Math.round(fx + 16 - pw / 2);
+    const py = fy - 13;
+    rect(ctx, px - 1, py - 1, pw + 2, 13, GOLD.dark);
+    box(ctx, px, py, pw, 11, GOLD.base);
+    const low = run.flagHp <= 1;
+    for (let i = 0; i < n; i++) {
+      const filled = i < run.flagHp;
+      const pal = filled
+        ? low && blink
+          ? { X: '#3c0a0a', W: '#ffd2d2', B: '#ef4444', D: '#991b1b' }
+          : { X: GOLD.dark, W: '#fffad2', B: GOLD.hi, D: '#a8781e' }
+        : SHIELD_PIP_EMPTY;
+      pattern(ctx, SHIELD_PIP_ROWS, pal, px + 2 + i * 6, py + 1);
     }
-
-    // Radial Angular HP Arc encircling the Flag (270-degree tactical arc opening downward, or full 360° clockwise from top!)
-    const arcRadius = 21;
-    const startAngle = -Math.PI / 2;
-    const pct = Math.max(0, Math.min(1, run.flagHp / Math.max(1, run.flagMaxHp)));
-    const endAngle = startAngle + Math.PI * 2 * pct;
-
-    // Dark backing track
-    ctx.strokeStyle = 'rgba(8, 12, 20, 0.78)';
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.arc(fcx, fcy, arcRadius, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Active HP angular arc
-    if (pct > 0) {
-      ctx.strokeStyle = pct > 0.55 ? '#fde047' : pct > 0.28 ? '#fb923c' : '#ef4444';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.shadowColor = pct > 0.55 ? 'rgba(250, 204, 21, 0.65)' : 'rgba(239, 68, 68, 0.7)';
-      ctx.shadowBlur = 5;
-      ctx.beginPath();
-      ctx.arc(fcx, fcy, arcRadius, startAngle, endAngle);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.lineCap = 'butt';
-    }
-
-    // Temporary invulnerability outer cyan shimmer arc
     if (engine.flag.invulnMs > 0) {
-      const invAlpha = 0.45 + 0.35 * Math.sin(engine.tickCount * 0.25);
-      ctx.strokeStyle = `rgba(125, 211, 252, ${invAlpha})`;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(fcx, fcy, arcRadius + 4, 0, Math.PI * 2);
-      ctx.stroke();
+      ring(ctx, fx + 16, fy + 16, 19, blink ? '#e0f7ff' : '#7dd3fc', { dash: 2, gap: 2, phase: tick });
     }
-
-    // Optional Auto-Turret golden crosshair ticks
-    if (run.flagModules.includes('flag_turret')) {
-      ctx.strokeStyle = 'rgba(250, 204, 21, 0.8)';
-      ctx.lineWidth = 1.5;
-      for (let k = 0; k < 4; k++) {
-        const a = (k * Math.PI) / 2 + engine.tickCount * 0.03;
-        ctx.beginPath();
-        ctx.moveTo(fcx + Math.cos(a) * 16, fcy + Math.sin(a) * 16);
-        ctx.lineTo(fcx + Math.cos(a) * 20, fcy + Math.sin(a) * 20);
-        ctx.stroke();
-      }
+    if (anyPlayerHasRelic(engine, run, 'flag_turret')) {
+      brackets(ctx, fx - 2, fy - 2, 37, 37, GOLD.pale, 4);
     }
-
-    // Crisp compact HP numeral pill cleanly perched above the radial arc
-    const hpText = `${run.flagHp}/${run.flagMaxHp}`;
-    ctx.font = '800 10px "Cascadia Mono", Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const tw = Math.ceil(ctx.measureText(hpText).width) + 10;
-    const th = 14;
-    const px = fcx - tw / 2;
-    const py = fcy - arcRadius - 10;
-    ctx.beginPath();
-    ctx.roundRect(px, py - th / 2, tw, th, 5);
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.9)';
-    ctx.fill();
-    ctx.strokeStyle = pct > 0.3 ? 'rgba(250, 204, 21, 0.72)' : 'rgba(239, 68, 68, 0.85)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = pct > 0.3 ? '#fef08a' : '#fca5a5';
-    ctx.fillText(hpText, fcx, py + 0.5);
   }
 
-  // 6. Elite Affix Rings, Commander Links, HP Bars & Tags
+  // 6. Elites: affix-colored lock brackets, pixel HP bar and short tags
   for (const em of run.elites) {
     const tank = engine.tanks.find((t) => t.id === em.tankId && !t.dead);
     if (!tank || tank.spawnAnimMs > 0) continue;
-    const sx = tank.x + OX;
-    const sy = tank.y + OY;
+    const sx = Math.round(tank.x + OX);
+    const sy = Math.round(tank.y + OY);
     const primary = ELITE_AFFIXES[em.affixes[0]];
-
-    ctx.strokeStyle = primary.color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(sx + 16, sy + 16, 19 + Math.sin(engine.tickCount * 0.2) * 1.5, 0, Math.PI * 2);
-    ctx.stroke();
+    const pulse = blink ? 1 : 0;
+    brackets(ctx, sx - 2 - pulse, sy - 2 - pulse, 36 + pulse * 2, 36 + pulse * 2, primary.color, 6);
 
     if (em.affixes.includes('commander')) {
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.45)';
-      ctx.lineWidth = 1.5;
       for (const ally of engine.tanks) {
         if (ally.isPlayer || ally.dead || ally.id === tank.id) continue;
         if (Math.hypot(ally.x - tank.x, ally.y - tank.y) <= 96) {
-          ctx.beginPath();
-          ctx.moveTo(sx + 16, sy + 16);
-          ctx.lineTo(ally.x + 16 + OX, ally.y + 16 + OY);
-          ctx.stroke();
+          line(ctx, sx + 16, sy + 16, ally.x + 16 + OX, ally.y + 16 + OY, '#4ade80', { dash: 2, gap: 3, phase: -(tick >> 1) });
         }
       }
     }
 
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.8)';
-    ctx.fillRect(sx - 2, sy - 9, 36, 5);
-    const hpPct = Math.max(0, Math.min(1, tank.armor / Math.max(1, em.maxHp)));
-    ctx.fillStyle = primary.color;
-    ctx.fillRect(sx - 1, sy - 8, Math.round(34 * hpPct), 3);
-
-    ctx.font = 'bold 9px "Microsoft YaHei", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#000';
-    const label = em.affixes.map((a) => resolveLocalizedText(ELITE_AFFIXES[a].shortTag, lang)).join('+');
-    ctx.fillText(label, sx + 17, sy - 11);
-    ctx.fillStyle = primary.color;
-    ctx.fillText(label, sx + 16, sy - 12);
+    const pct = Math.max(0, Math.min(1, tank.armor / Math.max(1, em.maxHp)));
+    gauge(ctx, sx + 1, sy - 6, 30, 2, pct, primary.color, { frame: false });
+    box(ctx, sx, sy - 7, 32, 4, '#000');
+    const tag = em.affixes.map((a) => resolveLocalizedText(ELITE_AFFIXES[a].shortTag, lang)).join('·');
+    label(ctx, tag, sx + 16, sy - 19, primary.color, { size: 9, align: 'center', weight: 900 });
   }
 
-  // 7. Boss Aura, Twin Link & Act 3 Generators (Boss HP Bar now renders cleanly in HUD layer)
+  // 7. Bosses: twin tether, large lock brackets, pylons
   if (run.bosses.length > 0) {
     if (run.bosses.length === 2) {
       const t0 = engine.tanks.find((t) => t.id === run.bosses[0].tankId && !t.dead);
       const t1 = engine.tanks.find((t) => t.id === run.bosses[1].tankId && !t.dead);
       if (t0 && t1) {
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(t0.x + 16 + OX, t0.y + 16 + OY);
-        ctx.lineTo(t1.x + 16 + OX, t1.y + 16 + OY);
-        ctx.stroke();
+        line(ctx, t0.x + 16 + OX, t0.y + 16 + OY, t1.x + 16 + OX, t1.y + 16 + OY, '#7dd3fc', { dash: 3, gap: 3, phase: -(tick >> 1) });
       }
     }
 
@@ -302,13 +201,12 @@ export function renderRoguelikePlayfield(
     for (const bm of run.bosses) {
       const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
       if (tank) {
-        const cx = tank.x + 16 + OX;
-        const cy = tank.y + 16 + OY;
-        ctx.strokeStyle = bm.enraged ? '#f43f5e' : bossSpec.accentColor;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 24 + Math.sin(engine.tickCount * 0.25) * 2, 0, Math.PI * 2);
-        ctx.stroke();
+        const sx = Math.round(tank.x + OX);
+        const sy = Math.round(tank.y + OY);
+        const col = bm.enraged ? (blink ? '#ffffff' : '#ff4040') : bossSpec.accentColor;
+        const o = 4 + (((tick >> 3) & 1) as number);
+        brackets(ctx, sx - o, sy - o, 32 + o * 2, 32 + o * 2, '#000', 8);
+        brackets(ctx, sx - o + 1, sy - o + 1, 30 + o * 2, 30 + o * 2, col, 7);
       }
 
       if (bm.generators) {
@@ -316,20 +214,11 @@ export function renderRoguelikePlayfield(
           if (!g.alive) continue;
           const gx = g.tx * TILE_SIZE + 8 + OX;
           const gy = g.ty * TILE_SIZE + 8 + OY;
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
-          ctx.strokeStyle = '#38bdf8';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(gx, gy, 13, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+          ring(ctx, gx, gy, 12, '#7dd3fc', { dash: 4, gap: 3, phase: tick >> 1 });
+          ring(ctx, gx, gy, 13, '#0b2a4a');
+          gauge(ctx, gx - 10, gy + 15, 20, 2, g.hp / Math.max(1, g.maxHp), '#7dd3fc', { frame: false });
           if (tank) {
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(gx, gy);
-            ctx.lineTo(tank.x + 16 + OX, tank.y + 16 + OY);
-            ctx.stroke();
+            line(ctx, gx, gy, tank.x + 16 + OX, tank.y + 16 + OY, 'rgba(125,211,252,0.6)', { dash: 1, gap: 4, phase: -tick });
           }
         }
       }

@@ -16,7 +16,6 @@ export function createDefaultMetaProfile(): RoguelikeMetaProfile {
     maxProtocolUnlocked: 0,
     unlockedChassis: ['vanguard', 'bastion', 'pyromancer'],
     discoveredRelics: [],
-    discoveredMods: [],
     blackBoxPoints: 0,
   };
 }
@@ -35,7 +34,6 @@ export function loadMetaProfile(): RoguelikeMetaProfile {
         ? (parsed.unlockedChassis as ChassisId[])
         : def.unlockedChassis,
       discoveredRelics: Array.isArray(parsed.discoveredRelics) ? parsed.discoveredRelics : [],
-      discoveredMods: Array.isArray(parsed.discoveredMods) ? parsed.discoveredMods : [],
     };
   } catch {
     return createDefaultMetaProfile();
@@ -68,14 +66,11 @@ export function recordRunCompletion(
   if (run.act > meta.bestAct) meta.bestAct = run.act;
   if (run.stats.floorsCleared > meta.bestFloors) meta.bestFloors = run.stats.floorsCleared;
 
-  // Record discovered relics & mods
+  // Record discovered relics
   for (const pKey of ['1', '2'] as const) {
     const b = run.players[pKey];
     for (const rid of Object.keys(b.relics)) {
       if (!meta.discoveredRelics.includes(rid)) meta.discoveredRelics.push(rid);
-    }
-    for (const m of [...b.normalMods, ...b.specialMods]) {
-      if (!meta.discoveredMods.includes(m.id)) meta.discoveredMods.push(m.id);
     }
   }
 

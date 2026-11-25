@@ -12,14 +12,34 @@ import {
   createFreshRunState,
   getRunState,
   grantRelicToBuild,
-  installWeaponMod,
-  removeWeaponMod,
-  upgradeWeaponMod,
+  switchMainGun,
+  upgradeWeapon,
 } from '../builtin/roguelike/state';
+import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
 import { FIELD_EVENTS } from '../builtin/roguelike/content/events';
 import { RELICS } from '../builtin/roguelike/content/relics';
-import { WEAPON_MODS } from '../builtin/roguelike/content/weaponMods';
-import { generateDraftOptions, generateShopStock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
+import { MAIN_GUNS } from '../builtin/roguelike/content/weapons';
+import { RL_GLYPH, RL_NODE_ICON, SUB_WEAPON_GLYPH } from '../builtin/roguelike/render/iconAtlas';
+import { SUB_WEAPONS } from '../builtin/roguelike/content/weapons';
+import { NODE_VISUALS } from '../builtin/roguelike/render/visualRegistry';
+import { ROGUELIKE_MOD_ID as MOD_ID, RUN_STATE_VERSION } from '../builtin/roguelike/types';
+import {
+  applyOffer,
+  generateDraftOptions,
+  generateShopStock,
+  resolveFieldEventChoice,
+} from '../builtin/roguelike/systems/lootSystem';
+
+function bootRoguelike(seed: number) {
+  const engine = new GameEngine([], {}, seed);
+  const bm = new BattleManager();
+  engine.setBattle(bm.getBattle(ROGUELIKE_BATTLE_ID)!);
+  const host = new ModHost(engine);
+  host.register(ironProtocolMod, { defaultEnabled: true });
+  engine.startNewGame(false);
+  for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+  return { engine, host };
+}
 
 describe('Iron Protocol (Built-in Roguelike Mod)', () => {
   it('registers the built-in Roguelike battle in BattleManager', () => {
@@ -67,70 +87,104 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(getSelectableNodeIds(run).sort()).toEqual(f0.map((n) => n.id).sort());
   });
 
-  it('enforces limited weapon mod slots, supports Forged+ upgrades, replacement, removal, and stat aggregation', () => {
+  it('uses one upgradable main + sub weapon slot and integer-only stats', () => {
     const run = createFreshRunState('vanguard', 0);
     const b = run.players['1'];
+    expect(b.mainGun).toBe('standard');
+    expect(b.mainLevel).toBe(1);
+    expect(b.subWeapon).toBe(WeaponType.Rapid);
 
-    // Fill all 3 Normal slots
-    expect(installWeaponMod(b, 'tungsten_core').ok).toBe(true);
-    expect(installWeaponMod(b, 'rapid_breech').ok).toBe(true);
-    expect(installWeaponMod(b, 'high_velocity').ok).toBe(true);
-    expect(b.normalMods.length).toBe(3);
+    // Levels cap at 3
+    expect(upgradeWeapon(b, 'main')).toBe(true);
+    expect(upgradeWeapon(b, 'main')).toBe(true);
+    expect(upgradeWeapon(b, 'main')).toBe(false);
+    expect(b.mainLevel).toBe(3);
 
-    // 4th distinct mod fails without replaceIndex
-    expect(installWeaponMod(b, 'twin_barrel').ok).toBe(false);
+    // Standard Lv3: -35% cooldown & +1 damage/pierce, only on the main cannon
+    const mainStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
+    expect(mainStats.fireCooldownMult).toBeCloseTo(0.65);
+    expect(mainStats.bulletLifeBonus).toBe(1);
+    const subStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
+    expect(subStats.fireCooldownMult).toBe(1);
+    expect(subStats.bulletLifeBonus).toBe(0);
 
-    // Re-installing an existing un-upgraded mod auto-upgrades it to Forged+!
-    const upRes = installWeaponMod(b, 'tungsten_core');
-    expect(upRes.ok).toBe(true);
-    expect(upRes.upgradedExisting).toBe(true);
-    expect(b.normalMods[0].upgraded).toBe(true);
+    // Swapping the main gun keeps the slot level
+    switchMainGun(b, 'tungsten');
+    expect(b.mainLevel).toBe(3);
+    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus).toBe(5);
 
-    // Forge upgrade another mod at Depot
-    expect(upgradeWeaponMod(b, 'normal', 1)).toBe(true);
-    expect(b.normalMods[1].upgraded).toBe(true);
+    // Relics never stack
+    expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(true);
+    expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(false);
+    expect(b.maxHull).toBe(7);
 
-    // Remove slot 2 at Black Market, then install twin_barrel
-    expect(removeWeaponMod(b, 'normal', 2)).toBe('high_velocity');
-    expect(b.normalMods.length).toBe(2);
-    expect(installWeaponMod(b, 'twin_barrel').ok).toBe(true);
-
-    // Verify stat pipeline reflects stacked mods & Boss Relic extra slots
-    const stats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
-    expect(stats.bulletLifeBonus).toBe(5); // forged tungsten_core
-    expect(stats.fireCooldownMult).toBeLessThan(0.7);
-
-    grantRelicToBuild(b, 'boss_extra_slots', true, run);
-    expect(b.normalSlotsMax).toBe(4);
-    expect(b.specialSlotsMax).toBe(4);
+    // Modular Turret: +1 level to both weapons, Max Hull -1
+    const run2 = createFreshRunState('bastion', 0);
+    const b2 = run2.players['1'];
+    grantRelicToBuild(b2, 'boss_modular_turret', true, run2);
+    expect(b2.mainLevel).toBe(2);
+    expect(b2.subLevel).toBe(2);
+    expect(b2.maxHull).toBe(6);
   });
 
-  it('generates tag-weighted draft options & black market stock deterministically', () => {
+  it('keeps Hull & Shield scarce: only the glass-hull chassis starts with shields', () => {
+    for (const c of CHASSIS_LIST) {
+      if (c.baseShield > 0) {
+        expect(c.baseHull).toBeLessThanOrEqual(3);
+      }
+    }
+    expect(CHASSIS_LIST.filter((c) => c.baseShield > 0).map((c) => c.id)).toEqual(['amphibian']);
+
+    const run = createFreshRunState('vanguard', 0);
+    expect(run.version).toBe(RUN_STATE_VERSION);
+    expect(run.flagMaxHp).toBe(3);
+    expect(run.players['1'].maxShield).toBe(0);
+    expect(createFreshRunState('vanguard', 4).flagMaxHp).toBe(2);
+    expect(createFreshRunState('vanguard', 7).players['1'].maxHull).toBe(5);
+
+    // Shield Capacitor is the way to earn a shield; Unstable Overcharger forbids shields
+    const b = run.players['1'];
+    grantRelicToBuild(b, 'capacitor_cell', true, run);
+    expect(b.maxShield).toBe(1);
+    expect(b.shield).toBe(1);
+    grantRelicToBuild(b, 'cursed_berserk_engine', true, run);
+    expect(b.maxShield).toBe(0);
+  });
+
+  it('generates draft options & black market stock deterministically', () => {
     const run = createFreshRunState('pyromancer', 3); // Protocol 3 (+20% shop prices)
-    const rng = new DelphiRng(888);
-    const draft = generateDraftOptions(run, false, true, rng);
-    expect(draft.length).toBe(3);
+    const eliteDraft = generateDraftOptions(run, false, true, new DelphiRng(888));
+    expect(eliteDraft.length).toBe(3);
+    expect(eliteDraft[0].kind).toBe('upgrade');
+    expect(eliteDraft).toEqual(generateDraftOptions(createFreshRunState('pyromancer', 3), false, true, new DelphiRng(888)));
 
-    const bossDraft = generateDraftOptions(run, true, false, rng);
+    const bossDraft = generateDraftOptions(run, true, false, new DelphiRng(889));
     expect(bossDraft.length).toBe(3);
+    expect(bossDraft.every((o) => o.kind === 'relic' && RELICS.find((r) => r.id === o.refId)?.rarity === 'boss')).toBe(true);
 
-    const shop = generateShopStock(run, rng);
+    // Normal draft: 1 refit + 2 relics; perfect battle guarantees a Rare
+    run.battlePerfect = true;
+    const normal = generateDraftOptions(run, false, false, new DelphiRng(890));
+    expect(['main_swap', 'sub_swap']).toContain(normal[0].kind);
+    expect(RELICS.find((r) => r.id === normal[1].refId)?.rarity).toBe('rare');
+
+    const shop = generateShopStock(run, new DelphiRng(891));
     expect(shop.length).toBeGreaterThanOrEqual(5);
     expect(shop.every((i) => i.price > 0 && !i.sold)).toBe(true);
+    const repair = shop.find((i) => i.kind === 'repair_hull')!;
+    expect(repair.price).toBe(95); // 80G * 1.2
+
+    // Repair only applies when damaged
+    const b = run.players['1'];
+    expect(applyOffer(run, b, 'repair_hull', 'repair_hull')).toBe(false);
+    b.hull = 1;
+    expect(applyOffer(run, b, 'repair_hull', 'repair_hull')).toBe(true);
+    expect(b.hull).toBe(3);
   });
 
-  it('integrates end-to-end with GameEngine: stacked Aux cores, Energy Shield, multi-HP Flag, Death-Defy, fair Cookies & deterministic Save/Sync', () => {
-    const engine = new GameEngine([], {}, 9001);
-    const bm = new BattleManager();
-    engine.setBattle(bm.getBattle(ROGUELIKE_BATTLE_ID)!);
-
-    const host = new ModHost(engine);
-    host.register(ironProtocolMod, { defaultEnabled: true });
+  it('integrates end-to-end with GameEngine: Aux cores, Shield, persistent Hull, Memory of Sea, multi-HP Flag & deterministic Save/Sync', () => {
+    const { engine, host } = bootRoguelike(9001);
     expect(host.get(ROGUELIKE_MOD_ID)?.active).toBe(true);
-
-    // Start new game (headless test mode auto-generates Act 1 map & launches Floor 0)
-    engine.startNewGame(false);
-    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
     expect(engine.state).toBe('playing');
 
     const run = getRunState(engine);
@@ -138,8 +192,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const pTank = engine.tanks.find((t) => t.isPlayer && t.playerNum === 1)!;
     pTank.spawnAnimMs = 0;
     pTank.invulnMs = 0;
+    expect(pTank.armor).toBe(b.hull);
 
-    // 1. Grant all 4 Aux Cores simultaneously and verify stacked checkTankAux!
+    // 1. Aux cores from relics are recognised by checkTankAux
     grantRelicToBuild(b, 'aux_amphi', true, run);
     grantRelicToBuild(b, 'aux_antiskid', true, run);
     grantRelicToBuild(b, 'aux_moon_shield', true, run);
@@ -149,23 +204,29 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(true);
     expect(engine.hasTankAux(pTank, AuxItem.MemoryOfSea)).toBe(true);
 
-    // 2. Energy Shield absorbs damage before Armor without vanilla stat downgrade!
-    b.shield = 2;
-    const armorBefore = pTank.armor;
-    const speedLvlBefore = pTank.speedLvl;
+    // 2. A shield absorbs one whole hit; without shields, hull takes it (capped at 2 per hit)
+    b.shield = 1;
+    const hullBefore = pTank.armor;
     engine.damageTank(pTank, 2, 0, 999);
     expect(b.shield).toBe(0);
-    expect(pTank.armor).toBe(armorBefore);
-    expect(pTank.speedLvl).toBe(speedLvlBefore);
+    expect(pTank.armor).toBe(hullBefore);
+    expect(run.battlePerfect).toBe(true);
 
-    // 3. Memory of Sea once-per-battle Death-Defy prevents instant death
     pTank.invulnMs = 0;
-    engine.damageTank(pTank, 99, 0, 999);
+    engine.damageTank(pTank, 5, 0, 999);
+    expect(pTank.armor).toBe(hullBefore - 2);
+    expect(run.battlePerfect).toBe(false);
+
+    // 3. Memory of Sea saves you once per RUN, then shatters
+    pTank.invulnMs = 0;
+    pTank.armor = 1;
+    engine.damageTank(pTank, 2, 0, 999);
     expect(pTank.dead).toBe(false);
     expect(pTank.armor).toBe(1);
-    expect(b.deathDefyUsedThisStage).toBe(true);
+    expect(b.relics['aux_memory_sea']).toBeUndefined();
+    expect(b.auxCores.includes(AuxItem.MemoryOfSea)).toBe(false);
 
-    // 4. Base Flag has independent HP (does not die in 1 hit!)
+    // 4. Base Flag has independent HP (3 by default)
     engine.flag.invulnMs = 0;
     const flagHpBefore = run.flagHp;
     engine.spawnBullet({
@@ -223,21 +284,35 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.bosses.length).toBe(2); // Twin Rail-Striders!
     expect(run.battleNoFlag).toBe(true);
 
-    // Verify Twin Barrel multi-shot spawns 2 bullets
+    // Twin main cannon spawns 2 shells (3 at Lv3)
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     pTank.spawnAnimMs = 0;
     pTank.fireCooldownMs = 0;
-    installWeaponMod(run.players['1'], 'twin_barrel');
+    switchMainGun(run.players['1'], 'twin');
     engine.bullets = [];
     engine.tryFireWeapon(pTank, WeaponType.Normal);
     expect(engine.bullets.length).toBe(2);
+    run.players['1'].mainLevel = 3;
+    pTank.fireCooldownMs = 0;
+    engine.bullets = [];
+    pTank.activeSlots = 0;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    expect(engine.bullets.length).toBe(3);
+
+    // Bosses take at most 5 damage per hit
+    const boss = engine.tanks.find((t) => t.id === run.bosses[0].tankId)!;
+    boss.invulnMs = 0;
+    const bossHp = boss.armor;
+    engine.damageTank(boss, 50, 1, pTank.id);
+    expect(boss.armor).toBe(bossHp - 5);
 
     // Defeating both bosses triggers immediate boss victory via checkStageOutcome
     for (const bmItem of run.bosses.slice()) {
       const bt = engine.tanks.find((t) => t.id === bmItem.tankId);
       if (bt) {
         bt.invulnMs = 0;
-        engine.damageTank(bt, 999, 1, pTank.id);
+        bt.armor = 1;
+        engine.damageTank(bt, 1, 1, pTank.id);
       }
     }
     engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
@@ -259,10 +334,22 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.stageOut?.won).toBe(true);
   });
 
-  it('validates full content catalog (40 relics, 16 weapon mods, 15 field events), fire immunity fix & Thorn Aegis retaliation', () => {
-    expect(RELICS.length).toBeGreaterThanOrEqual(40);
-    expect(WEAPON_MODS.length).toBe(16);
+  it('validates the content catalog (one-line relics, 4 main guns, 15 events) and fire immunity', () => {
+    expect(RELICS.length).toBeGreaterThanOrEqual(28);
+    expect(new Set(RELICS.map((r) => r.id)).size).toBe(RELICS.length);
+    for (const r of RELICS) {
+      const en = typeof r.description === 'string' ? r.description : r.description.en;
+      expect(en.split('. ').length).toBe(1); // one sentence each
+      if (r.rarity === 'boss' && r.id !== 'aux_memory_sea') expect(en).toMatch(/but/);
+    }
+    expect(MAIN_GUNS.length).toBe(4);
     expect(FIELD_EVENTS.length).toBe(15);
+
+    // Every relic, main gun and map node has hand-drawn pixel art (scripts/gen_rl_icons.py)
+    for (const r of RELICS) expect(RL_GLYPH[r.id], r.id).toBeTypeOf('number');
+    for (const g of MAIN_GUNS) expect(RL_GLYPH[`gun_${g.id}`], g.id).toBeTypeOf('number');
+    for (const w of SUB_WEAPONS) expect(RL_GLYPH[SUB_WEAPON_GLYPH[w]], String(w)).toBeTypeOf('number');
+    for (const t of Object.keys(NODE_VISUALS)) expect(RL_NODE_ICON[t], t).toBeTypeOf('number');
 
     // Every choice of every field event resolves cleanly without throwing
     const rng = new DelphiRng(314159);
@@ -273,53 +360,56 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
         const out = resolveFieldEventChoice(testRun, ev.id, ch.id, rng);
         expect(out.en.length).toBeGreaterThan(0);
         expect(out.zh.length).toBeGreaterThan(0);
+        expect(testRun.players['1'].hull).toBeGreaterThanOrEqual(1);
       }
     }
 
-    // Pyromancer fire immunity works even when fire.ownerId !== 0, and Thorn Aegis retaliates on shield hit
-    const engine = new GameEngine([], {}, 5150);
-    const bm = new BattleManager();
-    engine.setBattle(bm.getBattle(ROGUELIKE_BATTLE_ID)!);
-    const host = new ModHost(engine);
-    host.register(ironProtocolMod, { defaultEnabled: true });
-
-    engine.startNewGame(false);
-    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    // Pyromancer fire immunity works even when fire.ownerId !== 0
+    const { engine } = bootRoguelike(5150);
     const run = getRunState(engine);
     const b = run.players['1'];
     b.chassisId = 'pyromancer';
-    grantRelicToBuild(b, 'thorn_aegis', true, run);
-
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     pTank.spawnAnimMs = 0;
     pTank.invulnMs = 0;
-    b.shield = 2;
-
-    // Simulate fire damage tick from enemy fire (fireDmgCooldownMs set to 750 right before damageTank)
+    const hullBefore = pTank.armor;
     pTank.fireDmgCooldownMs = 750;
-    const shieldBeforeFire = b.shield;
-    engine.damageTank(pTank, 1, 0, 777); // attackerId = 777 (non-zero!)
-    expect(b.shield).toBe(shieldBeforeFire); // Fire damage completely ignored!
-
-    // Simulate normal bullet hit -> absorbed by shield AND triggers 2 Thorn Aegis retaliation shots
-    pTank.fireDmgCooldownMs = 0;
-    pTank.invulnMs = 0;
-    engine.bullets = [];
     engine.damageTank(pTank, 1, 0, 777);
-    expect(b.shield).toBe(shieldBeforeFire - 1);
-    expect(engine.bullets.length).toBe(2);
+    expect(pTank.armor).toBe(hullBefore);
+    expect(run.battlePerfect).toBe(true);
+  });
+
+  it('discards in-progress runs from older save versions and never auto-heals Hull between battles', () => {
+    const { engine } = bootRoguelike(777);
+    const run = getRunState(engine);
+    const b = run.players['1'];
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.armor = 2;
+
+    // Win the battle: Hull stays at 2, perfect bonus not granted (hull was damaged)
+    run.battlePerfect = false;
+    const goldBefore = run.gold;
+    engine.enemyPool = [];
+    engine.enemiesRemainingToSpawn = 0;
+    for (const t of engine.tanks) if (!t.isPlayer) t.dead = true;
+    for (let i = 0; i < 400 && engine.state === 'playing'; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    for (let i = 0; i < 600 && run.phase === 'in_battle'; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(b.hull).toBe(2);
+    expect(run.gold).toBeGreaterThanOrEqual(goldBefore + 20);
+
+    // Old-version run data is discarded
+    engine.setModData(MOD_ID, { ...run, version: 1 });
+    const fresh = getRunState(engine);
+    expect(fresh.version).toBe(RUN_STATE_VERSION);
+    expect(fresh.active).toBe(false);
   });
 
   it('emits localized zh/en floating text for Roguelike cookies and suppresses vanilla HUD via beforeRenderHud', () => {
-    const engine = new GameEngine([], {}, 9001);
-    const bm = new BattleManager();
-    engine.setBattle(bm.getBattle(ROGUELIKE_BATTLE_ID)!);
-    const host = new ModHost(engine);
-    host.register(ironProtocolMod, { defaultEnabled: true });
-
-    engine.startNewGame(false);
-    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-
+    const { engine } = bootRoguelike(9001);
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     engine.floatingTexts = [];
 

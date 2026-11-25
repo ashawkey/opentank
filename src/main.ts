@@ -16,6 +16,7 @@ import {
   SaveSlotData,
 } from './engine/gameEngine';
 import { SoundManager } from './audio/soundManager';
+import { initThemePicker } from './themePicker';
 import { InputManager, emptyInput } from './input/inputManager';
 import { LockstepSession } from './net/lockstepSession';
 import { OnlineLobbyConfig, computeStagesHash } from './net/protocol';
@@ -2292,4 +2293,5 @@ async function bootstrap(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
+initThemePicker();
 void bootstrap();

@@ -407,6 +407,40 @@
         0,
         255
       ]
+    },
+    "RlNodes": {
+      "index": 101,
+      "file": "RlNodes.png",
+      "width": 160,
+      "height": 20,
+      "patternWidth": 20,
+      "patternHeight": 20,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "RlGlyphs": {
+      "index": 102,
+      "file": "RlGlyphs.png",
+      "width": 352,
+      "height": 110,
+      "patternWidth": 22,
+      "patternHeight": 22,
+      "cols": 16,
+      "rows": 5,
+      "count": 68,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
     }
   },
   "audio": [
