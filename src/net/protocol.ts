@@ -1,7 +1,7 @@
 import { OnlineMatchConfig, PlayerInputState, SaveSlotData } from '../engine/gameEngine';
 import { StageData } from '../data/stageLoader';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_REDUNDANT_INPUTS = 8;
 
 export interface OnlineLobbyConfig {
@@ -26,6 +26,8 @@ export type ControlMessage =
       battleId?: string;
       stageHash?: number;
       activeMods?: string[];
+      /** Installed mod id -> version, so the lobby can require identical mods (e.g. Iron Protocol) */
+      modVersions?: Record<string, string>;
     }
   | { type: 'lobby_config'; config: OnlineLobbyConfig }
   | { type: 'start_match'; config: OnlineMatchConfig; inputDelayTicks: number; epoch: number; saveSlot?: SaveSlotData }
@@ -37,7 +39,9 @@ export type ControlMessage =
   | { type: 'pong'; ts: number }
   | { type: 'sync_hash'; tick: number; hash: number }
   | { type: 'input_req'; epoch: number; fromTick: number; toTick: number }
-  | { type: 'input_res'; epoch: number; startTick: number; inputs: number[] };
+  | { type: 'input_res'; epoch: number; startTick: number; inputs: number[] }
+  /** Opaque, reliable & ordered message routed to the mod with the same id on the peer */
+  | { type: 'mod_msg'; modId: string; payload: unknown };
 
 /** Fast 32-bit FNV-1a checksum of a stage pack so peers can verify identical maps even if stageCount matches */
 export function computeStagesHash(stages: StageData[]): number {

@@ -91,6 +91,22 @@ export interface StageOutTransition {
   slideMode: 0 | 1 | 2; // 0=vertical, 1=diagonal corners, 2=horizontal (exact 0x4ca1e2 random(3))
 }
 
+/**
+ * Online link exposed to mods while a lockstep session is active (null when offline).
+ * Messages are reliable & ordered; each peer only receives messages sent by the other peer.
+ */
+export interface EngineNetLink {
+  readonly role: 'host' | 'guest';
+  readonly localPlayerNum: 1 | 2;
+  send(modId: string, payload: unknown): void;
+  /** Register the handler for messages addressed to `modId` (replaces any previous handler) */
+  onMessage(modId: string, handler: ((payload: unknown) => void) | null): void;
+  /** Called once when the link goes away (disconnect / back to lobby); `engine.net` is already null */
+  onDetach(modId: string, handler: (() => void) | null): void;
+  /** Host only: end the match for both peers and return to the online lobby */
+  leaveToLobby(): void;
+}
+
 export interface PlayerInputState {
   up: boolean;
   down: boolean;
@@ -259,6 +275,14 @@ export class GameEngine {
   state: GameScreenState = 'title';
   titleSelection = 0; // 0=1P, 1=2P, 2=Hiscore
   paused = false;
+  /**
+   * Set by mods while an out-of-battle menu phase is active (e.g. a Roguelike map or shop).
+   * Local `update()` and online lockstep stop stepping at the exact tick it is raised, so both
+   * peers freeze on the same tick and apply menu decisions before simulation resumes.
+   */
+  simulationHeld = false;
+  /** Active online lockstep link for mods (set by LockstepSession while a match is running) */
+  net: EngineNetLink | null = null;
 
   stageIndex = 0;      // 0-based index into stages[]
   stageNumber = 1;     // display stage counter (increments continuously)
@@ -534,6 +558,7 @@ export class GameEngine {
     this.stageNumber = 1;
     this.unlockedStages.clear();
     this.paused = false;
+    this.simulationHeld = false;
     this.hasActiveRun = true;
 
     this.players = [
@@ -717,6 +742,7 @@ export class GameEngine {
 
   returnToTitle(): void {
     this.paused = false;
+    this.simulationHeld = false;
     this.stageOut = null;
     // Sync active player tank loadouts to profiles before clearing entities so returning from ESC keeps current stage & progress
     for (const t of this.tanks) {
@@ -976,7 +1002,7 @@ export class GameEngine {
 
   /** Advance simulation by real frame delta (ms) using exact 20ms fixed timestep */
   update(realDtMs: number, p1Input: PlayerInputState, p2Input: PlayerInputState): void {
-    if (this.paused) return;
+    if (this.paused || this.simulationHeld) return;
 
     const clamped = Math.min(100, Math.max(0, realDtMs));
     const speedMult = GAME_SPEED_TABLE[Math.max(0, Math.min(4, this.options.gameSpeed))];
@@ -3729,6 +3755,7 @@ export class GameEngine {
       JSON.parse(JSON.stringify(slot.players[1])),
     ];
     this.modData = slot.modData ? JSON.parse(JSON.stringify(slot.modData)) : {};
+    this.simulationHeld = false;
     if (this.hooks.has('onLoadSave')) {
       this.hooks.emit('onLoadSave', { engine: this, slot });
     }

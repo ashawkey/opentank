@@ -12,6 +12,7 @@ import {
 } from '../content/weapons';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
+  addGold,
   canUpgradeWeapon,
   getPlayerBuild,
   getWeaponLevel,
@@ -193,8 +194,7 @@ export function applyOffer(run: RunState, build: PlayerBuildState, kind: DraftOp
       run.flagHp += 1;
       return true;
     case 'gold_pack':
-      run.gold += goldAmount;
-      run.stats.goldEarned += goldAmount;
+      addGold(run, build.playerNum, goldAmount);
       return true;
   }
   return false;
@@ -271,8 +271,8 @@ export function describeOffer(
   return { title: refId, desc: '', tag: '' };
 }
 
-export function spawnScrapCoin(run: RunState, x: number, y: number, value: number): void {
-  run.coins.push({ id: run.nextLocalId++, x, y, value, ageMs: 0, lifeMs: 14000 });
+export function spawnScrapCoin(run: RunState, x: number, y: number, value: number, owner: 0 | 1 | 2 = 0): void {
+  run.coins.push({ id: run.nextLocalId++, owner, x, y, value, ageMs: 0, lifeMs: 14000 });
 }
 
 export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number): void {
@@ -292,6 +292,7 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
     let bestMagnet = 96;
 
     for (const pt of playerTanks) {
+      if (coin.owner !== 0 && pt.playerNum !== coin.owner) continue;
       const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
       const stats = computeEffectiveBuildStats(run, b, engine, pt);
       const d = Math.hypot(pt.x + 16 - coin.x, pt.y + 16 - coin.y);
@@ -314,8 +315,7 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
         const b = getPlayerBuild(run, nearest.playerNum as 1 | 2);
         const stats = computeEffectiveBuildStats(run, b, engine, nearest);
         const gained = Math.max(1, Math.round(coin.value * stats.goldMult));
-        run.gold += gained;
-        run.stats.goldEarned += gained;
+        addGold(run, b.playerNum, gained);
         engine.spawnFloatingText(`+${gained}G`, coin.x - 10, coin.y - 10, 'Text2');
         engine.playSfx('GetCookie');
         run.coins.splice(i, 1);
@@ -351,10 +351,9 @@ export function handleRoguelikeCookiePickup(
   if (tank.isPlayer) {
     const build = getPlayerBuild(run, tank.playerNum as 1 | 2);
     const stats = computeEffectiveBuildStats(run, build, engine, tank);
-    const addGold = (base: number) => {
+    const giveGold = (base: number) => {
       const gained = Math.round(base * stats.goldMult);
-      run.gold += gained;
-      run.stats.goldEarned += gained;
+      addGold(run, build.playerNum, gained);
       return gained;
     };
     const addAmmo = (amount: number) => {
@@ -369,7 +368,7 @@ export function handleRoguelikeCookiePickup(
       case CookieType.Score2000: {
         const base =
           cookie === CookieType.Score2000 ? 20 : cookie === CookieType.Score1000 ? 12 : cookie === CookieType.Score500 ? 8 : 5;
-        engine.spawnFloatingText(`+${addGold(base)}G`, tank.x, tank.y - 12, 'Text2');
+        engine.spawnFloatingText(`+${giveGold(base)}G`, tank.x, tank.y - 12, 'Text2');
         break;
       }
       case CookieType.ArmorUp:
@@ -384,7 +383,7 @@ export function handleRoguelikeCookiePickup(
             zh: '+1 护盾',
           });
         } else {
-          engine.spawnFloatingText(`+${addGold(8)}G`, tank.x, tank.y - 12, 'Text2');
+          engine.spawnFloatingText(`+${giveGold(8)}G`, tank.x, tank.y - 12, 'Text2');
         }
         break;
       }
@@ -426,7 +425,7 @@ export function handleRoguelikeCookiePickup(
       }
       case CookieType.FlagGuard: {
         if (run.battleNoFlag) {
-          engine.spawnFloatingText(`+${addGold(15)}G`, tank.x, tank.y - 12, 'Text2');
+          engine.spawnFloatingText(`+${giveGold(15)}G`, tank.x, tank.y - 12, 'Text2');
         } else {
           engine.guardFlag(false);
           engine.spawnFloatingText('BASE FORTIFY', tank.x, tank.y - 12, 'Text2', {
@@ -440,7 +439,7 @@ export function handleRoguelikeCookiePickup(
       case CookieType.MaxSpeedPower:
       case CookieType.MaxCaissonArmor: {
         addAmmo(WEAPONS[build.subWeapon].ammoBase);
-        const gained = addGold(40);
+        const gained = giveGold(40);
         engine.spawnFloatingText(`VAULT CACHE +${gained}G`, tank.x - 16, tank.y - 14, 'Text', {
           kind: 'localized',
           en: `VAULT CACHE +${gained}G`,
@@ -512,13 +511,11 @@ export function resolveFieldEventChoice(
   run: RunState,
   eventId: string,
   choiceId: string,
-  rng: DelphiRng
+  rng: DelphiRng,
+  playerNum: 1 | 2 = 1
 ): Outcome {
-  const b = run.players['1'];
-  const gainGold = (n: number) => {
-    run.gold += n;
-    run.stats.goldEarned += n;
-  };
+  const b = getPlayerBuild(run, playerNum);
+  const gainGold = (n: number) => addGold(run, playerNum, n);
   const loseHull = (n: number) => {
     b.hull = Math.max(1, b.hull - n);
   };
@@ -561,8 +558,8 @@ export function resolveFieldEventChoice(
     b.specialAmmo = maxAmmoFor(b.subWeapon);
   };
   const pay = (cost: number): boolean => {
-    if (run.gold < cost) return false;
-    run.gold -= cost;
+    if (b.gold < cost) return false;
+    b.gold -= cost;
     return true;
   };
   const noGold = (cost: number): Outcome => ({ en: `Not enough Gold (need ${cost}G).`, zh: `金币不足 ${cost}G。` });

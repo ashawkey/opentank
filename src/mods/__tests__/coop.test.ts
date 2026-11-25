@@ -1,0 +1,257 @@
+import { describe, expect, it } from 'vitest';
+import { FIXED_TICK_MS } from '../../data/constants';
+import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
+import { GameEngine, OnlineMatchConfig } from '../../engine/gameEngine';
+import { emptyInput } from '../../input/inputManager';
+import { LockstepSession } from '../../net/lockstepSession';
+import { createInMemoryTransportPair } from '../../net/transport';
+import { ModHost } from '../modHost';
+import { ironProtocolMod, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
+import { CoopFlow, getDepotRepairAmount } from '../builtin/roguelike/core/coopFlow';
+import { getSelectableNodeIds } from '../builtin/roguelike/core/runDirector';
+import { getMenu, getRunState } from '../builtin/roguelike/state';
+import type { RunState } from '../builtin/roguelike/types';
+
+/**
+ * The mod's menus need a DOM only for rendering; the flow itself is DOM-free, so these tests
+ * drive `CoopFlow` directly (the same object the screens call) and inspect RunState.
+ */
+function setupEngine(seed: number) {
+  const engine = new GameEngine([], {}, seed);
+  engine.setBattle(new BattleManager().getBattle(ROGUELIKE_BATTLE_ID)!);
+  const host = new ModHost(engine);
+  host.register(ironProtocolMod, { defaultEnabled: true });
+  return engine;
+}
+
+/** CoopFlow bound to an engine's mod data (shares state with the mod's own instance) */
+function flowFor(engine: GameEngine): CoopFlow {
+  return new CoopFlow(engine);
+}
+
+function finishBattle(engine: GameEngine): void {
+  engine.enemyPool = [];
+  engine.enemiesRemainingToSpawn = 0;
+  for (let i = 0; i < 2000 && getRunState(engine).phase === 'in_battle'; i++) {
+    for (const t of engine.tanks) if (!t.isPlayer) t.dead = true;
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+  }
+}
+
+describe('Iron Protocol co-op flow', () => {
+  it('solo: chassis -> map -> battle -> reward -> map, simulation held only during menus', () => {
+    const engine = setupEngine(11);
+    engine.startNewGame(false);
+    const flow = flowFor(engine);
+    let run = getRunState(engine);
+    expect(run.phase).toBe('chassis_pick');
+    expect(engine.simulationHeld).toBe(true);
+
+    flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    run = getRunState(engine);
+    expect(run.phase).toBe('sector_map');
+    expect(run.players['1'].chassisId).toBe('bastion');
+
+    const first = getSelectableNodeIds(run)[0];
+    flow.dispatch({ t: 'vote_node', nodeId: first });
+    run = getRunState(engine);
+    expect(run.phase).toBe('in_battle');
+    expect(engine.simulationHeld).toBe(false);
+
+    finishBattle(engine);
+    run = getRunState(engine);
+    expect(run.phase).toBe('reward_draft');
+    expect(engine.simulationHeld).toBe(true);
+    const opt = getMenu(run, 1).draft![1];
+    flow.dispatch({ t: 'draft_take', uid: opt.uid });
+    expect(getRunState(engine).phase).toBe('sector_map');
+  });
+
+  it('local 2P: shared screens, P1 chooses then P2, each with their own reward / shop / gold', () => {
+    const engine = setupEngine(22);
+    engine.startNewGame(true);
+    const flow = flowFor(engine);
+    let run = getRunState(engine);
+    expect(run.playerCount).toBe(2);
+
+    expect(flow.actingPlayer()).toBe(1);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    expect(flow.actingPlayer()).toBe(2);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'pyromancer' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    run = getRunState(engine);
+    expect(run.players['2'].chassisId).toBe('pyromancer');
+    expect(run.players['1'].gold).toBe(50);
+    expect(run.players['2'].gold).toBe(50);
+
+    // Shared map: one pick (P1) moves the team
+    flow.dispatch({ t: 'vote_node', nodeId: getSelectableNodeIds(run)[0] });
+    finishBattle(engine);
+    run = getRunState(engine);
+    expect(run.phase).toBe('reward_draft');
+    // Personal rewards: different option lists per player
+    expect(getMenu(run, 1).draft).not.toEqual(getMenu(run, 2).draft);
+
+    flow.dispatch({ t: 'draft_skip' }); // P1 skips (+gold)
+    expect(getRunState(engine).phase).toBe('reward_draft'); // still waiting on P2
+    expect(flow.actingPlayer()).toBe(2);
+    const p2Opt = getMenu(getRunState(engine), 2).draft![0];
+    flow.dispatch({ t: 'draft_take', uid: p2Opt.uid });
+    run = getRunState(engine);
+    expect(run.phase).toBe('sector_map');
+    expect(run.players['1'].gold).toBeGreaterThan(run.players['2'].gold - 1); // P1 got the skip bonus
+
+    // Depot: each player picks once; the run waits for both
+    run.phase = 'sector_map';
+    const fake = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
+    fake.type = 'depot';
+    run.players['1'].hull = 1;
+    run.players['2'].hull = 1;
+    flow.dispatch({ t: 'vote_node', nodeId: fake.id });
+    run = getRunState(engine);
+    expect(run.phase).toBe('depot');
+    flow.dispatch({ t: 'depot', choice: 'heal' });
+    expect(getRunState(engine).phase).toBe('depot');
+    flow.dispatch({ t: 'depot', choice: 'heal' });
+    run = getRunState(engine);
+    expect(run.phase).toBe('sector_map');
+    expect(run.players['1'].hull).toBe(1 + getDepotRepairAmount(run, 1));
+    expect(run.players['2'].hull).toBe(1 + getDepotRepairAmount(run, 2));
+  });
+
+  it('online 2P: shared map needs both votes, personal phases wait for both, peers stay in sync', () => {
+    const { a, b, advanceClock } = createInMemoryTransportPair({ latencyMs: 30 });
+    const hostEngine = setupEngine(1);
+    const guestEngine = setupEngine(2);
+    const versions = { [ROGUELIKE_MOD_ID]: ironProtocolMod.manifest.version };
+    let desyncs = 0;
+    const hostS = new LockstepSession('host', a, hostEngine, 'Host', { onDesync: () => desyncs++ }, { modVersions: versions });
+    const guestS = new LockstepSession('guest', b, guestEngine, 'Guest', { onDesync: () => desyncs++ }, { modVersions: versions });
+    hostS.sendHello();
+    guestS.sendHello();
+    advanceClock(40);
+    expect(guestS.peerModVersions).toEqual(versions);
+
+    const cfg: OnlineMatchConfig = {
+      seed: 0x1234,
+      battleId: ROGUELIKE_BATTLE_ID,
+      difficulty: 2,
+      credits: 0,
+      gameSpeed: 1,
+      startStage: 0,
+      friendlyFire: false,
+      randomStages: true,
+      p1Name: 'Host',
+      p2Name: 'Guest',
+    };
+    hostS.hostStartMatch(cfg, 3);
+    advanceClock(40);
+    expect(guestS.phase).toBe('playing');
+
+    const hostFlow = flowFor(hostEngine);
+    const guestFlow = flowFor(guestEngine);
+    hostFlow.attachNet();
+    guestFlow.attachNet();
+    const pump = (frames = 4) => {
+      for (let i = 0; i < frames; i++) {
+        hostS.update(20, emptyInput());
+        guestS.update(20, emptyInput());
+        advanceClock(20);
+      }
+    };
+    const runs = (): [RunState, RunState] => [getRunState(hostEngine), getRunState(guestEngine)];
+    const expectSameRun = () => {
+      const [h, g] = runs();
+      expect(JSON.stringify(g)).toBe(JSON.stringify(h));
+    };
+
+    // Guest received the chassis-pick phase from the host
+    pump();
+    expect(runs()[1].phase).toBe('chassis_pick');
+    expect(guestEngine.simulationHeld).toBe(true);
+    expect(guestFlow.actingPlayer()).toBe(2);
+
+    hostFlow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    guestFlow.dispatch({ t: 'pick_chassis', chassis: 'sapper' });
+    pump();
+    hostFlow.dispatch({ t: 'start_run', protocol: 0 });
+    pump();
+    expectSameRun();
+    let [hr] = runs();
+    expect(hr.phase).toBe('sector_map');
+    expect(hr.players['2'].chassisId).toBe('sapper');
+
+    // Disagreeing votes do not move; agreeing votes start the battle on both peers
+    const [n1, n2] = getSelectableNodeIds(hr);
+    hostFlow.dispatch({ t: 'vote_node', nodeId: n1 });
+    guestFlow.dispatch({ t: 'vote_node', nodeId: n2 ?? n1 });
+    pump();
+    if (n2) {
+      expect(runs()[0].phase).toBe('sector_map');
+      expect(getMenu(runs()[1], 1).vote).toBe(n1);
+      guestFlow.dispatch({ t: 'vote_node', nodeId: n1 });
+      pump();
+    }
+    expect(runs()[0].phase).toBe('in_battle');
+    expect(runs()[1].phase).toBe('in_battle');
+    expect(hostEngine.simulationHeld).toBe(false);
+    expect(guestEngine.simulationHeld).toBe(false);
+
+    // Play a few lockstep seconds; then end the battle on both peers at the same tick.
+    // The reward phase is built by the host inside that tick; run enough sync-hash checkpoints
+    // (every 50 ticks) around it to make sure that never reads as a desync.
+    pump(200);
+    expect(hostS.currentTick).toBeGreaterThan(100);
+    for (const e of [hostEngine, guestEngine]) {
+      e.enemyPool = [];
+      e.enemiesRemainingToSpawn = 0;
+      for (const t of e.tanks) if (!t.isPlayer) t.dead = true;
+    }
+    // Step one lockstep tick at a time so we know exactly which tick the reward phase starts on
+    let rewardTick = -1;
+    for (let i = 0; i < 4000 && runs()[0].phase === 'in_battle'; i++) {
+      hostS.update(20, emptyInput());
+      guestS.update(20, emptyInput());
+      advanceClock(20);
+      if (runs()[0].phase !== 'in_battle') rewardTick = hostS.currentTick;
+    }
+    pump();
+    advanceClock(100);
+    expect(rewardTick).toBeGreaterThan(0);
+    expect(desyncs).toBe(0);
+    [hr] = runs();
+    expect(hr.phase).toBe('reward_draft');
+    expect(hostEngine.simulationHeld).toBe(true);
+    expect(guestEngine.simulationHeld).toBe(true);
+    // Both peers froze on the same lockstep tick
+    expect(hostS.currentTick).toBe(guestS.currentTick);
+    expect(hostEngine.computeSyncHash()).toBe(guestEngine.computeSyncHash());
+    expectSameRun();
+
+    // Each player takes their own reward; the phase only ends when both are done
+    hostFlow.dispatch({ t: 'draft_skip' });
+    pump();
+    expect(runs()[1].phase).toBe('reward_draft');
+    expect(getMenu(runs()[1], 1).done).toBe(true);
+    const gOpt = getMenu(runs()[1], 2).draft![0];
+    guestFlow.dispatch({ t: 'draft_take', uid: gOpt.uid });
+    pump();
+    expectSameRun();
+    expect(runs()[1].phase).toBe('sector_map');
+
+    // Next battle after a full menu round trip: lockstep resumes in sync
+    hostFlow.dispatch({ t: 'vote_node', nodeId: getSelectableNodeIds(runs()[0])[0] });
+    guestFlow.dispatch({ t: 'vote_node', nodeId: getSelectableNodeIds(runs()[1])[0] });
+    pump();
+    expect(runs()[0].phase).toBe(runs()[1].phase);
+    // Several sync-hash checkpoints (every 50 ticks) after resuming must all match
+    const resumeTick = hostS.currentTick;
+    pump(300);
+    advanceClock(100);
+    expect(hostS.currentTick - resumeTick).toBeGreaterThan(150);
+    expect(desyncs).toBe(0);
+    expect(hostS.desynced).toBe(false);
+    expect(guestS.desynced).toBe(false);
+  });
+});

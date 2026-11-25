@@ -180,9 +180,9 @@ export function renderRoguelikeHud(
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
-  // ---------- TOP-LEFT: shared gold & sector caption (+ perfect-battle star; shared by both players) ----------
+  // ---------- TOP-LEFT: P1 gold & sector caption (+ shared perfect-battle star) ----------
   pattern(ctx, COIN_ROWS, COIN_PALETTE, 12, 18, 1);
-  renderer.drawBitmapText(String(run.gold), 24, 10, 'Text', 1);
+  renderer.drawBitmapText(String(p1.gold), 24, 10, 'Text', 1);
   const caption = zh ? `第${run.act}战区 · ${floorNum}层 · ${nodeVis.labelZh}` : `ACT ${run.act}-${floorNum} ${nodeVis.labelEn.toUpperCase()}`;
   label(ctx, caption, 12, 36, nodeVis.color, { size: 10 });
   if (run.battlePerfect) {
@@ -224,9 +224,14 @@ export function renderRoguelikeHud(
   renderCombo(renderer, engine, 0, 12, 74, 'left', zh);
   renderPlayerDeck(engine, ctx, renderer, p1, 12, lang);
   if (twoP) {
+    // P2 column mirrors P1: gold top-right, relics & combo underneath, deck bottom-right
     const p2 = run.players['2'];
-    renderRelicStrip(ctx, renderer, p2, SCREEN_WIDTH - 12, 8, 'right');
-    renderCombo(renderer, engine, 1, SCREEN_WIDTH - 12, 32, 'right', zh);
+    const gold = String(p2.gold);
+    const gx = SCREEN_WIDTH - 12 - gold.length * 12;
+    pattern(ctx, COIN_ROWS, COIN_PALETTE, gx - 12, 18, 1);
+    renderer.drawBitmapText(gold, gx, 10, 'Text', 1);
+    renderRelicStrip(ctx, renderer, p2, SCREEN_WIDTH - 12, 50, 'right');
+    renderCombo(renderer, engine, 1, SCREEN_WIDTH - 12, 74, 'right', zh);
     renderPlayerDeck(engine, ctx, renderer, p2, 506, lang);
   }
 

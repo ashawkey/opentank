@@ -173,6 +173,7 @@ export interface Translations {
   onlineWarnLocalOnly: string;
   onlineStageMismatch: string;
   onlineModMismatch: string;
+  onlineRequiredModMismatch: (mod: string, mine: string, theirs: string) => string;
   onlineBattleMissingGuest: string;
   onlineWaitingPartner: string;
   onlineReconnectingBanner: string;
@@ -411,6 +412,7 @@ export const I18N: Record<Lang, Translations> = {
     onlineWarnLocalOnly: 'Note: Only LAN addresses were gathered (STUN unreachable). Cross-network P2P may fail.',
     onlineStageMismatch: 'Warning: stage packs differ between peers. Use identical battles to avoid desync.',
     onlineModMismatch: 'Warning: active mods or load order differ between peers (may cause desync).',
+    onlineRequiredModMismatch: (mod, mine, theirs) => `This battle needs the same "${mod}" on both sides (you: ${mine}, partner: ${theirs}).`,
     onlineBattleMissingGuest: 'Warning: Host selected a custom battle you do not have installed.',
     onlineWaitingPartner: 'Waiting for partner...',
     onlineReconnectingBanner: 'Network unstable — trying to reconnect...',
@@ -672,6 +674,7 @@ export const I18N: Record<Lang, Translations> = {
     onlineWarnLocalOnly: '提示：仅收集到局域网地址（STUN 暂不可达），跨公网联机可能失败。',
     onlineStageMismatch: '注意：双方关卡包数据不一致，请切换为相同战役以防不同步。',
     onlineModMismatch: '注意：双方启用的模组或加载顺序不一致，开局可能导致不同步。',
+    onlineRequiredModMismatch: (mod, mine, theirs) => `该战役要求双方安装相同版本的「${mod}」（你：${mine}，队友：${theirs}）。`,
     onlineBattleMissingGuest: '注意：房主选择了你本地未安装的自定义战役，开局将会不同步。',
     onlineWaitingPartner: '正在等待队友响应...',
     onlineReconnectingBanner: '网络波动，正在尝试自动恢复连接...',

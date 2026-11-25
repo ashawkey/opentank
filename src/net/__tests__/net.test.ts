@@ -14,6 +14,7 @@ import {
 import { decodeSdpBlob, encodeSdpBlob, hasPublicIceCandidate } from '../sdpCodec';
 import { createInMemoryTransportPair } from '../transport';
 import { LockstepSession } from '../lockstepSession';
+import { emptyInput } from '../../input/inputManager';
 
 function loadOfficialStages() {
   const buf = readFileSync(resolve(__dirname, '../../../public/assets/data/Stage.dat'));
@@ -446,5 +447,70 @@ describe('LockstepSession End-to-End Sync', () => {
 
     expect(disconnectReason).toBe('timeout');
     expect(hostSession.phase).toBe('disconnected');
+  });
+
+  it('holds both peers on the same tick when a mod raises simulationHeld, without false desync on a checkpoint tick', () => {
+    const { a, b, advanceClock } = createInMemoryTransportPair({ latencyMs: 20 });
+    const hostEngine = new GameEngine([]);
+    const guestEngine = new GameEngine([]);
+    let desyncs = 0;
+    const hostS = new LockstepSession('host', a, hostEngine, 'H', { onDesync: () => desyncs++ });
+    const guestS = new LockstepSession('guest', b, guestEngine, 'G', { onDesync: () => desyncs++ });
+
+    // Mimic a mod menu phase: at lockstep tick 200 (a sync-hash checkpoint) both peers hold;
+    // only the host builds the menu state inside that tick and later mirrors it to the guest.
+    for (const [eng, isHost] of [[hostEngine, true], [guestEngine, false]] as const) {
+      eng.hooks.on('afterTick', ({ engine }) => {
+        if (engine.tickCount === 200) {
+          engine.simulationHeld = true;
+          if (isHost) engine.setModData('menu', { built: 1 });
+        }
+      });
+    }
+    let received: unknown = null;
+    guestS.netLink.onMessage('menu', (p) => (received = p));
+
+    hostS.hostStartMatch(
+      { seed: 9, difficulty: 2, credits: 3, gameSpeed: 1, startStage: 0, friendlyFire: false, randomStages: true, p1Name: 'H', p2Name: 'G' },
+      3
+    );
+    advanceClock(30);
+    expect(hostEngine.net).toBe(hostS.netLink);
+    expect(guestEngine.net).toBe(guestS.netLink);
+
+    const step = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        hostS.update(20, emptyInput());
+        guestS.update(20, emptyInput());
+        advanceClock(20);
+      }
+    };
+    step(400);
+    expect(hostS.currentTick).toBe(200);
+    expect(guestS.currentTick).toBe(200);
+    advanceClock(100);
+    expect(desyncs).toBe(0);
+
+    // Host mirrors its state through the mod channel, then both resume
+    hostS.netLink.send('menu', hostEngine.getModData('menu'));
+    advanceClock(30);
+    expect(received).toEqual({ built: 1 });
+    guestEngine.setModData('menu', received as Record<string, unknown>);
+    hostEngine.simulationHeld = false;
+    guestEngine.simulationHeld = false;
+    step(200);
+    advanceClock(100);
+    expect(hostS.currentTick).toBeGreaterThan(350);
+    expect(desyncs).toBe(0);
+
+    // Leaving the match detaches the mod link on both sides
+    let detached = 0;
+    hostS.netLink.onDetach('menu', () => detached++);
+    guestS.netLink.onDetach('menu', () => detached++);
+    hostS.returnToLobby();
+    advanceClock(30);
+    expect(hostEngine.net).toBeNull();
+    expect(guestEngine.net).toBeNull();
+    expect(detached).toBe(2);
   });
 });

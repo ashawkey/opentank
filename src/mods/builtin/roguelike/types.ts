@@ -4,7 +4,7 @@ import type { LocalizedText } from '../../modHost';
 export const ROGUELIKE_MOD_ID = 'builtin-roguelike-iron-protocol';
 export const STORAGE_ROGUELIKE_META = 'tank1d22_roguelike_meta_v1';
 /** Bump to invalidate in-progress runs from older saves */
-export const RUN_STATE_VERSION = 2;
+export const RUN_STATE_VERSION = 3;
 
 export type Rarity = 'common' | 'rare' | 'boss' | 'cursed';
 
@@ -99,6 +99,8 @@ export interface PlayerBuildState {
   subWeapon: WeaponType;
   subLevel: number; // 1..3 (also drives vanilla powerLvl)
   specialAmmo: number;
+  /** Gold is personal (shop / rewards are per player, like Slay the Spire 2 co-op) */
+  gold: number;
   relics: Record<string, number>; // relicId -> 1 (relics never stack)
   auxCores: AuxItem[];
   stillTimerMs: number;
@@ -125,6 +127,8 @@ export interface DraftOption {
 
 export interface ScrapCoin {
   id: number;
+  /** Player who earned this coin (only they can collect it); 0 = anyone */
+  owner: 0 | 1 | 2;
   x: number;
   y: number;
   value: number;
@@ -191,6 +195,24 @@ export type RunPhase =
   | 'victory'
   | 'defeat';
 
+/**
+ * Per-player state of the current out-of-battle menu phase. Lives in RunState so it is
+ * saved and mirrored to the online partner together with the rest of the run.
+ */
+export interface PlayerMenuState {
+  /** Finished the current phase (reward taken, left shop, depot action, event continued...) */
+  done: boolean;
+  /** Sector-map node this player wants to travel to (online co-op vote) */
+  vote: string | null;
+  chassis: ChassisId | null;
+  draft: DraftOption[] | null;
+  draftRerolls: number;
+  shop: ShopStockItem[] | null;
+  shopRerollCost: number;
+  /** Event result text after this player chose */
+  outcome: { en: string; zh: string } | null;
+}
+
 export interface RunStats {
   kills: number;
   elitesKilled: number;
@@ -207,7 +229,6 @@ export interface RunState extends Record<string, unknown> {
   protocol: number; // Ascension 0..10
   act: number;      // 1, 2, 3, or 4+ (Endless Abyss)
   endlessLoop: number;
-  gold: number;
   flagHp: number;
   flagMaxHp: number;
   flagTurretCdMs: number;
@@ -216,13 +237,13 @@ export interface RunState extends Record<string, unknown> {
   currentNodeId: string | null;
   lastCompletedNodeId: string | null;
   players: Record<'1' | '2', PlayerBuildState>;
-  activeShop: ShopStockItem[] | null;
-  shopRerollCost: number;
-  activeDraft: DraftOption[] | null;
-  draftRerollsLeft: number;
+  /** Number of players taking part in menus (1 solo, 2 local / online co-op) */
+  playerCount: 1 | 2;
+  menu: Record<'1' | '2', PlayerMenuState>;
   draftIsBoss: boolean;
   activeEventId: string | null;
-  depotUsed: boolean;
+  /** Engine-side effect to run after this state is applied (on every peer, exactly once) */
+  pendingEffect: 'start_battle' | 'return_title' | null;
   /** Per-battle transient state (JSON-serializable for save/sync!) */
   battleNodeType: NodeType;
   battleNoFlag: boolean;

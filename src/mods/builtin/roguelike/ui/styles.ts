@@ -633,6 +633,70 @@ const CSS_TEXT = `
   border-left: 3px solid #a3e635;
 }
 
+/* ---------- Co-op: party strip, wait banners, player badges, map votes ---------- */
+.rl-party {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: -2px 0 2px;
+}
+.rl-party-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+  padding: 0 6px 0 3px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--rl-dim);
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid #6c5e3b;
+  text-shadow: 1px 1px 0 #000;
+}
+.rl-party-pill.p1 { border-color: #9a7827; }
+.rl-party-pill.p2 { border-color: #0e7490; }
+.rl-party-pill.done { color: var(--rl-jade); border-color: #4d7c0f; }
+.rl-party-pill .rl-bmp { zoom: 0.75; }
+.rl-pbadge {
+  display: inline-block;
+  padding: 0 3px;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 900;
+  line-height: 12px;
+  color: #000;
+  background: #fde047;
+  box-shadow: 1px 1px 0 #000;
+  vertical-align: middle;
+}
+.rl-pbadge.p2 { background: #7dd3fc; }
+.rl-wait-banner {
+  flex-shrink: 0;
+  margin-top: 4px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 800;
+  text-align: center;
+  color: var(--rl-pale);
+  background: rgba(0, 0, 0, 0.55);
+  border-top: 1px solid #6c5e3b;
+  text-shadow: 1px 1px 0 #000;
+  animation: rlBlink 1.2s steps(1) infinite;
+}
+.rl-wait-banner.warn { color: #fca5a5; animation: none; }
+.rl-wait-banner.done { color: var(--rl-jade); animation: none; }
+.rl-vote {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 1px;
+  z-index: 3;
+  pointer-events: none;
+}
+
 /* ---------- Chassis picker ---------- */
 .rl-chassis-layout { display: grid; grid-template-columns: 1fr 1.05fr; gap: 6px; flex: 1; min-height: 0; }
 .rl-chassis-list { display: flex; flex-direction: column; gap: 3px; }

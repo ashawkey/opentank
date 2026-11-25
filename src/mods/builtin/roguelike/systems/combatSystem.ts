@@ -17,6 +17,7 @@ import { BOSS_SPECS, ELITE_AFFIX_LIST, getActBossId } from '../content/affixes';
 import { getMainGunProfile } from '../content/weapons';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
+  addGold,
   anyPlayerHasRelic,
   getActivePlayerBuilds,
   getPlayerBuild,
@@ -1020,7 +1021,7 @@ export function handleRoguelikeTankKilled(
   const b = getPlayerBuild(run, attackerTeam);
   const redGold = hasRelic(b, 'bounty_ledger') ? GOLD_PER_KILL.red * 2 : GOLD_PER_KILL.red;
   const baseGold = bossMeta ? GOLD_PER_KILL.boss : eliteMeta ? GOLD_PER_KILL.elite : tank.isRed ? redGold : GOLD_PER_KILL.normal;
-  spawnScrapCoin(run, tank.x + 16, tank.y + 16, baseGold);
+  spawnScrapCoin(run, tank.x + 16, tank.y + 16, baseGold, attackerTeam);
 
   const attackerTank = engine.tanks.find((t) => t.id === attackerId && !t.dead);
   const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
@@ -1109,14 +1110,17 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
     b.shield = b.maxShield;
   }
 
+  // Clear bonus goes to every player; leftover scrap goes to its owner (unowned scrap is split evenly)
   const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
-  run.gold += bonus;
-  run.stats.goldEarned += bonus;
-
-  // Auto-collect leftover Scrap Gold on field at victory
+  const nums = builds.map((b) => b.playerNum);
+  for (const pn of nums) addGold(run, pn, bonus);
+  let unowned = 0;
   for (const c of run.coins) {
-    run.gold += c.value;
-    run.stats.goldEarned += c.value;
+    if (c.owner !== 0 && nums.includes(c.owner)) addGold(run, c.owner, c.value);
+    else unowned += c.value;
   }
+  const share = Math.floor(unowned / nums.length);
+  for (const pn of nums) addGold(run, pn, share);
+  addGold(run, nums[0], unowned - share * nums.length);
   run.coins = [];
 }

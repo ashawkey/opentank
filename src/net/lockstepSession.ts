@@ -1,6 +1,6 @@
 import { FIXED_TICK_MS, GAME_SPEED_TABLE } from '../data/constants';
 import { resetEntityIdCounter } from '../engine/entities';
-import { GameEngine, OnlineMatchConfig, PlayerInputState, SaveSlotData } from '../engine/gameEngine';
+import { EngineNetLink, GameEngine, OnlineMatchConfig, PlayerInputState, SaveSlotData } from '../engine/gameEngine';
 import {
   ControlMessage,
   MAX_REDUNDANT_INPUTS,
@@ -22,10 +22,13 @@ export interface LockstepCallbacks {
     stageCount: number,
     battleId?: string,
     stageHash?: number,
-    activeMods?: string[]
+    activeMods?: string[],
+    modVersions?: Record<string, string>
   ) => void;
   onProtocolMismatch?: (peerVersion: number, localVersion: number) => void;
   onLobbyConfig?: (config: OnlineLobbyConfig) => void;
+  /** Runs right before the engine starts the match on this peer (e.g. enable the battle's mod) */
+  beforeMatchStart?: (config: OnlineMatchConfig, saveSlot?: SaveSlotData) => void;
   onMatchStarted?: (config: OnlineMatchConfig) => void;
   onPauseChanged?: (pausedBy: 1 | 2 | null) => void;
   onReturnLobby?: () => void;
@@ -37,6 +40,8 @@ export interface LockstepCallbacks {
 
 export interface LockstepSessionOptions {
   activeMods?: string[];
+  /** Installed mod id -> version, exchanged in `hello` so the lobby can require matching mods */
+  modVersions?: Record<string, string>;
 }
 
 const SYNC_HASH_INTERVAL_TICKS = 50;
@@ -63,7 +68,15 @@ export class LockstepSession {
   peerStageCount: number | null = null;
   peerStageHash: number | null = null;
   peerActiveMods: string[] | null = null;
+  peerModVersions: Record<string, string> | null = null;
+  readonly localModVersions: Record<string, string>;
   inputDelayTicks = 3;
+  private readonly modHandlers = new Map<string, (payload: unknown) => void>();
+  private readonly detachHandlers = new Map<string, () => void>();
+  /** Mod messages received before the mod registered a handler (e.g. right after match start) */
+  private readonly pendingModMsgs: { modId: string; payload: unknown }[] = [];
+  /** Bridge handed to `engine.net` while a match is running */
+  readonly netLink: EngineNetLink;
 
   currentTick = 0;
   epoch = 0;
@@ -105,6 +118,38 @@ export class LockstepSession {
     this.peerName = role === 'host' ? 'Player 2' : 'Player 1';
     this.callbacks = callbacks;
     this.localActiveMods = options.activeMods ? [...options.activeMods] : [];
+    this.localModVersions = { ...(options.modVersions ?? {}) };
+    this.netLink = {
+      role,
+      localPlayerNum: this.localPlayerNum,
+      send: (modId, payload) => {
+        if (this.phase === 'playing') this.transport.sendControl({ type: 'mod_msg', modId, payload });
+      },
+      onMessage: (modId, handler) => {
+        if (handler) {
+          this.modHandlers.set(modId, handler);
+          // Flush anything that arrived before the mod subscribed
+          for (let i = 0; i < this.pendingModMsgs.length; ) {
+            const m = this.pendingModMsgs[i];
+            if (m.modId === modId) {
+              this.pendingModMsgs.splice(i, 1);
+              handler(m.payload);
+            } else {
+              i++;
+            }
+          }
+        } else {
+          this.modHandlers.delete(modId);
+        }
+      },
+      onDetach: (modId, handler) => {
+        if (handler) this.detachHandlers.set(modId, handler);
+        else this.detachHandlers.delete(modId);
+      },
+      leaveToLobby: () => {
+        if (this.role === 'host') this.returnToLobby();
+      },
+    };
 
     this.transport.onInput((data) => this.handleInputPacket(data));
     this.transport.onControl((msg) => this.handleControl(msg));
@@ -126,6 +171,7 @@ export class LockstepSession {
     this.transport.onClose((reason) => {
       if (this.phase === 'disconnected') return;
       this.phase = 'disconnected';
+      this.detachNet();
       this.reconnecting = false;
       this.callbacks.onDisconnect?.(reason || 'disconnected');
     });
@@ -140,6 +186,7 @@ export class LockstepSession {
       battleId: this.engine.battleId,
       stageHash: computeStagesHash(this.engine.stages),
       activeMods: this.localActiveMods,
+      modVersions: this.localModVersions,
     });
   }
 
@@ -206,8 +253,19 @@ export class LockstepSession {
   disconnect(): void {
     if (this.phase === 'disconnected') return;
     this.phase = 'disconnected';
+    this.detachNet();
     this.reconnecting = false;
     this.transport.close();
+  }
+
+  /** Drop the mod link (offline from now on); mods observe `engine.net === null` */
+  private detachNet(): void {
+    if (this.engine.net !== this.netLink) return;
+    this.engine.net = null;
+    const handlers = [...this.detachHandlers.values()];
+    this.detachHandlers.clear();
+    this.modHandlers.clear();
+    for (const h of handlers) h();
   }
 
   private resetLockstepBuffers(inputDelayTicks: number, epoch: number): void {
@@ -244,8 +302,11 @@ export class LockstepSession {
     saveSlot?: SaveSlotData
   ): void {
     this.resetLockstepBuffers(inputDelayTicks, epoch);
-    this.engine.startOnlineMatch(config, saveSlot);
+    this.pendingModMsgs.length = 0;
     this.phase = 'playing';
+    this.callbacks.beforeMatchStart?.(config, saveSlot);
+    this.engine.net = this.netLink;
+    this.engine.startOnlineMatch(config, saveSlot);
     this.callbacks.onMatchStarted?.(config);
   }
 
@@ -260,6 +321,8 @@ export class LockstepSession {
 
   private enterLobby(): void {
     this.phase = 'lobby';
+    this.detachNet();
+    this.engine.simulationHeld = false;
     this.pausedBy = null;
     this.stalled = false;
     this.stallMs = 0;
@@ -278,6 +341,7 @@ export class LockstepSession {
           this.callbacks.onProtocolMismatch?.(msg.protocolVersion, PROTOCOL_VERSION);
           if (this.phase !== 'disconnected') {
             this.phase = 'disconnected';
+            this.detachNet();
             this.transport.close();
             this.callbacks.onDisconnect?.('protocol_mismatch');
           }
@@ -287,12 +351,14 @@ export class LockstepSession {
         this.peerStageCount = msg.stageCount;
         this.peerStageHash = msg.stageHash ?? null;
         this.peerActiveMods = msg.activeMods ?? [];
+        this.peerModVersions = msg.modVersions ?? {};
         this.callbacks.onPeerHello?.(
           this.peerName,
           msg.stageCount,
           msg.battleId,
           msg.stageHash,
-          msg.activeMods
+          msg.activeMods,
+          msg.modVersions
         );
         break;
       case 'lobby_config':
@@ -327,6 +393,13 @@ export class LockstepSession {
       case 'return_lobby':
         this.enterLobby();
         break;
+      case 'mod_msg': {
+        if (this.phase !== 'playing') break;
+        const handler = this.modHandlers.get(msg.modId);
+        if (handler) handler(msg.payload);
+        else this.pendingModMsgs.push({ modId: msg.modId, payload: msg.payload });
+        break;
+      }
       case 'ping':
         this.transport.sendControl({ type: 'pong', ts: msg.ts });
         break;
@@ -456,6 +529,7 @@ export class LockstepSession {
       this.heartbeatIdleMs += clamped;
       if (this.heartbeatIdleMs >= HEARTBEAT_TIMEOUT_MS) {
         this.phase = 'disconnected';
+        this.detachNet();
         this.reconnecting = false;
         this.transport.close();
         this.callbacks.onDisconnect?.('timeout');
@@ -464,6 +538,13 @@ export class LockstepSession {
     }
 
     if (this.phase !== 'playing' || this.pausedBy !== null) return;
+    // A mod menu phase (map / shop / reward) froze the simulation at an exact tick on both peers.
+    if (this.engine.simulationHeld) {
+      this.accMs = 0;
+      this.stallMs = 0;
+      this.stalled = false;
+      return;
+    }
 
     const speedMult = GAME_SPEED_TABLE[Math.max(0, Math.min(4, this.engine.options.gameSpeed))];
     const scaledDt = Math.trunc((clamped * speedMult) / 75);
@@ -511,6 +592,7 @@ export class LockstepSession {
 
         if (this.stallMs >= STALL_DISCONNECT_MS) {
           this.phase = 'disconnected';
+          this.detachNet();
           this.reconnecting = false;
           this.transport.close();
           this.callbacks.onDisconnect?.('timeout');
@@ -527,6 +609,7 @@ export class LockstepSession {
       const p1Input = unpackInput(this.localPlayerNum === 1 ? localByte : remoteByte);
       const p2Input = unpackInput(this.localPlayerNum === 2 ? localByte : remoteByte);
       this.engine.stepFixedTick(FIXED_TICK_MS, p1Input, p2Input);
+      const heldNow = this.engine.simulationHeld;
 
       // Keep a wider local input history (600 ticks = 12s) to answer NACK requests after brief drops
       const pruneLocalBefore = this.currentTick - LOCAL_INPUT_HISTORY_TICKS;
@@ -541,12 +624,16 @@ export class LockstepSession {
       this.currentTick++;
       stepsThisFrame++;
 
-      if (this.currentTick % SYNC_HASH_INTERVAL_TICKS === 0) {
+      // Skip the checkpoint on the tick a mod menu phase begins: the host may already have built
+      // the menu state (consuming RNG) that the guest only receives afterwards as a snapshot.
+      // Both peers hold on this same tick, so both skip it consistently.
+      if (this.currentTick % SYNC_HASH_INTERVAL_TICKS === 0 && !heldNow) {
         const hash = this.engine.computeSyncHash();
         this.localHashes.set(this.currentTick, hash);
         this.transport.sendControl({ type: 'sync_hash', tick: this.currentTick, hash });
         this.checkSyncHash(this.currentTick);
       }
+      if (heldNow) break;
     }
   }
 }

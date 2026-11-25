@@ -7,11 +7,18 @@ import {
   ChassisId,
   MainGunId,
   PlayerBuildState,
+  PlayerMenuState,
   ROGUELIKE_MOD_ID,
   RUN_STATE_VERSION,
   RunState,
   WeaponSlot,
 } from './types';
+
+export const STARTING_GOLD = 50;
+
+export function createPlayerMenuState(): PlayerMenuState {
+  return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, outcome: null };
+}
 
 export function maxAmmoFor(weapon: WeaponType): number {
   return getMaxSpecialAmmo(WEAPONS[weapon].ammoBase);
@@ -37,6 +44,7 @@ export function createPlayerBuildFromChassis(
     subWeapon: c.startingSub,
     subLevel: 1,
     specialAmmo: WEAPONS[c.startingSub].ammoBase,
+    gold: STARTING_GOLD,
     relics: {},
     auxCores: [],
     stillTimerMs: 0,
@@ -64,7 +72,6 @@ export function createFreshRunState(
     protocol,
     act: 1,
     endlessLoop: 0,
-    gold: 50,
     flagHp: baseFlagHp,
     flagMaxHp: baseFlagHp,
     flagTurretCdMs: 2000,
@@ -76,13 +83,11 @@ export function createFreshRunState(
       '1': createPlayerBuildFromChassis(1, chassisId, protocol),
       '2': createPlayerBuildFromChassis(2, chassisId, protocol),
     },
-    activeShop: null,
-    shopRerollCost: 40,
-    activeDraft: null,
-    draftRerollsLeft: 0,
+    playerCount: 1,
+    menu: { '1': createPlayerMenuState(), '2': createPlayerMenuState() },
     draftIsBoss: false,
     activeEventId: null,
-    depotUsed: false,
+    pendingEffect: null,
     battleNodeType: 'skirmish',
     battleNoFlag: false,
     battleSurvivalTargetMs: 0,
@@ -236,12 +241,31 @@ export function getPlayerBuild(run: RunState, playerNum: 1 | 2): PlayerBuildStat
   return run.players[playerNum === 2 ? '2' : '1'];
 }
 
+/** Player numbers taking part in this run's menus (1, or 1 & 2 in co-op) */
+export function runPlayerNums(run: RunState): (1 | 2)[] {
+  return run.playerCount === 2 ? [1, 2] : [1];
+}
+
 export function getActivePlayerBuilds(engine: GameEngine, run: RunState): PlayerBuildState[] {
   const out: PlayerBuildState[] = [run.players['1']];
-  if (engine.twoPlayerMode || engine.players[1]?.joined) {
+  if (run.playerCount === 2 || engine.twoPlayerMode || engine.players[1]?.joined) {
     out.push(run.players['2']);
   }
   return out;
+}
+
+export function getMenu(run: RunState, playerNum: 1 | 2): PlayerMenuState {
+  return run.menu[playerNum === 2 ? '2' : '1'];
+}
+
+export function addGold(run: RunState, playerNum: 1 | 2, amount: number): void {
+  getPlayerBuild(run, playerNum).gold += amount;
+  run.stats.goldEarned += Math.max(0, amount);
+}
+
+/** Total gold across co-op players (for summaries) */
+export function totalGold(run: RunState): number {
+  return runPlayerNums(run).reduce((sum, pn) => sum + getPlayerBuild(run, pn).gold, 0);
 }
 
 /** True if any active player owns the relic (for run-wide effects like the Orbital Beacon) */

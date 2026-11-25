@@ -156,6 +156,7 @@ async function bootstrap(): Promise<void> {
 
   // ---------- Online Co-op State ----------
   let onlineSession: LockstepSession | null = null;
+  let refreshOnlineLobbyWarnings: (() => void) | null = null;
   let pendingTransport: WebRtcTransport | null = null;
   let savedLocalOptionsBeforeOnline: GameOptions | null = null;
   let onlineDisconnectedInMatch = false;
@@ -228,6 +229,14 @@ async function bootstrap(): Promise<void> {
     refreshStartMenuContent();
     if (!modalMods.classList.contains('hidden')) renderModsModal();
   });
+
+  /** Mod a battle cannot run without (both online peers must have the same version installed) */
+  const requiredModForBattle = (battle: BattleDefinition | undefined): string | null =>
+    battle?.mode === 'roguelike' ? ROGUELIKE_MOD_ID : null;
+  const modDisplayName = (modId: string): string => {
+    const rec = modHost.get(modId);
+    return rec ? resolveLocalizedText(rec.manifest.name, currentLang) : modId;
+  };
 
   /** Dual-entry linking: automatically mount built-in Roguelike Mod for roguelike battles and unmount for vanilla campaigns */
   const syncRoguelikeModForBattle = (battle: BattleDefinition): void => {
@@ -1706,6 +1715,10 @@ async function bootstrap(): Promise<void> {
       .listMods()
       .filter((m) => m.active)
       .map((m) => m.manifest.id);
+    // Every installed mod (enabled or not) + version: battles that need a mod (Iron Protocol) require a match
+    const localModVersions: Record<string, string> = Object.fromEntries(
+      modHost.listMods().map((m) => [m.manifest.id, m.manifest.version])
+    );
 
     if (!savedLocalOptionsBeforeOnline) {
       savedLocalOptionsBeforeOnline = { ...engine.options };
@@ -1732,7 +1745,16 @@ async function bootstrap(): Promise<void> {
         warnings.push(t.onlineStageMismatch);
       }
 
-      if (sess.peerActiveMods !== null) {
+      const requiredMod = requiredModForBattle(battleManager.getBattle(onlineOptBattle.value));
+      let blocked = false;
+      if (requiredMod && sess.peerModVersions !== null) {
+        const mine = localModVersions[requiredMod];
+        const theirs = sess.peerModVersions[requiredMod];
+        if (!theirs || theirs !== mine) {
+          warnings.push(t.onlineRequiredModMismatch(modDisplayName(requiredMod), mine ?? '-', theirs ?? '-'));
+          blocked = true;
+        }
+      } else if (sess.peerActiveMods !== null && !requiredMod) {
         const modsEqual =
           sess.peerActiveMods.length === localActiveMods.length &&
           sess.peerActiveMods.every((id, idx) => id === localActiveMods[idx]);
@@ -1740,6 +1762,7 @@ async function bootstrap(): Promise<void> {
           warnings.push(t.onlineModMismatch);
         }
       }
+      btnOnlineStart.disabled = blocked;
 
       if (warnings.length > 0) {
         onlineStageMismatch.textContent = warnings.join(' ');
@@ -1749,6 +1772,7 @@ async function bootstrap(): Promise<void> {
       }
     };
 
+    refreshOnlineLobbyWarnings = () => refreshLobbyWarnings(session);
     const session = new LockstepSession(
       role,
       transport,
@@ -1780,6 +1804,13 @@ async function bootstrap(): Promise<void> {
             }
             applyLobbyConfigToUI(cfg);
             refreshLobbyWarnings(session);
+          }
+        },
+        beforeMatchStart: (cfg, slot) => {
+          const b = battleManager.getBattle(slot?.battleId || cfg.battleId || OFFICIAL_BATTLE_ID);
+          if (b) {
+            syncRoguelikeModForBattle(b);
+            engine.setBattle(b);
           }
         },
         onMatchStarted: () => {
@@ -1843,7 +1874,7 @@ async function bootstrap(): Promise<void> {
           }
         },
       },
-      { activeMods: localActiveMods }
+      { activeMods: localActiveMods, modVersions: localModVersions }
     );
 
     onlineSession = session;
@@ -2023,6 +2054,7 @@ async function bootstrap(): Promise<void> {
           if (b) engine.setBattle(b);
         }
         onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+        refreshOnlineLobbyWarnings?.();
       }
     });
   }
@@ -2041,6 +2073,8 @@ async function bootstrap(): Promise<void> {
     const { slot } = getSelectedOnlineSave();
     const battleId = slot?.battleId || lobby.battleId || OFFICIAL_BATTLE_ID;
     const chosenBattle = battleManager.getBattle(battleId) ?? battleManager.getDefaultBattle();
+    if (btnOnlineStart.disabled) return;
+    syncRoguelikeModForBattle(chosenBattle);
     engine.setBattle(chosenBattle);
     const seed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
     const config: OnlineMatchConfig = {

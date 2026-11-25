@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuxItem, CookieType, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
 import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
 import { GameEngine } from '../../engine/gameEngine';
 import { DelphiRng } from '../../engine/rng';
 import { emptyInput } from '../../input/inputManager';
 import { ModHost } from '../modHost';
-import { ironProtocolMod, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
+import { ironProtocolMod, ironProtocolTestOptions, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
 import { generateSectorMap, getSelectableNodeIds } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
 import {
@@ -42,6 +42,13 @@ function bootRoguelike(seed: number) {
 }
 
 describe('Iron Protocol (Built-in Roguelike Mod)', () => {
+  beforeAll(() => {
+    ironProtocolTestOptions.quickStart = true;
+  });
+  afterAll(() => {
+    ironProtocolTestOptions.quickStart = false;
+  });
+
   it('registers the built-in Roguelike battle in BattleManager', () => {
     const bm = new BattleManager();
     const rogue = bm.getBattle(ROGUELIKE_BATTLE_ID);
@@ -254,12 +261,13 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(slot.modData?.[ROGUELIKE_MOD_ID]).toBeDefined();
 
     // Mutate gold -> sync hash changes
-    run.gold += 500;
+    const goldAtSave = b.gold;
+    b.gold += 500;
     expect(engine.computeSyncHash()).not.toBe(hashBefore);
 
     // Load save restores exact Roguelike run state
     engine.loadSaveSlot(slot);
-    expect(getRunState(engine).gold).toBe(run.gold - 500);
+    expect(getRunState(engine).players['1'].gold).toBe(goldAtSave);
   });
 
   it('runs Boss AI (Act 1-3), Multi-Shot Twin Barrel, and 45s Survival Blitz custom victory cleanly', () => {
@@ -388,7 +396,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
 
     // Win the battle: Hull stays at 2, perfect bonus not granted (hull was damaged)
     run.battlePerfect = false;
-    const goldBefore = run.gold;
+    const goldBefore = b.gold;
+    // Let the real post-battle flow (recovery + reward phase) run
+    ironProtocolTestOptions.quickStart = false;
     engine.enemyPool = [];
     engine.enemiesRemainingToSpawn = 0;
     for (const t of engine.tanks) if (!t.isPlayer) t.dead = true;
@@ -398,8 +408,12 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     for (let i = 0; i < 600 && run.phase === 'in_battle'; i++) {
       engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
     }
-    expect(b.hull).toBe(2);
-    expect(run.gold).toBeGreaterThanOrEqual(goldBefore + 20);
+    ironProtocolTestOptions.quickStart = true;
+    const after = getRunState(engine);
+    expect(after.phase).toBe('reward_draft');
+    expect(engine.simulationHeld).toBe(true);
+    expect(after.players['1'].hull).toBe(2);
+    expect(after.players['1'].gold).toBeGreaterThanOrEqual(goldBefore + 20);
 
     // Old-version run data is discarded
     engine.setModData(MOD_ID, { ...run, version: 1 });
