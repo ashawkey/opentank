@@ -26,9 +26,10 @@ import {
   handleRoguelikeTankKilled,
   initRoguelikeBattleField,
   runBossAiControl,
+  runHunterAiControl,
   updateRoguelikeTick,
 } from './systems/combatSystem';
-import { handleRoguelikeCookiePickup, rollRoguelikeDrop } from './systems/lootSystem';
+import { handleRoguelikeCookiePickup, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { ROGUELIKE_MOD_ID } from './types';
 import { RunScreens } from './ui/runScreens';
@@ -216,6 +217,10 @@ export const ironProtocolMod: ModPlugin = {
       ctx.bulletSpeed = Math.trunc(ctx.bulletSpeed * stats.bulletSpeedMult);
       ctx.bulletMaxSpeed = Math.trunc(ctx.bulletMaxSpeed * stats.bulletSpeedMult);
       if (ctx.weapon === WeaponType.Normal) {
+        // Main-cannon range is its own stat: flight time shrinks with shell speed so
+        // travel distance = vanilla distance * rangeMult (speed only changes time-to-target)
+        ctx.bulletAccel = Math.trunc(ctx.bulletAccel * stats.bulletSpeedMult);
+        ctx.bulletLifetimeMs = Math.max(120, Math.round((ctx.bulletLifetimeMs * stats.rangeMult) / stats.bulletSpeedMult));
         // Main cannon: reload is the ONLY fire-rate limit, so shells neither use nor wait for bullet slots
         ctx.cooldownDelta = reloadMsToCooldown(MAIN_CANNON_RELOAD_MS * stats.fireCooldownMult);
         ctx.slotCost = 0;
@@ -226,7 +231,7 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 11. Multi-Shot & Tracers on Bullet Spawn
+    // 11. Main-cannon firing patterns & Rapid tracers on Bullet Spawn
     api.on('afterBulletSpawn', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
@@ -237,7 +242,7 @@ export const ironProtocolMod: ModPlugin = {
     api.on('onBulletHitWall', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      if (handleBulletHitWall(engine, run, ctx.bullet)) {
+      if (handleBulletHitWall(engine, run, ctx.bullet, ctx.hitTiles)) {
         ctx.cancel = true;
       }
     });
@@ -249,11 +254,16 @@ export const ironProtocolMod: ModPlugin = {
       handleBulletKill(engine, run, ctx.bullet);
     });
 
-    // 14. Custom Boss AI
+    // 14. Custom Boss AI & Survival Blitz hunters (chase and attack the nearest player)
     api.on('beforeEnemyAiControl', (ctx) => {
       const run = getRunState(engine);
-      if (!run.active || run.bosses.length === 0) return;
-      if (runBossAiControl(engine, run, ctx.tank)) {
+      if (!run.active) return;
+      if (run.bosses.length > 0 && runBossAiControl(engine, run, ctx.tank)) {
+        ctx.cancel = true;
+        return;
+      }
+      if (run.battleNodeType === 'blitz') {
+        runHunterAiControl(engine, ctx.tank);
         ctx.cancel = true;
       }
     });
@@ -419,6 +429,15 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
       ctx.cookieType = rollRoguelikeDrop(engine.rng);
       ctx.lifeMs = 15000;
+    });
+
+    // Every other cookie source (enemy hit-strips, hidden treasures) only yields Roguelike-legal cookies
+    api.on('beforeCookieSpawn', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active) return;
+      const legal = sanitizeRoguelikeCookie(run, ctx.cookieType);
+      if (legal === null) ctx.cancel = true;
+      else ctx.cookieType = legal;
     });
 
     api.on('beforeCookiePickup', (ctx) => {

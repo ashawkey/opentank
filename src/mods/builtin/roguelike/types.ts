@@ -4,14 +4,14 @@ import type { LocalizedText } from '../../modHost';
 export const ROGUELIKE_MOD_ID = 'builtin-roguelike-iron-protocol';
 export const STORAGE_ROGUELIKE_META = 'tank1d22_roguelike_meta_v1';
 /** Bump to invalidate in-progress runs from older saves */
-export const RUN_STATE_VERSION = 3;
+export const RUN_STATE_VERSION = 4;
 
 export type Rarity = 'common' | 'rare' | 'boss' | 'cursed';
 
 export type ChassisId = 'vanguard' | 'bastion' | 'pyromancer' | 'sapper' | 'amphibian';
 
 /** Main cannon attack type (always fires WeaponType.Normal shells, with different firing patterns) */
-export type MainGunId = 'standard' | 'twin' | 'ricochet' | 'tungsten';
+export type MainGunId = 'standard' | 'twin' | 'scatter' | 'gatling' | 'ricochet' | 'tungsten' | 'railgun';
 
 /** The two upgradable weapon slots */
 export type WeaponSlot = 'main' | 'sub';
@@ -42,6 +42,8 @@ export interface StatModifiers {
   maxShieldFlat?: number;
   bulletLifeFlat?: number;
   bulletSpeedPct?: number;
+  /** Shell flight time (= range) */
+  rangePct?: number;
   goldMultPct?: number;
   ammoRegenFlat?: number;
   magnetRadiusFlat?: number;
@@ -56,6 +58,8 @@ export interface RelicDef {
   visualKey: string;
   grantsAux?: AuxItem;
   modifiers?: StatModifiers;
+  /** Weapon modifiers only apply to the main cannon */
+  mainOnly?: boolean;
 }
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
@@ -99,6 +103,8 @@ export interface PlayerBuildState {
   subWeapon: WeaponType;
   subLevel: number; // 1..3 (also drives vanilla powerLvl)
   specialAmmo: number;
+  /** Main-cannon shots fired this run (drives Double-Tap Striker) */
+  mainShotCount: number;
   /** Gold is personal (shop / rewards are per player, like Slay the Spire 2 co-op) */
   gold: number;
   relics: Record<string, number>; // relicId -> 1 (relics never stack)
@@ -149,6 +155,20 @@ export interface PendingBlastZone {
   team: number;
   ownerId: number;
   kind: 'volatile' | 'airstrike' | 'fire_cross';
+}
+
+/** Delayed main-cannon follow-up shell (Twin Lv3 other barrel / Double-Tap Trigger) */
+export interface PendingVolley {
+  ownerId: number;
+  timerMs: number;
+  /** Perpendicular muzzle offset in px and angular spread (BulletEntity.perpSpread) */
+  offsetPx: number;
+  spread: number;
+  life: number;
+  speed: number;
+  accel: number;
+  maxSpeed: number;
+  lifetimeMs: number;
 }
 
 export interface BossLaserTelegraph {
@@ -233,7 +253,6 @@ export interface RunState extends Record<string, unknown> {
   endlessLoop: number;
   flagHp: number;
   flagMaxHp: number;
-  flagTurretCdMs: number;
   flagAutoGuardUsed: boolean;
   sectorMap: SectorMap | null;
   currentNodeId: string | null;
@@ -260,6 +279,7 @@ export interface RunState extends Record<string, unknown> {
   bosses: BossRuntimeMeta[];
   blasts: PendingBlastZone[];
   lasers: BossLaserTelegraph[];
+  volleys: PendingVolley[];
   ricochetCounts: Record<string, number>;
   stats: RunStats;
   metaRecorded: boolean;

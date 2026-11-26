@@ -44,6 +44,7 @@ export function createPlayerBuildFromChassis(
     subWeapon: c.startingSub,
     subLevel: 1,
     specialAmmo: WEAPONS[c.startingSub].ammoBase,
+    mainShotCount: 0,
     gold: STARTING_GOLD,
     relics: {},
     auxCores: [],
@@ -74,7 +75,6 @@ export function createFreshRunState(
     endlessLoop: 0,
     flagHp: baseFlagHp,
     flagMaxHp: baseFlagHp,
-    flagTurretCdMs: 2000,
     flagAutoGuardUsed: false,
     sectorMap: null,
     currentNodeId: null,
@@ -100,6 +100,7 @@ export function createFreshRunState(
     bosses: [],
     blasts: [],
     lasers: [],
+    volleys: [],
     ricochetCounts: {},
     stats: {
       kills: 0,

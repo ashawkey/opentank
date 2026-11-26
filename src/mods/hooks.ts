@@ -190,6 +190,17 @@ export interface BeforeEnemyDropContext {
   cancel: boolean;
 }
 
+export interface BeforeCookieSpawnContext {
+  engine: GameEngine;
+  x: number;
+  y: number;
+  /** Cookie about to spawn (any source: drops, hit-strips, hidden treasures, mod spawns); may be rewritten */
+  cookieType: CookieType;
+  lifeMs: number;
+  /** Set to true to skip spawning this cookie */
+  cancel: boolean;
+}
+
 export interface BeforeCookiePickupContext {
   engine: GameEngine;
   tank: TankEntity;
@@ -245,6 +256,7 @@ export interface EngineHookMap {
   beforeFlagDestroy: BeforeFlagDestroyContext;
   checkStageOutcome: CheckStageOutcomeContext;
   beforeEnemyDrop: BeforeEnemyDropContext;
+  beforeCookieSpawn: BeforeCookieSpawnContext;
   beforeCookiePickup: BeforeCookiePickupContext;
   afterCookiePickup: AfterCookiePickupContext;
   onExportSave: SaveSlotHookContext;

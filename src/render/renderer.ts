@@ -662,8 +662,8 @@ export class Renderer {
       ctx.restore();
     }
 
-    // 6. Flag
-    {
+    // 6. Flag (absent on flagless mod arenas)
+    if (!engine.flag.removed) {
       const row = !engine.flag.alive ? 1 : (engine.flag.invulnMs > 0 || engine.flag.guardTimerMs > 0) ? 2 : 0;
       const frame = Math.floor(engine.flag.animPhase / 100) & 7;
       this.assets.drawSprite(ctx, 'Flag', row * 8 + frame, engine.flag.x + OX, engine.flag.y + OY);

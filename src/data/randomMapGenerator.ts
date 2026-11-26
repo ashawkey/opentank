@@ -75,7 +75,8 @@ export interface GeneratedStageMeta {
   envVariantName: string;
   encounter: EncounterThemeId;
   encounterName: string;
-  flagFortress: FlagFortressId;
+  /** 'none' on flagless arenas (RandomStageOptions.noFlag) */
+  flagFortress: FlagFortressId | 'none';
   isMilestone: boolean;
   threatBudget: number;
   totalEnemies: number;
@@ -95,6 +96,8 @@ export interface RandomStageOptions {
   forceBiome?: BiomeId;
   forceEnvVariant?: EnvVariantId;
   forceEncounter?: EncounterThemeId;
+  /** Flagless arena: no Flag fortress, the base area is left open (mod modes that remove the Flag) */
+  noFlag?: boolean;
 }
 
 // Abstract block cell types for the 20x15 macro-layout grid
@@ -1346,8 +1349,9 @@ function shapeSpawnZonesAndFlagFortress(
   difficulty: number,
   biome: BiomeSpec,
   isMilestone: boolean,
-  rng: DelphiRng
-): FlagFortressId {
+  rng: DelphiRng,
+  noFlag = false
+): FlagFortressId | 'none' {
   const clearRect = (x: number, y: number, w: number, h: number) => {
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
@@ -1399,6 +1403,11 @@ function shapeSpawnZonesAndFlagFortress(
   }
 
   // 3. Difficulty-driven Flag Fortress (ring: x=18..21 y=27, and x=18/21 y=28..29)
+  if (noFlag) {
+    // Flagless arena: open the whole base strip so the bottom plays like the rest of the map
+    clearRect(18, 27, 4, 3);
+    return 'none';
+  }
   const fortress = selectFlagFortress(difficulty, stageNumber, biome, isMilestone, rng);
   const brick = () => 24 + rng.random(4);
   const halfBrickTop = () => 28 + rng.random(2);
@@ -2011,7 +2020,8 @@ export function generateEnhancedRandomStage(
     difficulty,
     biome,
     isMilestone,
-    rng
+    rng,
+    options.noFlag
   );
 
   // 5. Connectivity Verification & Auto-Repair + Density Guardrails

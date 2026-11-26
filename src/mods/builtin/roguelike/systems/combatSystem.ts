@@ -14,7 +14,7 @@ import {
 import { createEnemyTank, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { BOSS_SPECS, ELITE_AFFIX_LIST, getActBossId } from '../content/affixes';
-import { getMainGunProfile } from '../content/weapons';
+import { getMainGunProfile, getMuzzleSway } from '../content/weapons';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
   addGold,
@@ -26,7 +26,7 @@ import {
   repairHull,
   syncBuildCapacities,
 } from '../state';
-import type { BossId, EliteAffixId, PlayerBuildState, RunState } from '../types';
+import type { BossId, EliteAffixId, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 
 /** Gold economy (scrap coins dropped on kill) */
@@ -97,13 +97,14 @@ function spawnPlayerMine(engine: GameEngine, run: RunState, team: number, ownerI
 /** Called from afterStageLoad to initialize battle runtime state, Elites, Vault treasures, and Act Bosses */
 export function initRoguelikeBattleField(engine: GameEngine, run: RunState): void {
   run.coins = [];
+  hunterFieldCache.delete(engine);
   run.elites = [];
   run.bosses = [];
   run.blasts = [];
   run.lasers = [];
+  run.volleys = [];
   run.ricochetCounts = {};
   run.flagAutoGuardUsed = false;
-  run.flagTurretCdMs = 2000;
   run.battleSurvivalElapsedMs = 0;
   run.battlePerfect = true;
 
@@ -115,8 +116,11 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   run.battleNoFlag = isBlitz || isBoss;
   run.battleSurvivalTargetMs = isBlitz ? 45000 : 0;
 
-  // Hide/protect flag on no-flag nodes; otherwise only a short opening grace period
-  engine.flag.invulnMs = run.battleNoFlag ? 9999999 : 6000;
+  // Flagless nodes (Blitz / Boss) remove the base entirely; otherwise only a short opening grace period
+  if (run.battleNoFlag) engine.removeFlag();
+  else engine.flag.invulnMs = 6000;
+  // Gold replaces the vanilla score economy (no score popups, StageScore bonus or score 1UPs)
+  engine.scoringEnabled = false;
 
   // Vault node: gold caches inside the central vault (no free healing)
   if (isVault) {
@@ -448,40 +452,6 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     }
   }
 
-  // 5. Base Auto-Turret relic
-  if (!run.battleNoFlag && engine.flag.alive && engine.state === 'playing' && anyPlayerHasRelic(engine, run, 'flag_turret')) {
-    run.flagTurretCdMs -= dt;
-    if (run.flagTurretCdMs <= 0) {
-      let nearest: TankEntity | null = null;
-      let bestD = 320;
-      for (const e of engine.tanks) {
-        if (e.isPlayer || e.dead || e.spawnAnimMs > 0) continue;
-        const d = Math.hypot(e.x - engine.flag.x, e.y - engine.flag.y);
-        if (d < bestD) {
-          bestD = d;
-          nearest = e;
-        }
-      }
-      if (nearest) {
-        run.flagTurretCdMs = 4000;
-        engine.spawnBullet({
-          weapon: WeaponType.Armor,
-          dir: dirToward(engine.flag.x, engine.flag.y, nearest.x, nearest.y),
-          team: 1,
-          ownerId: -999,
-          x: engine.flag.x + 8,
-          y: engine.flag.y + 8,
-          life: 3,
-          speed: 9500,
-          maxSpeed: 9500,
-        });
-        engine.playSfx('S_Armor');
-      } else {
-        run.flagTurretCdMs = 400;
-      }
-    }
-  }
-
   updateBossSummons(engine, run, dt);
 
   // 6. Elite affix passive ticks (Sapper mine laying, Commander aura)
@@ -602,6 +572,9 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     }
   }
 
+  // 8b. Delayed main-cannon follow-up shells
+  updatePendingVolleys(engine, run, dt);
+
   // 9. Update Boss Sniper Laser Telegraphs
   for (let i = run.lasers.length - 1; i >= 0; i--) {
     const ls = run.lasers[i];
@@ -631,6 +604,157 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       engine.playSfx('S_Armor');
     }
   }
+}
+
+/** Px tolerance for "same row / column" when a hunter lines up a shot (tanks are 32px wide) */
+const HUNTER_ALIGN_PX = 12;
+/** Control ticks (25Hz) a hunter keeps a sidestep heading after being blocked by another tank */
+const HUNTER_DETOUR_TICKS = 10;
+/** Path cost of a 2x2 step: open ground vs. a destructible wall the hunter has to shoot through */
+const HUNTER_STEP_COST = 1;
+const HUNTER_WALL_COST = 6;
+const HUNTER_UNREACHABLE = 1 << 30;
+
+/**
+ * Weighted BFS distance field (tank 2x2 footprint, internal tile coords) toward a target tile.
+ * Iron / crystal / water / border are impassable; bricks & concrete cost extra (hunters shoot them).
+ * Recomputed once per tick per target from the live map, so it is deterministic across lockstep peers.
+ */
+const hunterFieldCache = new WeakMap<GameEngine, { tick: number; fields: Map<number, Int32Array> }>();
+
+function getHunterField(engine: GameEngine, targetTx: number, targetTy: number): Int32Array {
+  let cache = hunterFieldCache.get(engine);
+  if (!cache || cache.tick !== engine.tickCount) {
+    cache = { tick: engine.tickCount, fields: new Map() };
+    hunterFieldCache.set(engine, cache);
+  }
+  const key = targetTy * MAP_COLS + targetTx;
+  const cached = cache.fields.get(key);
+  if (cached) return cached;
+
+  const map = engine.map;
+  const stepCost = (tx: number, ty: number): number => {
+    if (tx < 1 || ty < 1 || tx > MAP_COLS - 3 || ty > MAP_ROWS - 3) return -1;
+    let wall = false;
+    for (let oy = 0; oy <= 1; oy++) {
+      for (let ox = 0; ox <= 1; ox++) {
+        const t1 = map.get1(tx + ox, ty + oy);
+        const t0 = map.get0(tx + ox, ty + oy);
+        if (t1 >= 56 || (t0 >= 4 && t0 <= 7)) return -1;
+        if (t1 >= 24) wall = true;
+      }
+    }
+    return wall ? HUNTER_WALL_COST : HUNTER_STEP_COST;
+  };
+
+  const field = new Int32Array(MAP_COLS * MAP_ROWS).fill(HUNTER_UNREACHABLE);
+  // Bucket queue (Dial's algorithm): step costs are small integers
+  const buckets: number[][] = [[key]];
+  field[key] = 0;
+  for (let d = 0; d < buckets.length; d++) {
+    const bucket = buckets[d];
+    if (!bucket) continue;
+    for (let i = 0; i < bucket.length; i++) {
+      const idx = bucket[i];
+      if (field[idx] !== d) continue;
+      const cx = idx % MAP_COLS;
+      const cy = (idx - cx) / MAP_COLS;
+      for (let dir = 0; dir < 4; dir++) {
+        const nx = cx + DIR_DX[dir];
+        const ny = cy + DIR_DY[dir];
+        const cost = stepCost(nx, ny);
+        if (cost < 0) continue;
+        const nIdx = ny * MAP_COLS + nx;
+        const nd = d + cost;
+        if (nd < field[nIdx]) {
+          field[nIdx] = nd;
+          (buckets[nd] ??= []).push(nIdx);
+        }
+      }
+    }
+  }
+  cache.fields.set(key, field);
+  return field;
+}
+
+/**
+ * Survival Blitz hunter AI (replaces vanilla wander / flag-seeking via beforeEnemyAiControl):
+ * follows a path field to the nearest player (blasting through bricks on the way) and turns to
+ * fire as soon as it shares a row or column with its target.
+ * `aiTickCounter` (unused once vanilla control is cancelled) holds the remaining sidestep ticks.
+ */
+export function runHunterAiControl(engine: GameEngine, tank: TankEntity): void {
+  const target = getNearestPlayer(engine, tank.x, tank.y);
+  if (!target) {
+    engine.commandTank(tank, 4);
+    return;
+  }
+  const dx = target.x - tank.x;
+  const dy = target.y - tank.y;
+  const alignedCol = Math.abs(dx) <= HUNTER_ALIGN_PX;
+  const alignedRow = Math.abs(dy) <= HUNTER_ALIGN_PX;
+  const horiz: Direction = dx >= 0 ? Direction.Right : Direction.Left;
+  const vert: Direction = dy >= 0 ? Direction.Down : Direction.Up;
+
+  const tx = Math.round(tank.x / TILE_SIZE);
+  const ty = Math.round(tank.y / TILE_SIZE);
+  const field = getHunterField(engine, Math.round(target.x / TILE_SIZE), Math.round(target.y / TILE_SIZE));
+  const at = (x: number, y: number) =>
+    x < 0 || y < 0 || x >= MAP_COLS || y >= MAP_ROWS ? HUNTER_UNREACHABLE : field[y * MAP_COLS + x];
+
+  const blocked = tank.speed === 0 && tank.dir === tank.aiMoveDir;
+  // Only re-steer once the tank has reached the next tile boundary (same rule as vanilla 0x494d7c)
+  const readyToSteer =
+    tank.speed === 0 ||
+    (tank.dir === Direction.Up && ty * TILE_SIZE <= tank.y) ||
+    (tank.dir === Direction.Right && tx * TILE_SIZE >= tank.x) ||
+    (tank.dir === Direction.Down && ty * TILE_SIZE >= tank.y) ||
+    (tank.dir === Direction.Left && tx * TILE_SIZE <= tank.x);
+
+  let desired: Direction | 4 = tank.aiMoveDir;
+  if (alignedCol || alignedRow) {
+    // Lined up: turn to face the target (and fire below)
+    desired = alignedCol ? vert : horiz;
+    tank.aiTickCounter = 0;
+  } else if (tank.aiTickCounter > 0 && !blocked) {
+    tank.aiTickCounter--;
+  } else if (readyToSteer) {
+    let best = at(tx, ty);
+    let bestDir: Direction | 4 = 4;
+    for (let d = 0; d < 4; d++) {
+      const nd = at(tx + DIR_DX[d], ty + DIR_DY[d]);
+      if (nd < best || (nd === best && bestDir !== 4 && engine.rng.random(2) === 0)) {
+        best = nd;
+        bestDir = d as Direction;
+      }
+    }
+    desired = bestDir === 4 ? (Math.abs(dx) >= Math.abs(dy) ? horiz : vert) : bestDir;
+    if (blocked && desired === tank.dir && !map2x2HasWall(engine, tx + DIR_DX[desired], ty + DIR_DY[desired])) {
+      // Blocked by another tank: sidestep for a moment
+      desired = ((tank.dir + (engine.rng.random(2) === 0 ? 1 : 3)) & 3) as Direction;
+      tank.aiTickCounter = HUNTER_DETOUR_TICKS;
+    }
+  }
+  tank.aiMoveDir = desired;
+  engine.commandTank(tank, desired);
+
+  // Fire when lined up (facing the target) or when a destructible wall blocks the path
+  const facingTarget = (alignedCol && tank.dir === vert) || (alignedRow && tank.dir === horiz);
+  const wallInFront = map2x2HasWall(engine, tx + DIR_DX[tank.dir], ty + DIR_DY[tank.dir]);
+  if ((facingTarget || (wallInFront && tank.dir === desired)) && tank.fireCooldownMs <= 0 && engine.rng.random(100) < 60) {
+    const special = tank.specialAmmo > 0 && facingTarget && engine.rng.random(4) === 0;
+    engine.tryFireWeapon(tank, special ? tank.specialWeapon : WeaponType.Normal);
+  }
+}
+
+function map2x2HasWall(engine: GameEngine, tx: number, ty: number): boolean {
+  for (let oy = 0; oy <= 1; oy++) {
+    for (let ox = 0; ox <= 1; ox++) {
+      const t1 = engine.map.get1(tx + ox, ty + oy);
+      if (t1 >= 24 && t1 < 56) return true;
+    }
+  }
+  return false;
 }
 
 /** Custom multi-phase Boss AI called via beforeEnemyAiControl */
@@ -818,7 +942,57 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
 }
 
 
-/** Main-cannon multi-shot (Twin) and Rapid Lv3 angled tracers on bullet spawn */
+/** Double-Tap Trigger: every Nth main-cannon shot repeats after a short delay */
+export const DOUBLE_TAP_EVERY = 4;
+const DOUBLE_TAP_DELAY_MS = 120;
+
+/**
+ * Places a main-cannon shell at the barrel center plus a perpendicular offset (same formula as the
+ * vanilla muzzle at 0x4934e3: x += dy * off, y += dx * off).
+ */
+function placeAtMuzzle(tank: TankEntity, bullet: { x: number; y: number; dir: Direction }, off: number): void {
+  const dx = DIR_DX[bullet.dir];
+  const dy = DIR_DY[bullet.dir];
+  bullet.x = tank.x + (dx + 1) * 8 + dy * off;
+  bullet.y = tank.y + (dy + 1) * 8 + dx * off;
+}
+
+function fireMainShell(engine: GameEngine, tank: TankEntity, v: PendingVolley): void {
+  const shell = engine.spawnBullet({
+    weapon: WeaponType.Normal,
+    dir: tank.dir,
+    team: tank.team,
+    ownerId: tank.id,
+    x: 0,
+    y: 0,
+    life: v.life,
+    speed: v.speed,
+    accel: v.accel,
+    maxSpeed: v.maxSpeed,
+    lifetimeMs: v.lifetimeMs,
+    perpSpread: v.spread,
+  });
+  placeAtMuzzle(tank, shell, v.offsetPx);
+}
+
+/** Fires due follow-up shells (Twin Lv3 ripple, Double-Tap) from the tank's current barrel */
+function updatePendingVolleys(engine: GameEngine, run: RunState, dt: number): void {
+  for (let i = run.volleys.length - 1; i >= 0; i--) {
+    const v = run.volleys[i];
+    v.timerMs -= dt;
+    if (v.timerMs > 0) continue;
+    run.volleys.splice(i, 1);
+    const tank = engine.tanks.find((t) => t.id === v.ownerId && !t.dead);
+    if (!tank || engine.state !== 'playing') continue;
+    fireMainShell(engine, tank, v);
+    engine.playSfx('S_Normal');
+  }
+}
+
+/**
+ * Main-cannon firing patterns (muzzle sway, multi-shell volleys, ripple fire, fans) and
+ * Rapid Lv3 angled tracers. The engine's shell becomes the volley's first shell.
+ */
 export function handleAfterBulletSpawn(
   engine: GameEngine,
   run: RunState,
@@ -831,53 +1005,80 @@ export function handleAfterBulletSpawn(
   const main = engine.bullets.find((x) => x.id === bulletId);
   if (!main) return;
 
-  const isHoriz = main.dir === Direction.Left || main.dir === Direction.Right;
-  const clone = (dx: number, dy: number, perpSpread: number) =>
-    engine.spawnBullet({
-      weapon,
-      dir: main.dir,
-      team: main.team,
-      ownerId: main.ownerId,
-      x: main.x + dx,
-      y: main.y + dy,
-      powerLvl: main.powerLvl,
-      life: main.life,
-      speed: main.speed,
-      maxSpeed: main.maxSpeed,
-      lifetimeMs: main.lifetimeMs,
-      perpSpread,
+  if (weapon === WeaponType.Normal) {
+    const p = getMainGunProfile(b.mainGun, b.mainLevel);
+    const shot = b.mainShotCount;
+    b.mainShotCount = (shot + 1) & 0xffff;
+    // Muzzle sway follows the main gun (vanilla ties it to powerLvl, which is the sub-weapon level here)
+    const sway = getMuzzleSway(p.muzzle, shot);
+    const base = { life: main.life, speed: main.speed, accel: main.accel, maxSpeed: main.maxSpeed, lifetimeMs: main.lifetimeMs };
+
+    p.shells.forEach((s, i) => {
+      const offsetPx = s.off + sway.off;
+      const spread = s.spread + sway.spread;
+      if (i === 0) {
+        placeAtMuzzle(tank, main, offsetPx);
+        main.perpSpread = spread;
+      } else if (s.delayMs > 0) {
+        run.volleys.push({ ownerId: tank.id, timerMs: s.delayMs, offsetPx, spread, ...base });
+      } else {
+        fireMainShell(engine, tank, { ownerId: tank.id, timerMs: 0, offsetPx, spread, ...base });
+      }
     });
 
-  if (weapon === WeaponType.Normal) {
-    const shells = getMainGunProfile(b.mainGun, b.mainLevel).shells;
-    if (shells === 2) {
-      const off = 5;
-      if (isHoriz) main.y -= off;
-      else main.x -= off;
-      clone(isHoriz ? 0 : off * 2, isHoriz ? off * 2 : 0, 0);
-    } else if (shells === 3) {
-      for (const spread of [-2, 2]) {
-        clone(isHoriz ? 0 : spread * 3, isHoriz ? spread * 3 : 0, spread);
+    if (hasRelic(b, 'double_tap') && (shot + 1) % DOUBLE_TAP_EVERY === 0) {
+      for (const s of p.shells) {
+        run.volleys.push({
+          ownerId: tank.id,
+          timerMs: DOUBLE_TAP_DELAY_MS + s.delayMs,
+          offsetPx: s.off - sway.off,
+          spread: s.spread - sway.spread,
+          ...base,
+        });
       }
     }
+    return;
   }
 
   if (weapon === WeaponType.Rapid && b.subLevel >= 3) {
-    for (const sp of [-2, 2]) clone(0, 0, sp);
+    for (const sp of [-2, 2]) {
+      engine.spawnBullet({
+        weapon,
+        dir: main.dir,
+        team: main.team,
+        ownerId: main.ownerId,
+        x: main.x,
+        y: main.y,
+        powerLvl: main.powerLvl,
+        life: main.life,
+        speed: main.speed,
+        maxSpeed: main.maxSpeed,
+        lifetimeMs: main.lifetimeMs,
+        perpSpread: sp,
+      });
+    }
   }
 }
 
-/** Ricochet main cannon: reverse the shell instead of destroying it */
+/** Ricochet main cannon reverses the shell; Railgun Lv3 passes through breakable walls */
 export function handleBulletHitWall(
   engine: GameEngine,
   run: RunState,
-  bullet: { id: number; team: number; ownerId: number; weapon: WeaponType; dir: Direction; x: number; y: number; life: number }
+  bullet: { id: number; team: number; ownerId: number; weapon: WeaponType; dir: Direction; x: number; y: number; life: number },
+  hitTiles: readonly (readonly [number, number])[]
 ): boolean {
   if (bullet.team <= 0 || bullet.weapon !== WeaponType.Normal) return false;
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
   if (!owner) return false;
   const b = buildForPlayerTank(run, owner);
-  const maxBounces = getMainGunProfile(b.mainGun, b.mainLevel).bounces;
+  const p = getMainGunProfile(b.mainGun, b.mainLevel);
+  // Railgun Lv3 tunnels on once the hit brick / concrete is destroyed, losing 1 damage per wall
+  // (iron & walls that survived the hit still stop it)
+  if (p.wallPierce && bullet.life > 1 && hitTiles.every(([tx, ty]) => engine.map.get1(tx, ty) < 24)) {
+    bullet.life -= 1;
+    return true;
+  }
+  const maxBounces = p.bounces;
   if (maxBounces <= 0) return false;
 
   const key = String(bullet.id);
@@ -1014,7 +1215,7 @@ export function handleRoguelikeTankKilled(
   }
 
   if (attackerTeam !== 1 && attackerTeam !== 2) {
-    // Kills by neutral sources (turret, volatile blasts) still drop base gold
+    // Kills by neutral sources (volatile blasts) still drop base gold
     spawnScrapCoin(run, tank.x + 16, tank.y + 16, bossMeta ? GOLD_PER_KILL.boss : eliteMeta ? GOLD_PER_KILL.elite : tank.isRed ? GOLD_PER_KILL.red : GOLD_PER_KILL.normal);
     return;
   }
@@ -1112,17 +1313,8 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
     b.shield = b.maxShield;
   }
 
-  // Clear bonus goes to every player; leftover scrap goes to its owner (unowned scrap is split evenly)
+  // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet)
   const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
-  const nums = builds.map((b) => b.playerNum);
-  for (const pn of nums) addGold(run, pn, bonus);
-  let unowned = 0;
-  for (const c of run.coins) {
-    if (c.owner !== 0 && nums.includes(c.owner)) addGold(run, c.owner, c.value);
-    else unowned += c.value;
-  }
-  const share = Math.floor(unowned / nums.length);
-  for (const pn of nums) addGold(run, pn, share);
-  addGold(run, nums[0], unowned - share * nums.length);
+  for (const b of builds) addGold(run, b.playerNum, bonus);
   run.coins = [];
 }

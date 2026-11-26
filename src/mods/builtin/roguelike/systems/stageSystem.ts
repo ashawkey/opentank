@@ -1,6 +1,7 @@
 import { PLAY_COLS } from '../../../../data/constants';
 import {
   BiomeId,
+  LayoutArchetypeId,
   generateEnhancedRandomStage,
 } from '../../../../data/randomMapGenerator';
 import type { StageData } from '../../../../data/stageLoader';
@@ -14,6 +15,9 @@ const ACT_BIOMES: Record<number, readonly BiomeId[]> = {
   2: ['glacier_outpost', 'emerald_jungle', 'iron_foundry', 'crystal_sanctum'],
   3: ['scorched_wasteland', 'steel_citadel', 'crystal_sanctum', 'iron_foundry'],
 };
+
+/** Open, many-lane layouts: no single corner to camp in while hunters converge */
+const BLITZ_LAYOUTS: readonly LayoutArchetypeId[] = ['urban_grid', 'room_of_grid', 'grass_sea', 'diamond_star'];
 
 export function generateRoguelikeStageForNode(
   run: RunState,
@@ -36,8 +40,16 @@ export function generateRoguelikeStageForNode(
   const result = generateEnhancedRandomStage(effectiveStageNum, rng, {
     difficulty,
     forceBiome: biome,
-    forceLayout: isBoss ? 'boss_arena' : isVault ? 'concentric_citadel' : undefined,
+    forceLayout: isBoss
+      ? 'boss_arena'
+      : isVault
+        ? 'concentric_citadel'
+        : isBlitz
+          ? BLITZ_LAYOUTS[rng.random(BLITZ_LAYOUTS.length)]
+          : undefined,
     forceEncounter: isBoss ? 'boss_wave' : isBlitz ? 'blitzkrieg' : undefined,
+    // Boss & Blitz arenas have no base: the Flag is removed when the battle starts
+    noFlag: isBoss || isBlitz,
   });
 
   const stage = result.stage;
@@ -61,7 +73,7 @@ export function generateRoguelikeStageForNode(
     }
     stage.enemyAppearMax = Math.min(9, 5 + Math.floor(run.act / 2));
   } else if (isBlitz) {
-    // Endless wave pool for 45s survival blitz!
+    // Hunter waves: the pool is topped up for the whole 45s, so only concurrency matters
     for (let i = 0; i < counts.length; i++) {
       counts[i] = Math.ceil(counts[i] * 1.6);
     }

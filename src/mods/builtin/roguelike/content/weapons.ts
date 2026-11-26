@@ -23,15 +23,38 @@ export interface MainGunDef {
   levels: readonly [LocalizedText, LocalizedText, LocalizedText];
 }
 
+/**
+ * Muzzle pattern, after Tank.exe's cannon (0x4933b9): weak guns fire from the center, powered guns
+ * alternate left/right, and fully powered guns sway in a wave (center, right, center, left).
+ * - `center`    always from the barrel axis
+ * - `alternate` +-4px, left / right every shot (vanilla power Lv2)
+ * - `wave`      0 / +8 / 0 / -8px (vanilla power Lv3)
+ * - `spray`     0..+-8px wave with a matching small angle (Rapid Lv3 table)
+ */
+export type MuzzlePattern = 'center' | 'alternate' | 'wave' | 'spray';
+
+/** One shell of a volley: perpendicular muzzle offset (px), angular spread (perpSpread), delay (ms) */
+export interface ShellSpec {
+  off: number;
+  spread: number;
+  delayMs: number;
+}
+
 /** Per-level numeric profile applied to main-cannon shells */
 export interface MainGunProfile {
   /** Reload change vs MAIN_CANNON_RELOAD_MS; multiplies with relic / chassis reload modifiers */
   cooldownPct: number;
+  /** Extra damage = extra pierce (shell life) */
   bulletLife: number;
   bulletSpeedPct: number;
-  /** Extra parallel shells (twin) */
-  shells: 1 | 2 | 3;
+  /** Shell flight time (= range) */
+  rangePct: number;
+  muzzle: MuzzlePattern;
+  /** Shells per trigger pull; the first non-delayed shell is the engine's own shell */
+  shells: readonly ShellSpec[];
   bounces: number;
+  /** Shells keep going through brick & concrete (not iron) */
+  wallPierce?: boolean;
 }
 
 export const MAIN_GUNS: readonly MainGunDef[] = [
@@ -39,18 +62,36 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     id: 'standard',
     name: { en: 'Standard Cannon', zh: '标准主炮' },
     levels: [
-      { en: 'Balanced single shell.', zh: '均衡的单发炮弹。' },
-      { en: 'Cooldown -25%.', zh: '装填冷却 -25%。' },
-      { en: 'Cooldown -50%, damage +1 (pierces).', zh: '装填冷却 -50%，伤害 +1（可贯穿）。' },
+      { en: 'Single shell from the barrel center.', zh: '炮管中央发射单发炮弹。' },
+      { en: 'Shells alternate left / right, reload -25%.', zh: '炮弹左右交替发射，装填 -25%。' },
+      { en: 'Wave-pattern fire, reload -50%, damage +1 (pierces).', zh: '波浪式发射，装填 -50%，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'twin',
     name: { en: 'Twin Cannon', zh: '双联主炮' },
     levels: [
-      { en: '2 parallel shells, cooldown +15%.', zh: '同时发射 2 发平行炮弹，冷却 +15%。' },
-      { en: '2 parallel shells.', zh: '同时发射 2 发平行炮弹。' },
-      { en: '3 shells in a fan, cooldown -10%.', zh: '扇形发射 3 发炮弹，冷却 -10%。' },
+      { en: '2 parallel shells, reload +20%.', zh: '同时发射 2 发平行炮弹，装填 +20%。' },
+      { en: '2 parallel shells, range +15%.', zh: '同时发射 2 发平行炮弹，射程 +15%。' },
+      { en: 'Barrels ripple-fire left / right 0.1s apart, reload -20%.', zh: '左右炮管交替连射（间隔 0.1 秒），装填 -20%。' },
+    ],
+  },
+  {
+    id: 'scatter',
+    name: { en: 'Scatter Cannon', zh: '霰弹主炮' },
+    levels: [
+      { en: '3-shell fan, range -55%, reload +30%.', zh: '扇形发射 3 发炮弹，射程 -55%，装填 +30%。' },
+      { en: 'Wider 3-shell fan, range -45%, reload +15%.', zh: '更宽的 3 发扇形，射程 -45%，装填 +15%。' },
+      { en: '5-shell wide fan, range -45%, reload +15%.', zh: '宽角扇形 5 发炮弹，射程 -45%，装填 +15%。' },
+    ],
+  },
+  {
+    id: 'gatling',
+    name: { en: 'Gatling Cannon', zh: '转轮机炮' },
+    levels: [
+      { en: 'Alternating stream, reload -50%, range -30%, shell speed -15%.', zh: '左右交替连射，装填 -50%，射程 -30%，弹速 -15%。' },
+      { en: 'Wave-pattern stream, reload -62%.', zh: '波浪式连射，装填 -62%。' },
+      { en: 'Spraying wave stream, reload -75%, range -25%.', zh: '波浪扫射（带散布），装填 -75%，射程 -25%。' },
     ],
   },
   {
@@ -58,43 +99,106 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Ricochet Cannon', zh: '跳弹主炮' },
     levels: [
       { en: 'Shells bounce off walls once.', zh: '炮弹撞墙后反弹 1 次。' },
-      { en: 'Bounce once, shell speed +30%, cooldown -15%.', zh: '反弹 1 次，弹速 +30%，冷却 -15%。' },
-      { en: 'Bounce twice, shell speed +30%, cooldown -25%.', zh: '反弹 2 次，弹速 +30%，冷却 -25%。' },
+      { en: 'Bounce once, shell speed & range +25%, reload -15%.', zh: '反弹 1 次，弹速与射程 +25%，装填 -15%。' },
+      { en: 'Bounce twice, alternating fire, range +50%, reload -25%.', zh: '反弹 2 次，左右交替发射，射程 +50%，装填 -25%。' },
     ],
   },
   {
     id: 'tungsten',
     name: { en: 'Tungsten Cannon', zh: '钨芯主炮' },
     levels: [
-      { en: 'Damage +2 (pierces), cooldown +25%.', zh: '伤害 +2（可贯穿），冷却 +25%。' },
-      { en: 'Damage +3 (pierces), cooldown +15%.', zh: '伤害 +3（可贯穿），冷却 +15%。' },
-      { en: 'Damage +5 (breaks iron), cooldown +10%.', zh: '伤害 +5（可击碎铁墙），冷却 +10%。' },
+      { en: 'Heavy slow shell: damage +2 (pierces), reload +35%.', zh: '沉重慢速炮弹：伤害 +2（可贯穿），装填 +35%。' },
+      { en: 'Damage +3 (pierces), reload +25%.', zh: '伤害 +3（可贯穿），装填 +25%。' },
+      { en: 'Damage +5 (breaks iron), reload +20%.', zh: '伤害 +5（可击碎铁墙），装填 +20%。' },
+    ],
+  },
+  {
+    id: 'railgun',
+    name: { en: 'Railgun', zh: '磁轨炮' },
+    levels: [
+      { en: 'Shell speed +120%, range +60%, damage +1, reload +60%.', zh: '弹速 +120%，射程 +60%，伤害 +1，装填 +60%。' },
+      { en: 'Shell speed +140%, range +80%, damage +2, reload +50%.', zh: '弹速 +140%，射程 +80%，伤害 +2，装填 +50%。' },
+      { en: 'Damage +3, shells tunnel through brick & concrete (-1 damage per wall).', zh: '伤害 +3，炮弹可击穿砖墙与混凝土继续飞行（每穿一墙伤害 -1）。' },
     ],
   },
 ];
 
-const MAIN_PROFILES: Readonly<Record<MainGunId, readonly [MainGunProfile, MainGunProfile, MainGunProfile]>> = {
+const ONE: readonly ShellSpec[] = [{ off: 0, spread: 0, delayMs: 0 }];
+const pair = (half: number, delayMs = 0): readonly ShellSpec[] => [
+  { off: -half, spread: 0, delayMs: 0 },
+  { off: half, spread: 0, delayMs },
+];
+const fan = (spreads: readonly number[]): readonly ShellSpec[] =>
+  spreads.map((s) => ({ off: Math.sign(s) * 3, spread: s, delayMs: 0 }));
+
+type Levels = readonly [MainGunProfile, MainGunProfile, MainGunProfile];
+const P = (p: Partial<MainGunProfile>): MainGunProfile => ({
+  cooldownPct: 0,
+  bulletLife: 0,
+  bulletSpeedPct: 0,
+  rangePct: 0,
+  muzzle: 'center',
+  shells: ONE,
+  bounces: 0,
+  ...p,
+});
+
+const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
   standard: [
-    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: -25, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: -50, bulletLife: 1, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    P({}),
+    P({ cooldownPct: -25, muzzle: 'alternate' }),
+    P({ cooldownPct: -50, bulletLife: 1, muzzle: 'wave' }),
   ],
   twin: [
-    { cooldownPct: 15, bulletLife: 0, bulletSpeedPct: 0, shells: 2, bounces: 0 },
-    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 2, bounces: 0 },
-    { cooldownPct: -10, bulletLife: 0, bulletSpeedPct: 0, shells: 3, bounces: 0 },
+    P({ cooldownPct: 20, shells: pair(5) }),
+    P({ rangePct: 15, shells: pair(6) }),
+    P({ cooldownPct: -20, rangePct: 15, shells: pair(7, 100) }),
+  ],
+  scatter: [
+    P({ cooldownPct: 30, rangePct: -55, shells: fan([0, -7, 7]) }),
+    P({ cooldownPct: 15, rangePct: -45, shells: fan([0, -11, 11]) }),
+    P({ cooldownPct: 15, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
+  ],
+  gatling: [
+    P({ cooldownPct: -50, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
+    P({ cooldownPct: -62, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
+    P({ cooldownPct: -75, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
   ],
   ricochet: [
-    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 1 },
-    { cooldownPct: -15, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 1 },
-    { cooldownPct: -25, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 2 },
+    P({ bounces: 1 }),
+    P({ cooldownPct: -15, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
+    P({ cooldownPct: -25, bulletSpeedPct: 25, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
   ],
   tungsten: [
-    { cooldownPct: 25, bulletLife: 2, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: 15, bulletLife: 3, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: 10, bulletLife: 5, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    P({ cooldownPct: 35, bulletLife: 2, bulletSpeedPct: -25 }),
+    P({ cooldownPct: 25, bulletLife: 3, bulletSpeedPct: -20 }),
+    P({ cooldownPct: 20, bulletLife: 5, bulletSpeedPct: -15 }),
+  ],
+  railgun: [
+    P({ cooldownPct: 60, bulletLife: 1, bulletSpeedPct: 120, rangePct: 60 }),
+    P({ cooldownPct: 50, bulletLife: 2, bulletSpeedPct: 140, rangePct: 80 }),
+    P({ cooldownPct: 40, bulletLife: 3, bulletSpeedPct: 160, rangePct: 100, wallPierce: true }),
   ],
 };
+
+/** Vanilla shot-offset tables (0x4d2d24 / 0x4d2d44) */
+const WAVE_TABLE = [0, 1, 0, -1, 0, 1, 0, -1] as const;
+const SPRAY_TABLE = [0, 1, 2, 1, 0, -1, -2, -1] as const;
+
+/** Muzzle offset (px, perpendicular) and extra angular spread for the n-th main-cannon shot */
+export function getMuzzleSway(pattern: MuzzlePattern, shotIndex: number): { off: number; spread: number } {
+  const i = shotIndex & 7;
+  switch (pattern) {
+    case 'alternate':
+      return { off: (i & 1) * 8 - 4, spread: 0 };
+    case 'wave':
+      return { off: WAVE_TABLE[i] * 8, spread: 0 };
+    case 'spray':
+      return { off: SPRAY_TABLE[i] * 4, spread: SPRAY_TABLE[i] };
+    default:
+      return { off: 0, spread: 0 };
+  }
+}
 
 export const MAIN_GUN_MAP: Readonly<Record<MainGunId, MainGunDef>> = Object.fromEntries(
   MAIN_GUNS.map((g) => [g.id, g])

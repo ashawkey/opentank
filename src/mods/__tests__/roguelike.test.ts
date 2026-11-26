@@ -29,6 +29,11 @@ import {
   generateShopStock,
   resolveFieldEventChoice,
 } from '../builtin/roguelike/systems/lootSystem';
+import {
+  applyPostBattleRecovery,
+  GOLD_PER_BATTLE_CLEAR,
+  GOLD_PERFECT_BONUS,
+} from '../builtin/roguelike/systems/combatSystem';
 
 function bootRoguelike(seed: number) {
   const engine = new GameEngine([], {}, seed);
@@ -197,6 +202,96 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(placed).toBe(6);
   });
 
+  it('gives each main gun a distinct muzzle pattern, volley shape, range and speed', () => {
+    const { engine } = bootRoguelike(4321);
+    const run = getRunState(engine);
+    const b = run.players['1'];
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
+    pTank.spawnAnimMs = 0;
+    pTank.dir = Direction.Up;
+    const fire = () => {
+      engine.bullets = [];
+      pTank.fireCooldownMs = 0;
+      engine.tryFireWeapon(pTank, WeaponType.Normal);
+      return engine.bullets.filter((x) => x.ownerId === pTank.id);
+    };
+    const centerX = pTank.x + 8;
+    const volleyXs = (n: number) => Array.from({ length: n }, () => fire().map((x) => x.x - centerX));
+
+    // Standard: Lv1 always from the center, Lv2 alternates left/right, Lv3 waves (center, side, center, other side)
+    switchMainGun(b, 'standard');
+    b.mainLevel = 1;
+    expect(volleyXs(4).flat()).toEqual([0, 0, 0, 0]);
+    b.mainLevel = 2;
+    b.mainShotCount = 0;
+    expect(volleyXs(4).flat()).toEqual([4, -4, 4, -4]); // facing Up: vanilla muzzle x += dy * off
+    b.mainLevel = 3;
+    b.mainShotCount = 0;
+    expect(volleyXs(4).flat()).toEqual([0, -8, 0, 8]);
+
+    // Twin: two parallel shells; Lv3 left barrel now, right barrel 0.1s later
+    switchMainGun(b, 'twin');
+    b.mainLevel = 1;
+    expect(fire().map((x) => x.x - centerX).sort((a, c) => a - c)).toEqual([-5, 5]);
+
+    // Scatter: fan of shells with real angular spread and short range
+    switchMainGun(b, 'scatter');
+    b.mainLevel = 3;
+    const fan = fire();
+    expect(fan.length).toBe(5);
+    expect(fan.map((x) => x.perpSpread).sort((a, c) => a - c)).toEqual([-12, -6, 0, 6, 12]);
+    const scatterLife = fan[0].lifetimeMs;
+
+    // Range is its own stat: Railgun flies faster AND farther, Gatling shorter
+    switchMainGun(b, 'standard');
+    b.mainLevel = 1;
+    const std = fire()[0];
+    switchMainGun(b, 'railgun');
+    const rail = fire()[0];
+    expect(rail.speed).toBeGreaterThan(std.speed * 2);
+    expect(rail.speed * rail.lifetimeMs).toBeGreaterThan(std.speed * std.lifetimeMs * 1.5);
+    expect(scatterLife).toBeLessThan(std.lifetimeMs * 0.6);
+
+    // Main-cannon relics: range / reload, and never touch the sub-weapon
+    const before = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
+    grantRelicToBuild(b, 'extended_barrel');
+    grantRelicToBuild(b, 'quick_breech');
+    const after = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
+    expect(after.rangeMult).toBeCloseTo(before.rangeMult + 0.35);
+    expect(after.fireCooldownMult).toBeLessThan(before.fireCooldownMult);
+    const sub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
+    expect(sub.fireCooldownMult).toBe(1);
+    expect(sub.rangeMult).toBe(1);
+
+    // Railgun Lv3 smashes through full concrete losing only 1 damage; Lv2 is spent on it (vanilla cost)
+    const tx = Math.floor((pTank.x + 16) / 16);
+    const wallTy = Math.floor(pTank.y / 16) - 3;
+    const shootWall = (level: number) => {
+      b.mainLevel = level;
+      for (let x = tx - 2; x <= tx + 1; x++) engine.map.set1(x, wallTy, 40);
+      const shell = fire()[0];
+      const life0 = shell.life;
+      for (let i = 0; i < 25 && !shell.dead && shell.y >= wallTy * 16 - 16; i++) {
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      }
+      return { alive: !shell.dead, lifeLost: life0 - shell.life };
+    };
+    switchMainGun(b, 'railgun');
+    expect(shootWall(2).alive).toBe(false);
+    const lv3 = shootWall(3);
+    expect(lv3.alive).toBe(true);
+    expect(lv3.lifeLost).toBe(1);
+
+    // Double-Tap: every 4th shot queues a repeat volley
+    switchMainGun(b, 'standard');
+    grantRelicToBuild(b, 'double_tap');
+    b.mainShotCount = 0;
+    run.volleys = [];
+    for (let i = 0; i < 4; i++) fire();
+    expect(run.volleys.length).toBe(1);
+  });
+
   it('keeps Hull & Shield scarce: only the glass-hull chassis starts with shields', () => {
     for (const c of CHASSIS_LIST) {
       if (c.baseShield > 0) {
@@ -355,7 +450,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.bosses.length).toBe(2); // Twin Rail-Striders!
     expect(run.battleNoFlag).toBe(true);
 
-    // Twin main cannon spawns 2 shells (3 at Lv3)
+    // Twin main cannon fires 2 parallel shells at once; Lv3 ripple-fires the second barrel 0.1s later
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     pTank.spawnAnimMs = 0;
     pTank.fireCooldownMs = 0;
@@ -366,9 +461,12 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     run.players['1'].mainLevel = 3;
     pTank.fireCooldownMs = 0;
     engine.bullets = [];
-    pTank.activeSlots = 0;
     engine.tryFireWeapon(pTank, WeaponType.Normal);
-    expect(engine.bullets.length).toBe(3);
+    expect(engine.bullets.length).toBe(1);
+    expect(run.volleys.length).toBe(1);
+    for (let i = 0; i < 6; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.bullets.filter((x) => x.ownerId === pTank.id).length).toBe(2);
+    expect(run.volleys.length).toBe(0);
 
     // Bosses take at most 5 damage per hit
     const boss = engine.tanks.find((t) => t.id === run.bosses[0].tankId)!;
@@ -405,7 +503,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.stageOut?.won).toBe(true);
   });
 
-  it('validates the content catalog (one-line relics, 4 main guns, 15 events) and fire immunity', () => {
+  it('validates the content catalog (one-line relics, 7 main guns, 15 events) and fire immunity', () => {
     expect(RELICS.length).toBeGreaterThanOrEqual(28);
     expect(new Set(RELICS.map((r) => r.id)).size).toBe(RELICS.length);
     for (const r of RELICS) {
@@ -413,7 +511,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       expect(en.split('. ').length).toBe(1); // one sentence each
       if (r.rarity === 'boss' && r.id !== 'aux_memory_sea') expect(en).toMatch(/but/);
     }
-    expect(MAIN_GUNS.length).toBe(4);
+    expect(MAIN_GUNS.length).toBe(7);
     expect(FIELD_EVENTS.length).toBe(15);
 
     // Every relic, main gun and map node has hand-drawn pixel art (scripts/gen_rl_icons.py)
@@ -502,8 +600,8 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.floatingTexts.length).toBe(1);
     expect(engine.floatingTexts[0].payload).toEqual({
       kind: 'localized',
-      en: 'EMP FREEZE',
-      zh: '电磁冻结',
+      en: 'EMP FREEZE 5s',
+      zh: '电磁冻结 5秒',
     });
 
     // Verify beforeRenderHud cancels vanilla HUD while Roguelike run is active
@@ -515,5 +613,101 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     };
     engine.hooks.emit('beforeRenderHud', hudCtx);
     expect(hudCtx.cancel).toBe(true);
+  });
+
+  it('drops vanilla score, illegal cookies & stage-clear coin vacuum; relics boost EMP Freeze / Shockwave', () => {
+    const { engine } = bootRoguelike(4242);
+    const run = getRunState(engine);
+    const b = run.players['1'];
+    const p = engine.players[0];
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.spawnAnimMs = 0;
+
+    // (1) No vanilla score at all: kills, cookies and the StageScore bonus give 0 points / no 1UPs
+    expect(engine.scoringEnabled).toBe(false);
+    const enemy = engine.tanks.find((t) => !t.isPlayer) ?? null;
+    if (enemy) {
+      enemy.spawnAnimMs = 0;
+      enemy.invulnMs = 0;
+      engine.damageTank(enemy, 99, 1, pTank.id);
+    }
+    engine.applyCookieEffect(pTank, CookieType.Score2000);
+    expect(p.score).toBe(0);
+    expect(p.lives).toBe(1);
+
+    // (2) Only Roguelike-legal cookies spawn: aux cores / power-ups vanish, weapon crates become Caissons
+    engine.cookies = [];
+    engine.spawnCookieAt(100, 100, CookieType.AmphiTank, 5000);
+    engine.spawnCookieAt(100, 100, CookieType.PowerUp, 5000);
+    engine.spawnCookieAt(100, 100, CookieType.ExtraLife, 5000);
+    engine.spawnCookieAt(100, 100, CookieType.WeaponFire, 5000);
+    engine.spawnCookieAt(100, 100, CookieType.HoldEnemy, 5000);
+    expect(engine.cookies.map((c) => c.cookieType)).toEqual([CookieType.Caisson, CookieType.HoldEnemy]);
+
+    // (5) Cryo Capacitor doubles EMP Freeze (5s -> 10s); Shockwave Amplifier doubles Bomb damage (3 -> 6)
+    engine.holdEnemyMs = 0;
+    engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
+    expect(engine.holdEnemyMs).toBe(5000);
+    grantRelicToBuild(b, 'cryo_capacitor', true, run);
+    engine.holdEnemyMs = 0;
+    engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
+    expect(engine.holdEnemyMs).toBe(10000);
+
+    grantRelicToBuild(b, 'shockwave_amplifier', true, run);
+    const dummy = engine.tanks.find((t) => !t.isPlayer && !t.dead);
+    if (dummy) {
+      dummy.spawnAnimMs = 0;
+      dummy.invulnMs = 0;
+      dummy.maxArmor = 20;
+      dummy.armor = 20;
+      engine.applyCookieEffect(pTank, CookieType.Bomb);
+      expect(dummy.armor).toBe(14);
+    }
+
+    // (4) Stage-clear does not vacuum or auto-pay leftover coins: only picked-up scrap counts
+    run.coins = [{ id: 1, owner: 1, x: 600, y: 40, value: 50, ageMs: 0, lifeMs: 14000 }];
+    pTank.x = 300;
+    pTank.y = 440;
+    engine.enterStageOut(true);
+    for (let i = 0; i < 100; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(run.coins[0]?.x).toBe(600);
+    const goldBefore = b.gold;
+    applyPostBattleRecovery(engine, run);
+    expect(b.gold).toBe(goldBefore + GOLD_PER_BATTLE_CLEAR + (run.battlePerfect ? GOLD_PERFECT_BONUS : 0));
+  });
+
+  it('runs Survival Blitz on a flagless arena with hunter AI that chases the player', () => {
+    const { engine } = bootRoguelike(1717);
+    const run = getRunState(engine);
+    run.battleNodeType = 'blitz';
+    run.currentNodeId = run.sectorMap!.nodes[0].id;
+    run.sectorMap!.nodes[0].type = 'blitz';
+    engine.beginStage(true);
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('playing');
+    expect(run.battleNoFlag).toBe(true);
+    expect(engine.flag.removed).toBe(true);
+    expect(engine.flag.alive).toBe(false);
+    // No base fortress tiles around the (removed) flag position
+    for (let x = 19; x <= 22; x++) expect(engine.map.get1(x, 28)).toBeLessThan(24);
+
+    // Hunters close in on the player over time (vanilla AI would wander / seek the flag)
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    const live = () => engine.tanks.filter((t) => !t.isPlayer && !t.dead && t.spawnAnimMs <= 0);
+    for (let i = 0; i < 400 && live().length < 2; i++) {
+      pTank.invulnMs = 999999;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    const hunters = live();
+    expect(hunters.length).toBeGreaterThan(0);
+    const avgDist = () =>
+      hunters.reduce((s, e) => s + Math.hypot(e.x - pTank.x, e.y - pTank.y), 0) / hunters.length;
+    const before = avgDist();
+    for (let i = 0; i < 150; i++) {
+      pTank.invulnMs = 999999;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(engine.state).toBe('playing');
+    expect(avgDist()).toBeLessThan(before);
   });
 });

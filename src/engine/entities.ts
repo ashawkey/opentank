@@ -740,4 +740,6 @@ export interface FlagEntity {
   savedRing: Int16Array; // 16 original tiles in 4x4 ring around (19..22, 28..31)
   ringTimers: Int32Array;// 16 per-cell guard timers (ms)
   animPhase: number;
+  /** Removed for this stage via GameEngine.removeFlag() (flagless mod arenas): not drawn, not a lose condition */
+  removed: boolean;
 }

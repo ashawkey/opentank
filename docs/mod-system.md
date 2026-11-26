@@ -106,6 +106,7 @@ engine.hooks.clear();
 | Hook 名称 | 触发时机 | 关键上下文字段 | 可修改 / 拦截 |
 | :--- | :--- | :--- | :--- |
 | `beforeEnemyDrop` | 红坦克死亡掷出原版掉落道具后、实际生成前 | `engine`, `enemy`, `cookieType`, `lifeMs`, `cancel` | 可改写 `ctx.cookieType`、`ctx.lifeMs`，或设 `ctx.cancel = true` / `ctx.cookieType = null` 取消原版掉落 |
+| `beforeCookieSpawn` | `spawnCookieAt()` 生成任意道具前（敌军掉落、受击剥落的强化/核心、隐藏宝物、Mod 生成） | `engine`, `x`, `y`, `cookieType`, `lifeMs`, `cancel` | 可改写 `ctx.cookieType`、`ctx.lifeMs`，或设 `ctx.cancel = true` 不生成；适合把 Mod 玩法中无意义的道具统一过滤 |
 | `beforeCookiePickup` | `applyCookieEffect()` 执行原版道具效果前 | `engine`, `tank`, `cookie`, `cancel` | 设 `ctx.cancel = true` 可完全拦截并替换为自定义效果 |
 | `afterCookiePickup` | `applyCookieEffect()` 执行完原版道具效果后 | `engine`, `tank`, `cookie` | 适合实现“拾取道具触发额外增益”的遗物联动 |
 
@@ -154,6 +155,8 @@ state.gold += 30;
 * `engine.spawnFloatingText(text, x, y, font, payload?)`：在战场上生成飘字（如 `+30G`、`CRIT!`）。
 * `engine.playSfx(name)`：播放已加载的音效（如 `'GetCookie'`、`'Reware'`、`'UpRest'`）。
 * `engine.spawnCookieAt(x, y, cookieType, lifeMs?)`：在指定位置生成道具。
+* `engine.scoringEnabled`：原版积分系统开关（击杀/道具/连击积分、结算奖励分、积分奖命）。每次载入关卡重置为 `true`，自带经济系统的 Mod 可在 `afterStageLoad` 中设为 `false`。
+* `engine.removeFlag()`：移除本关的基地旗帜（无基地竞技场）。被移除的旗帜不绘制、不阻挡、不可被击中/加固，也不再作为失败条件；下一关载入时自动恢复。
 * `engine.rng`：确定性随机数生成器（`DelphiRng`），请使用 `engine.rng.random(n)`。
 
 ---

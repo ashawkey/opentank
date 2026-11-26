@@ -16,12 +16,16 @@ export interface EffectiveBuildStats {
   fireCooldownMult: number;
   bulletLifeBonus: number;
   bulletSpeedMult: number;
+  /** Main cannon only: flight distance multiplier, independent of shell speed */
+  rangeMult: number;
   goldMult: number;
   ammoRegenPerKill: number;
   magnetRadiusPx: number;
 }
 
 const BASE_MAGNET_RADIUS_PX = 96;
+/** 3x Normal shell speed = 14px per 50Hz tick, still below the 16px tile so shells never skip walls */
+const MAX_BULLET_SPEED_MULT = 3;
 export const MAX_SPEED_MULT = 2;
 
 function accumulate(acc: Required<StatModifiers>, m: StatModifiers | undefined): void {
@@ -50,13 +54,16 @@ export function computeEffectiveBuildStats(
     maxShieldFlat: 0,
     bulletLifeFlat: 0,
     bulletSpeedPct: 0,
+    rangePct: 0,
     goldMultPct: 0,
     ammoRegenFlat: 1, // Base +1 sub-weapon ammo per kill
     magnetRadiusFlat: 0,
   };
 
   for (const relicId of Object.keys(build.relics)) {
-    accumulate(acc, getRelicDef(relicId)?.modifiers);
+    const def = getRelicDef(relicId);
+    if (def?.mainOnly && weaponForFire !== WeaponType.Normal) continue;
+    accumulate(acc, def?.modifiers);
   }
 
   // Main-gun level reload multiplies with relic / chassis reload (additive among themselves),
@@ -67,6 +74,7 @@ export function computeEffectiveBuildStats(
     gunCooldownMult = 1 + p.cooldownPct / 100;
     acc.bulletLifeFlat += p.bulletLife;
     acc.bulletSpeedPct += p.bulletSpeedPct;
+    acc.rangePct += p.rangePct;
   } else if (weaponForFire === WeaponType.Armor && build.subLevel >= 2) {
     // (+2 damage per level comes from vanilla AP life = 8 + powerLvl * 2)
     acc.bulletSpeedPct += 60;
@@ -92,7 +100,8 @@ export function computeEffectiveBuildStats(
     maxSpeedMult: Math.max(0.5, Math.min(MAX_SPEED_MULT, 1 + acc.maxSpeedPct / 100)),
     fireCooldownMult: gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100),
     bulletLifeBonus: acc.bulletLifeFlat,
-    bulletSpeedMult: Math.max(0.6, 1 + acc.bulletSpeedPct / 100),
+    bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
+    rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),
     goldMult: Math.max(0.5, 1 + acc.goldMultPct / 100),
     ammoRegenPerKill: Math.max(0, acc.ammoRegenFlat),
     magnetRadiusPx: BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
@@ -102,6 +111,11 @@ export function computeEffectiveBuildStats(
 /** Permanent move-speed change in % from chassis + relics, after the cap (excludes situational bursts) */
 export function getMoveSpeedPct(run: RunState, build: PlayerBuildState): number {
   return Math.round((computeEffectiveBuildStats(run, build).maxSpeedMult - 1) * 100);
+}
+
+/** Main-cannon shell range in tiles (Normal shell ~24.5 tiles at x1 range) */
+export function getMainRangeTiles(run: RunState, build: PlayerBuildState): number {
+  return 24.5 * computeEffectiveBuildStats(run, build, undefined, undefined, WeaponType.Normal).rangeMult;
 }
 
 /** Main-cannon reload in ms from gun level + relics (excludes situational chassis bonuses) */

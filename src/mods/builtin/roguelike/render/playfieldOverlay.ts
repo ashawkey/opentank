@@ -171,9 +171,6 @@ export function renderRoguelikePlayfield(
     if (engine.flag.invulnMs > 0) {
       ring(ctx, fx + 16, fy + 16, 19, blink ? '#e0f7ff' : '#7dd3fc', { dash: 2, gap: 2, phase: tick });
     }
-    if (anyPlayerHasRelic(engine, run, 'flag_turret')) {
-      brackets(ctx, fx - 2, fy - 2, 37, 37, GOLD.pale, 4);
-    }
   }
 
   // 6. Elites: affix-colored lock brackets, pixel HP bar and short tags

@@ -232,8 +232,8 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
     choices: [
       {
         id: 'splice_base',
-        label: { en: 'Install into Base Auto-Turret', zh: '接入基地自动防卫炮塔' },
-        hint: { en: 'Gain Base Auto-Turret relic.', zh: '获得「基地自动炮塔」遗物。' },
+        label: { en: 'Wire into Base Defenses', zh: '接入基地防卫系统' },
+        hint: { en: 'Gain Emergency Bunker relic.', zh: '获得「紧急铁壁护圈」遗物。' },
       },
       {
         id: 'splice_cannon',

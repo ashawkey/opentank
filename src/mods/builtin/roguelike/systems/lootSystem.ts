@@ -299,12 +299,12 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
       if (d < bestDist) {
         bestDist = d;
         nearest = pt;
-        bestMagnet = engine.state === 'stage_out' ? 999 : stats.magnetRadiusPx;
+        bestMagnet = stats.magnetRadiusPx;
       }
     }
 
     if (nearest && bestDist <= bestMagnet) {
-      const speed = engine.state === 'stage_out' ? 420 : 230;
+      const speed = 230;
       const dx = nearest.x + 16 - coin.x;
       const dy = nearest.y + 16 - coin.y;
       const len = Math.max(1, bestDist);
@@ -335,6 +335,37 @@ export function rollRoguelikeDrop(rng: DelphiRng): CookieType {
   if (r < 96) return CookieType.FlagGuard;
   return CookieType.Bomb;
 }
+
+/**
+ * Cookies that have a Roguelike pickup effect matching their icon. Every other cookie (vanilla
+ * aux cores, Speed/Power Up from enemy hit-strips, weapon crates) is rewritten or removed on spawn.
+ */
+const ROGUELIKE_COOKIES: ReadonlySet<CookieType> = new Set([
+  CookieType.Score200,
+  CookieType.Score500,
+  CookieType.Score1000,
+  CookieType.Score2000,
+  CookieType.Helmet,
+  CookieType.FlagGuard,
+  CookieType.HoldEnemy,
+  CookieType.Bomb,
+  CookieType.MaxSpeedPower,
+  CookieType.MaxCaissonArmor,
+  CookieType.Caisson,
+]);
+
+/** Maps any spawning cookie to a legal Roguelike cookie, or null to drop it */
+export function sanitizeRoguelikeCookie(run: RunState, cookie: CookieType): CookieType | null {
+  if (cookie >= CookieType.WeaponRapid && cookie <= CookieType.WeaponMine) return CookieType.Caisson;
+  // No base to fortify on flagless nodes: pay out gold instead
+  if (cookie === CookieType.FlagGuard && run.battleNoFlag) return CookieType.Score1000;
+  return ROGUELIKE_COOKIES.has(cookie) ? cookie : null;
+}
+
+export const HOLD_ENEMY_MS = 5000;
+export const HOLD_ENEMY_RELIC_MS = 10000;
+export const BOMB_DAMAGE = 3;
+export const BOMB_RELIC_DAMAGE = 6;
 
 /**
  * Battlefield cookie handler (both Player AND Enemy pickups).
@@ -371,22 +402,6 @@ export function handleRoguelikeCookiePickup(
         engine.spawnFloatingText(`+${giveGold(base)}G`, tank.x, tank.y - 12, 'Text2');
         break;
       }
-      case CookieType.ArmorUp:
-      case CookieType.ExtraLife:
-      case CookieType.LevelUp: {
-        // Only tops up an existing Shield (no Hull repair)
-        if (build.shield < build.maxShield) {
-          build.shield += 1;
-          engine.spawnFloatingText('+1 SHIELD', tank.x, tank.y - 12, 'Text2', {
-            kind: 'localized',
-            en: '+1 SHIELD',
-            zh: '+1 护盾',
-          });
-        } else {
-          engine.spawnFloatingText(`+${giveGold(8)}G`, tank.x, tank.y - 12, 'Text2');
-        }
-        break;
-      }
       case CookieType.Helmet: {
         tank.invulnMs = Math.max(tank.invulnMs, 3000);
         engine.spawnFloatingText('AEGIS 3s', tank.x, tank.y - 12, 'Text2', {
@@ -397,19 +412,22 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.HoldEnemy: {
-        engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 5000);
-        engine.spawnFloatingText('EMP FREEZE', tank.x, tank.y - 12, 'Text2', {
+        const holdMs = hasRelic(build, 'cryo_capacitor') ? HOLD_ENEMY_RELIC_MS : HOLD_ENEMY_MS;
+        engine.holdEnemyMs = Math.max(engine.holdEnemyMs, holdMs);
+        const sec = holdMs / 1000;
+        engine.spawnFloatingText(`EMP FREEZE ${sec}s`, tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
-          en: 'EMP FREEZE',
-          zh: '电磁冻结',
+          en: `EMP FREEZE ${sec}s`,
+          zh: `电磁冻结 ${sec}秒`,
         });
         break;
       }
       case CookieType.Bomb: {
-        // 3 damage to all active enemies (Bosses take it as normal capped damage)
+        // Damage to all active enemies (Bosses take it as normal capped damage)
+        const dmg = hasRelic(build, 'shockwave_amplifier') ? BOMB_RELIC_DAMAGE : BOMB_DAMAGE;
         for (const e of engine.tanks) {
           if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-            engine.damageTank(e, 3, tank.team, tank.id, true);
+            engine.damageTank(e, dmg, tank.team, tank.id, true);
           }
         }
         for (const b of engine.bullets) {
@@ -448,7 +466,7 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       default: {
-        // Caisson / weapon cookies -> sub-weapon ammo
+        // Caisson -> sub-weapon ammo (other cookies never spawn: see sanitizeRoguelikeCookie)
         const refill = Math.max(4, Math.round(WEAPONS[build.subWeapon].ammoBase * 0.4));
         addAmmo(refill);
         engine.spawnFloatingText(`+${refill} AMMO`, tank.x, tank.y - 12, 'Text2', {
@@ -660,7 +678,7 @@ export function resolveFieldEventChoice(
       return relicOutcome('mine_magnetizer');
 
     case 'rogue_artillery_ai:splice_base':
-      return relicOutcome('flag_turret');
+      return relicOutcome('flag_auto_iron');
     case 'rogue_artillery_ai:splice_cannon':
       loseMaxHull(1);
       return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (Max Hull -1)', '（车体上限 -1）');

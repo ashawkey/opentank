@@ -283,6 +283,11 @@ export class GameEngine {
   simulationHeld = false;
   /** Active online lockstep link for mods (set by LockstepSession while a match is running) */
   net: EngineNetLink | null = null;
+  /**
+   * Vanilla score system (kill/cookie/hit points, StageScore bonus, score-threshold 1UPs).
+   * Reset to true on every stage load; mods with their own economy clear it in `afterStageLoad`.
+   */
+  scoringEnabled = true;
 
   stageIndex = 0;      // 0-based index into stages[]
   stageNumber = 1;     // display stage counter (increments continuously)
@@ -324,6 +329,7 @@ export class GameEngine {
     savedRing: new Int16Array(16).fill(-1),
     ringTimers: new Int32Array(16),
     animPhase: 0,
+    removed: false,
   };
 
   // Enemy queue for current stage
@@ -423,6 +429,7 @@ export class GameEngine {
       savedRing: new Int16Array(16).fill(-1),
       ringTimers: new Int32Array(16),
       animPhase: 0,
+      removed: false,
     };
   }
 
@@ -926,6 +933,7 @@ export class GameEngine {
 
     // Reset flag (starts with 20,000ms invulnerability, exact 0x49835f)
     this.flag = this.createFreshFlag();
+    this.scoringEnabled = true;
 
     // Exact 0x4caba2 vs 0x4cafc5..0x4cafe1: Stage.dat scales by difficulty; Random uses raw counts & appearMax clamped to [4, 20]
     let counts: number[];
@@ -1196,7 +1204,7 @@ export class GameEngine {
               const bonus = Math.trunc((p.hits * (p.hits + 1) * 5) / 2);
               this.addScore(p, bonus);
               const ptank = this.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
-              if (ptank && p.hits >= 2) {
+              if (ptank && p.hits >= 2 && this.scoringEnabled) {
                 this.spawnFloatingText(`${p.hits} Hits\n+${bonus}`, ptank.x, ptank.y - 12, 'Text2', {
                   kind: 'hits',
                   hits: p.hits,
@@ -1822,7 +1830,7 @@ export class GameEngine {
     return true;
   }
 
-  /** Public helper for Mods (multi-shot, Boss barrages, Flag auto-turrets, shield counter-fire) to spawn bullets */
+  /** Public helper for Mods (multi-shot, Boss barrages, shield counter-fire) to spawn bullets */
   spawnBullet(params: {
     weapon: WeaponType;
     dir: Direction;
@@ -2781,7 +2789,9 @@ export class GameEngine {
 
       // Exact 0x4928c7..0x492992 & 0x492a34: floating text displays base 100% score (basePts * 4) x combo %
       const baseDisplayPts = Math.max(0, basePts * 4);
-      if (p.combos >= 2) {
+      if (!this.scoringEnabled) {
+        // No score popups when a mod replaces the score economy
+      } else if (p.combos >= 2) {
         const pct = (p.combos + 3) * 25;
         this.spawnFloatingText(`${p.combos} Combos\n+${baseDisplayPts} x${pct}%`, tank.x, tank.y - 10, 'Text2', {
           kind: 'combo',
@@ -2816,6 +2826,7 @@ export class GameEngine {
   }
 
   private addScore(p: PlayerProfile, pts: number): void {
+    if (!this.scoringEnabled) return;
     p.score += pts;
     while (
       p.nextExtraLifeIdx < EXTRA_LIFE_THRESHOLDS.length &&
@@ -2870,6 +2881,12 @@ export class GameEngine {
 
   /** Exact TCookieSprite spawn (0x495590 & 0x492fdc): swift 250ms flight, 1500ms uncollectible grace */
   spawnCookieAt(x: number, y: number, cookieType: CookieType, lifeMs = 30000): void {
+    if (this.hooks.has('beforeCookieSpawn')) {
+      const spawnCtx = this.hooks.emit('beforeCookieSpawn', { engine: this, x, y, cookieType, lifeMs, cancel: false });
+      if (spawnCtx.cancel) return;
+      cookieType = spawnCtx.cookieType;
+      lifeMs = spawnCtx.lifeMs;
+    }
     // 0x492fea..0x49300f: targetX = (random(38)*2 + 3)*8, targetY = (random(28)*2 + 3)*8
     const targetX = (this.rng.random(38) * 2 + 3) * 8;
     const targetY = (this.rng.random(28) * 2 + 3) * 8;
@@ -3258,6 +3275,7 @@ export class GameEngine {
 
   /** Exact Flag Guard 1-tier ring upgrade & saved-tile timer from 0x494404..0x494649 */
   guardFlag(isContinueFortify: boolean): void {
+    if (this.flag.removed) return;
     this.flag.invulnMs += 10000;
     const baseTx = FLAG_TILE_X - 1; // 19
     const baseTy = FLAG_TILE_Y - 1; // 28
@@ -3320,6 +3338,7 @@ export class GameEngine {
 
   /** Exact AddFlag(true) on continue (0x4ce494) */
   private reviveAndGuardFlag(): void {
+    if (this.flag.removed) return;
     if (!this.flag.alive) {
       this.flag = this.createFreshFlag();
     }
@@ -3354,6 +3373,16 @@ export class GameEngine {
       }
     }
     this.flag.guardTimerMs = maxRingTimer;
+  }
+
+  /**
+   * Removes the Flag for the current stage (flagless mod arenas). A removed Flag is not drawn, blocks
+   * nothing, cannot be hit or guarded, and its absence is not a lose condition. Reset on the next stage load.
+   */
+  removeFlag(): void {
+    this.flag.alive = false;
+    this.flag.removed = true;
+    this.flag.invulnMs = 0;
   }
 
   /** Exact Flag destruction from 0x494338..0x4943c0: plays ExploseShort1/2, calls SetLife(0) on all players (dropping cookies) & sets lives = 0 */
@@ -3546,7 +3575,7 @@ export class GameEngine {
       this.flyingTanks.filter((ft) => !ft.tank.isPlayer && !ft.dead).length;
 
     // Lose condition (0x4cbb05..0x4cbb68): Flag destroyed sets all player lives=0; wait 7000ms if credits>0, else 0ms!
-    if (!this.flag.alive || !anyPlayerAlive) {
+    if ((!this.flag.alive && !this.flag.removed) || !anyPlayerAlive) {
       this.stageEndDelayMs += dt;
       const waitLimit = this.creditsLeft > 0 ? 7000 : 0;
       if (this.stageEndDelayMs >= waitLimit) {
@@ -3615,7 +3644,7 @@ export class GameEngine {
       });
     }
 
-    if (won) {
+    if (won && this.scoringEnabled) {
       const p1 = summaries[0];
       const p2 = summaries[1];
       if (p1.joined && p2.joined) {
