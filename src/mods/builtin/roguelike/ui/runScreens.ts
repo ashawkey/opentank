@@ -27,6 +27,7 @@ import {
   buildConsoleStatusHtml,
   drawMapLines,
   mainGunLabel,
+  mainReloadLabel,
   mapColX,
   relicChipHtml,
   relicRowHtml,
@@ -580,7 +581,7 @@ export class RunScreens {
       <div class="rl-orange-bar"></div>
       <div class="rl-dossier-sec-title"><span>${zh ? '武器' : 'WEAPONS'}</span></div>
       <div style="display:flex;flex-direction:column;gap:2px;">
-        <div class="rl-dossier-mod-row">${glyph(`gun_${b.mainGun}`, 1)}${mainGunLabel(b, lang)}<span class="sub">${zh ? '主炮' : 'MAIN'}</span></div>
+        <div class="rl-dossier-mod-row">${glyph(`gun_${b.mainGun}`, 1)}${mainGunLabel(b, lang)}<span class="sub">${mainReloadLabel(run, b, lang)}</span></div>
         <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(b.subWeapon), 1)}${subWeaponLabel(b, lang)}<span class="sub">×${b.specialAmmo}</span></div>
       </div>
       <div class="rl-orange-bar"></div>
@@ -775,7 +776,7 @@ export class RunScreens {
             sprite('Flag', 0, 1),
             zh ? '修复基地' : 'Repair Base',
             `+1 ${zh ? '基地' : 'BASE'}`,
-            zh ? '修复 1 点基地耐久（双方共享）。' : 'Repair 1 Base HP (shared).',
+            zh ? '修复 1 点基地耐久。' : 'Repair 1 Base HP.',
             `${pips(run.flagHp, run.flagMaxHp, 'hull')}${canBase ? ` <span style="color:#7dd3fc">▶</span> ${pips(run.flagHp + 1, run.flagMaxHp, 'hull')}` : ''}`
           )}
           ${upgradeCard('main')}

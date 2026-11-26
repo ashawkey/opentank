@@ -283,6 +283,16 @@ describe('GameEngine Combat, Weapons, Mines, Cookies & Easter Eggs', () => {
     expect(splashEngine.currentStage?.index).toBe(0);
   });
 
+  it('stays on Title and High Scores while idle (no attract cycling; demo is a menu entry)', () => {
+    const engine = new GameEngine(loadOfficialStages(), {}, 42);
+    engine.returnToTitle();
+    for (let i = 0; i < 2000; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput()); // 40s
+    expect(engine.state).toBe('title');
+    engine.showHiscore();
+    for (let i = 0; i < 2000; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.state).toBe('hiscore');
+  });
+
   it('runs 300 ticks (6 seconds) of active headless gameplay cleanly', () => {
     const stages = loadOfficialStages();
     const engine = new GameEngine(stages, {}, 1337);

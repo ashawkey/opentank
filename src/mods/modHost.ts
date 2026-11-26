@@ -72,6 +72,8 @@ export interface PersistedModState {
 export interface ModHostOptions {
   overlayContainer?: HTMLElement | null;
   getLang?: () => Lang;
+  /** Called after a mod UI overlay opens or closes (lets the app re-sync its own menus) */
+  onOverlayChange?: () => void;
 }
 
 export const STORAGE_MOD_STATE = 'tank1d22_mods_v1';
@@ -116,6 +118,7 @@ export class ModHost {
   private loadOrder: string[] = [];
   private readonly changeListeners = new Set<() => void>();
   private readonly overlayContainer: HTMLElement | null;
+  private readonly onOverlayChange: (() => void) | null;
   private readonly getLangFn: () => Lang;
   private readonly activeOverlays = new Map<string, ActiveOverlayEntry>();
   private pausedBeforeOverlay = false;
@@ -124,6 +127,7 @@ export class ModHost {
     this.engine = engine;
     this.overlayContainer = options.overlayContainer ?? null;
     this.getLangFn = options.getLang ?? (() => 'en');
+    this.onOverlayChange = options.onOverlayChange ?? null;
   }
 
   onChange(listener: () => void): () => void {
@@ -509,6 +513,7 @@ export class ModHost {
     }
 
     render(root, close);
+    this.onOverlayChange?.();
 
     return { id: overlayId, root, close };
   }
@@ -530,6 +535,7 @@ export class ModHost {
         this.engine.paused = this.pausedBeforeOverlay;
       }
     }
+    this.onOverlayChange?.();
   }
 
   private closeOverlaysByOwner(ownerId: string): void {

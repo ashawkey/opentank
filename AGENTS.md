@@ -84,7 +84,7 @@ web-remake/
    - `TileMap` pads a 1-tile indestructible border (`0x40`), giving an internal `42 x 32` grid where playable indices are `x: 1..40, y: 1..30` and world coordinates are offset by `(-16, -16)` relative to screen `(0, 0)`.
 
 4. **Screen State Machine (`GameScreenState`)**
-   - `splash` -> `title` -> `hiscore` (attract loop)
+   - `title` (no idle auto-cycling); `hiscore` and the `splash` demo are opened from Start Menu entries and return to `title`
    - `stage_intro` -> `playing` -> `stage_out` (4s curtain transition) -> `stage_score` -> next `stage_intro` (or `game_over` -> `hiscore`)
    - HTML modals in `src/main.ts` overlay the canvas and coordinate pausing with `engine.paused`.
 

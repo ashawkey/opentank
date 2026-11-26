@@ -25,6 +25,9 @@ import {
 const OX = -TILE_SIZE;
 const OY = -TILE_SIZE;
 
+/** Render-only: full length of each player's current reload (fireCooldownMs peaks right after a shot) */
+const reloadPeak = new WeakMap<object, number>();
+
 /** 5x5 corner bracket used for target locks (top-left orientation; mirrored for others) */
 function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, len = 5): void {
   for (const [bx, by, sx, sy] of [
@@ -106,6 +109,18 @@ export function renderRoguelikePlayfield(
     const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
     const cx = pt.x + 16 + OX;
     const cy = pt.y + 16 + OY;
+
+    // Reload gauge: thin bar under the hull while the cannon is reloading
+    const cd = pt.fireCooldownMs;
+    const peak = reloadPeak.get(pt) ?? 0;
+    if (cd > 0) {
+      if (cd > peak) reloadPeak.set(pt, cd);
+      const full = Math.max(cd, peak);
+      const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
+      gauge(ctx, cx - 12, gy, 24, 2, 1 - cd / full, '#fde047', { frame: false, back: 'rgba(0,0,0,0.6)' });
+    } else if (peak) {
+      reloadPeak.delete(pt);
+    }
 
     if (b.shield > 0) {
       // Rotating 4-arc bubble, one arc per 90° — brighter with more shields

@@ -204,6 +204,8 @@ async function bootstrap(): Promise<void> {
   const modHost = new ModHost(engine, {
     overlayContainer: modOverlayRoot,
     getLang: () => currentLang,
+    // A mod overlay closing on Title (e.g. leaving an Iron Protocol run) must bring the Start Menu back
+    onOverlayChange: () => syncOverlaysWithEngineState(),
   });
   modHost.register(ironProtocolMod);
   const persistedCustomMods = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []);
@@ -440,11 +442,6 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // Prevent auto-cycling to Hiscore while hovering/interacting with Start Menu
-  startMenuOverlay.addEventListener('pointermove', () => {
-    if (engine.state === 'title') engine.stateTimerMs = 0;
-  });
-
   // Clicking on canvas during attract mode (Splash/Hiscore) returns to Title
   canvas.addEventListener('pointerdown', () => {
     if (engine.state === 'splash' || engine.state === 'hiscore') {
@@ -532,6 +529,11 @@ async function bootstrap(): Promise<void> {
         break;
       case 'show-hiscore':
         engine.showHiscore();
+        syncOverlaysWithEngineState();
+        canvas.focus();
+        break;
+      case 'show-demo':
+        engine.startSplashDemo();
         syncOverlaysWithEngineState();
         canvas.focus();
         break;
@@ -2282,11 +2284,9 @@ async function bootstrap(): Promise<void> {
           input.consumeJustPressed('Numpad1');
 
         if (navUp) {
-          engine.stateTimerMs = 0;
           sound.play('Select');
           startMenuFocusIdx = applyMenuFocus(startMenuOverlay, '.title-menu-item', startMenuFocusIdx - 1);
         } else if (navDown) {
-          engine.stateTimerMs = 0;
           sound.play('Select');
           startMenuFocusIdx = applyMenuFocus(startMenuOverlay, '.title-menu-item', startMenuFocusIdx + 1);
         } else if (direct1P) {

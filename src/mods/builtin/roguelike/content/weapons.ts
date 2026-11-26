@@ -4,6 +4,18 @@ import type { MainGunId } from '../types';
 
 export const MAX_WEAPON_LEVEL = 3;
 
+/**
+ * Base main-cannon reload in real milliseconds (vanilla Tank.exe player cannon is ~420ms).
+ * Deliberately slow so reload upgrades/relics are felt; Standard Lv3 (-50%) brings it back to
+ * near-seamless continuous fire.
+ */
+export const MAIN_CANNON_RELOAD_MS = 800;
+
+/** Engine fireCooldownMs drains 60 per 25Hz control tick (40ms) = 1.5 units per real ms */
+export function reloadMsToCooldown(ms: number): number {
+  return Math.max(50, Math.round(ms * 1.5));
+}
+
 export interface MainGunDef {
   id: MainGunId;
   name: LocalizedText;
@@ -13,6 +25,7 @@ export interface MainGunDef {
 
 /** Per-level numeric profile applied to main-cannon shells */
 export interface MainGunProfile {
+  /** Reload change vs MAIN_CANNON_RELOAD_MS; multiplies with relic / chassis reload modifiers */
   cooldownPct: number;
   bulletLife: number;
   bulletSpeedPct: number;
@@ -27,17 +40,17 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Standard Cannon', zh: '标准主炮' },
     levels: [
       { en: 'Balanced single shell.', zh: '均衡的单发炮弹。' },
-      { en: 'Cooldown -20%.', zh: '装填冷却 -20%。' },
-      { en: 'Cooldown -35%, damage +1 (pierces).', zh: '装填冷却 -35%，伤害 +1（可贯穿）。' },
+      { en: 'Cooldown -25%.', zh: '装填冷却 -25%。' },
+      { en: 'Cooldown -50%, damage +1 (pierces).', zh: '装填冷却 -50%，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'twin',
     name: { en: 'Twin Cannon', zh: '双联主炮' },
     levels: [
-      { en: '2 parallel shells, cooldown +30%.', zh: '同时发射 2 发平行炮弹，冷却 +30%。' },
       { en: '2 parallel shells, cooldown +15%.', zh: '同时发射 2 发平行炮弹，冷却 +15%。' },
-      { en: '3 shells in a fan, cooldown +15%.', zh: '扇形发射 3 发炮弹，冷却 +15%。' },
+      { en: '2 parallel shells.', zh: '同时发射 2 发平行炮弹。' },
+      { en: '3 shells in a fan, cooldown -10%.', zh: '扇形发射 3 发炮弹，冷却 -10%。' },
     ],
   },
   {
@@ -45,8 +58,8 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Ricochet Cannon', zh: '跳弹主炮' },
     levels: [
       { en: 'Shells bounce off walls once.', zh: '炮弹撞墙后反弹 1 次。' },
-      { en: 'Bounce once, shell speed +30%.', zh: '反弹 1 次，弹速 +30%。' },
-      { en: 'Bounce twice, shell speed +30%.', zh: '反弹 2 次，弹速 +30%。' },
+      { en: 'Bounce once, shell speed +30%, cooldown -15%.', zh: '反弹 1 次，弹速 +30%，冷却 -15%。' },
+      { en: 'Bounce twice, shell speed +30%, cooldown -25%.', zh: '反弹 2 次，弹速 +30%，冷却 -25%。' },
     ],
   },
   {
@@ -54,8 +67,8 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Tungsten Cannon', zh: '钨芯主炮' },
     levels: [
       { en: 'Damage +2 (pierces), cooldown +25%.', zh: '伤害 +2（可贯穿），冷却 +25%。' },
-      { en: 'Damage +3 (pierces), cooldown +25%.', zh: '伤害 +3（可贯穿），冷却 +25%。' },
-      { en: 'Damage +5 (breaks iron), cooldown +25%.', zh: '伤害 +5（可击碎铁墙），冷却 +25%。' },
+      { en: 'Damage +3 (pierces), cooldown +15%.', zh: '伤害 +3（可贯穿），冷却 +15%。' },
+      { en: 'Damage +5 (breaks iron), cooldown +10%.', zh: '伤害 +5（可击碎铁墙），冷却 +10%。' },
     ],
   },
 ];
@@ -63,23 +76,23 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
 const MAIN_PROFILES: Readonly<Record<MainGunId, readonly [MainGunProfile, MainGunProfile, MainGunProfile]>> = {
   standard: [
     { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: -20, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: -35, bulletLife: 1, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    { cooldownPct: -25, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    { cooldownPct: -50, bulletLife: 1, bulletSpeedPct: 0, shells: 1, bounces: 0 },
   ],
   twin: [
-    { cooldownPct: 30, bulletLife: 0, bulletSpeedPct: 0, shells: 2, bounces: 0 },
     { cooldownPct: 15, bulletLife: 0, bulletSpeedPct: 0, shells: 2, bounces: 0 },
-    { cooldownPct: 15, bulletLife: 0, bulletSpeedPct: 0, shells: 3, bounces: 0 },
+    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 2, bounces: 0 },
+    { cooldownPct: -10, bulletLife: 0, bulletSpeedPct: 0, shells: 3, bounces: 0 },
   ],
   ricochet: [
     { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 0, shells: 1, bounces: 1 },
-    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 1 },
-    { cooldownPct: 0, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 2 },
+    { cooldownPct: -15, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 1 },
+    { cooldownPct: -25, bulletLife: 0, bulletSpeedPct: 30, shells: 1, bounces: 2 },
   ],
   tungsten: [
     { cooldownPct: 25, bulletLife: 2, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: 25, bulletLife: 3, bulletSpeedPct: 0, shells: 1, bounces: 0 },
-    { cooldownPct: 25, bulletLife: 5, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    { cooldownPct: 15, bulletLife: 3, bulletSpeedPct: 0, shells: 1, bounces: 0 },
+    { cooldownPct: 10, bulletLife: 5, bulletSpeedPct: 0, shells: 1, bounces: 0 },
   ],
 };
 

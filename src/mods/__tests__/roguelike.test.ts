@@ -107,9 +107,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(upgradeWeapon(b, 'main')).toBe(false);
     expect(b.mainLevel).toBe(3);
 
-    // Standard Lv3: -35% cooldown & +1 damage/pierce, only on the main cannon
+    // Standard Lv3: -50% reload & +1 damage/pierce, only on the main cannon
     const mainStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
-    expect(mainStats.fireCooldownMult).toBeCloseTo(0.65);
+    expect(mainStats.fireCooldownMult).toBeCloseTo(0.5);
     expect(mainStats.bulletLifeBonus).toBe(1);
     const subStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
     expect(subStats.fireCooldownMult).toBe(1);
@@ -132,6 +132,34 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(b2.mainLevel).toBe(2);
     expect(b2.subLevel).toBe(2);
     expect(b2.maxHull).toBe(6);
+  });
+
+  it('makes main-cannon reload the fire-rate limit: slow at Lv1, near-seamless at Standard Lv3, relics stack', () => {
+    const { engine } = bootRoguelike(777);
+    const run = getRunState(engine);
+    const b = run.players['1'];
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
+    pTank.invulnMs = 1e9;
+    const hold = { ...emptyInput(), fireNormal: true };
+    const avgGapMs = (level: number) => {
+      b.mainLevel = level;
+      pTank.fireCooldownMs = 0;
+      const shots: number[] = [];
+      let seen = new Set(engine.bullets.map((x) => x.id));
+      for (let i = 0; i < 250; i++) {
+        engine.stepFixedTick(FIXED_TICK_MS, hold, emptyInput());
+        if (engine.bullets.some((x) => x.ownerId === pTank.id && !seen.has(x.id))) shots.push(i * FIXED_TICK_MS);
+        seen = new Set(engine.bullets.map((x) => x.id));
+      }
+      return (shots[shots.length - 1] - shots[0]) / (shots.length - 1);
+    };
+    const lv1 = avgGapMs(1);
+    const lv3 = avgGapMs(3);
+    expect(lv1).toBeGreaterThan(740); // 800ms base reload (quantized to the 25Hz control tick)
+    expect(lv3).toBeLessThan(420); // Standard Lv3 -50% -> ~400ms, no bullet-slot stalls
+    grantRelicToBuild(b, 'autoloader');
+    expect(avgGapMs(3)).toBeLessThan(lv3 - 30); // reload relics still matter on top of Lv3
   });
 
   it('keeps Hull & Shield scarce: only the glass-hull chassis starts with shields', () => {

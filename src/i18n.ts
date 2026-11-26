@@ -13,6 +13,7 @@ export interface Translations {
   menuStages: string;
   menuMods: string;
   menuHiscore: string;
+  menuDemo: string;
   menuHelp: string;
   menuSettings: string;
 
@@ -261,6 +262,7 @@ export const I18N: Record<Lang, Translations> = {
     menuStages: 'Battles',
     menuMods: 'Mods',
     menuHiscore: 'High Scores',
+    menuDemo: 'Demo Play',
     menuHelp: 'Help',
     menuSettings: 'Settings',
 
@@ -523,6 +525,7 @@ export const I18N: Record<Lang, Translations> = {
     menuStages: '战役列表',
     menuMods: '模组管理',
     menuHiscore: '高分榜',
+    menuDemo: '演示模式',
     menuHelp: '游戏帮助',
     menuSettings: '游戏设置',
 

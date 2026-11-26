@@ -1,6 +1,6 @@
 import { AuxItem, WeaponType } from '../../../data/constants';
 import type { ModApi, ModPlugin } from '../../modHost';
-import { getMainGunProfile } from './content/weapons';
+import { MAIN_CANNON_RELOAD_MS, reloadMsToCooldown } from './content/weapons';
 import { CoopFlow, isHeldPhase } from './core/coopFlow';
 import { findSectorNode, generateSectorMap } from './core/runDirector';
 import { computeEffectiveBuildStats } from './core/statPipeline';
@@ -212,15 +212,17 @@ export const ironProtocolMod: ModPlugin = {
       const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
       const stats = computeEffectiveBuildStats(run, b, engine, ctx.tank, ctx.weapon);
 
-      ctx.cooldownDelta = Math.max(50, Math.trunc(ctx.cooldownDelta * stats.fireCooldownMult));
       ctx.bulletLife = Math.max(1, ctx.bulletLife + stats.bulletLifeBonus);
       ctx.bulletSpeed = Math.trunc(ctx.bulletSpeed * stats.bulletSpeedMult);
       ctx.bulletMaxSpeed = Math.trunc(ctx.bulletMaxSpeed * stats.bulletSpeedMult);
-      // Bullet slots are an engine detail: give multi-shot main guns room for their extra shells
       if (ctx.weapon === WeaponType.Normal) {
-        ctx.maxSlots += (getMainGunProfile(b.mainGun, b.mainLevel).shells - 1) * 16;
-      } else if (ctx.weapon === WeaponType.Rapid && b.subLevel >= 3) {
-        ctx.maxSlots += 16;
+        // Main cannon: reload is the ONLY fire-rate limit, so shells neither use nor wait for bullet slots
+        ctx.cooldownDelta = reloadMsToCooldown(MAIN_CANNON_RELOAD_MS * stats.fireCooldownMult);
+        ctx.slotCost = 0;
+        ctx.maxSlots = Number.MAX_SAFE_INTEGER;
+      } else {
+        ctx.cooldownDelta = Math.max(50, Math.trunc(ctx.cooldownDelta * stats.fireCooldownMult));
+        if (ctx.weapon === WeaponType.Rapid && b.subLevel >= 3) ctx.maxSlots += 16;
       }
     });
 

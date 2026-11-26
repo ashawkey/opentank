@@ -1021,18 +1021,12 @@ export class GameEngine {
     this.stateTimerMs += dt;
 
     if (this.state === 'title') {
-      // Auto-cycle Title -> Hiscore after 20s idle (exact 0x4ca574: 10 x 2000ms pulses)
-      if (this.stateTimerMs >= 20000) {
-        this.showHiscore();
-      }
+      // No idle attract cycling: High Scores and the Splash demo are opened from the Start Menu only
       return;
     }
 
     if (this.state === 'hiscore') {
-      // Auto-cycle Hiscore -> Splash Stage demo after 10s
-      if (this.stateTimerMs >= 10000) {
-        this.startSplashDemo();
-      }
+      // Stays until the player returns to Title
       return;
     }
 

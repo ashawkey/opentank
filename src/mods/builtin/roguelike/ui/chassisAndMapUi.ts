@@ -5,12 +5,18 @@ import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
 import { getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { CHASSIS_TANK_SPRITE_COL, getLocalizedWeaponName } from '../render/visualRegistry';
+import { getMainReloadMs } from '../core/statPipeline';
 import { getPlayerBuild } from '../state';
 import type { PlayerBuildState, RelicDef, RunState } from '../types';
 import { RARITY_TONE, bmp, coin, escapeAttr, glyph, pips, sprite, weaponGlyphKey } from './pixelUi';
 
 export function mainGunLabel(b: PlayerBuildState, lang: Lang): string {
   return `${resolveLocalizedText(getMainGunDef(b.mainGun).name, lang)} Lv${b.mainLevel}`;
+}
+
+/** e.g. "装填 0.40s" — current main-cannon reload including relics */
+export function mainReloadLabel(run: RunState, b: PlayerBuildState, lang: Lang): string {
+  return `${lang === 'zh' ? '装填' : 'RELOAD'} ${(getMainReloadMs(run, b) / 1000).toFixed(2)}s`;
 }
 
 export function subWeaponLabel(b: PlayerBuildState, lang: Lang): string {
@@ -148,7 +154,7 @@ export function renderLoadoutInspector(container: HTMLElement, run: RunState, la
           ${b.maxShield > 0 ? `<span class="rl-stat"><span class="rl-stat-lbl">${zh ? '护盾' : 'SH'}</span>${pips(b.maxShield, b.maxShield, 'shield')}</span>` : ''}
         </div>
         <div class="rl-row-list" style="margin-bottom:4px;">
-          ${weaponRow(glyph(`gun_${b.mainGun}`, 1), mainGunLabel(b, lang), zh ? '主炮' : 'MAIN', resolveLocalizedText(gun.levels[b.mainLevel - 1], lang))}
+          ${weaponRow(glyph(`gun_${b.mainGun}`, 1), mainGunLabel(b, lang), `${zh ? '主炮' : 'MAIN'} · ${mainReloadLabel(run, b, lang)}`, resolveLocalizedText(gun.levels[b.mainLevel - 1], lang))}
           ${weaponRow(glyph(weaponGlyphKey(b.subWeapon), 1), subWeaponLabel(b, lang), zh ? '副武器' : 'SUB', resolveLocalizedText(getSubWeaponLevelText(b.subWeapon, b.subLevel), lang))}
         </div>
         <div class="rl-orange-bar"></div>

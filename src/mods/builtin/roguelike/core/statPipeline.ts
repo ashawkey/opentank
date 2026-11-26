@@ -4,7 +4,7 @@ import type { GameEngine } from '../../../../engine/gameEngine';
 import { isWater } from '../../../../engine/tileMap';
 import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
-import { getMainGunProfile } from '../content/weapons';
+import { MAIN_CANNON_RELOAD_MS, getMainGunProfile } from '../content/weapons';
 import type { PlayerBuildState, RunState, StatModifiers } from '../types';
 
 /**
@@ -58,9 +58,12 @@ export function computeEffectiveBuildStats(
     accumulate(acc, getRelicDef(relicId)?.modifiers);
   }
 
+  // Main-gun level reload multiplies with relic / chassis reload (additive among themselves),
+  // so reload relics stay meaningful on top of Standard Lv3
+  let gunCooldownMult = 1;
   if (weaponForFire === WeaponType.Normal) {
     const p = getMainGunProfile(build.mainGun, build.mainLevel);
-    acc.fireCooldownPct += p.cooldownPct;
+    gunCooldownMult = 1 + p.cooldownPct / 100;
     acc.bulletLifeFlat += p.bulletLife;
     acc.bulletSpeedPct += p.bulletSpeedPct;
   } else if (weaponForFire === WeaponType.Armor && build.subLevel >= 2) {
@@ -81,11 +84,16 @@ export function computeEffectiveBuildStats(
 
   return {
     maxSpeedMult: Math.max(0.5, 1 + acc.maxSpeedPct / 100),
-    fireCooldownMult: Math.max(0.4, 1 + acc.fireCooldownPct / 100),
+    fireCooldownMult: gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100),
     bulletLifeBonus: acc.bulletLifeFlat,
     bulletSpeedMult: Math.max(0.6, 1 + acc.bulletSpeedPct / 100),
     goldMult: Math.max(0.5, 1 + acc.goldMultPct / 100),
     ammoRegenPerKill: Math.max(0, acc.ammoRegenFlat),
     magnetRadiusPx: BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
   };
+}
+
+/** Main-cannon reload in ms from gun level + relics (excludes situational chassis bonuses) */
+export function getMainReloadMs(run: RunState, build: PlayerBuildState): number {
+  return MAIN_CANNON_RELOAD_MS * computeEffectiveBuildStats(run, build, undefined, undefined, WeaponType.Normal).fireCooldownMult;
 }
