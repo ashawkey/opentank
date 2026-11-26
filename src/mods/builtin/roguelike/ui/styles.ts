@@ -1,3 +1,5 @@
+import { installRoguelikeTooltips } from './tooltip';
+
 const STYLE_EL_ID = 'rl-iron-protocol-styles';
 const A = './assets/sprites/rl';
 
@@ -412,14 +414,9 @@ const CSS_TEXT = `
   font-weight: 700;
 }
 
-/* ---------- Tooltip (pure CSS) ---------- */
-[data-tip] { position: relative; }
-[data-tip]:hover::after {
-  content: attr(data-tip);
+/* ---------- Tooltip (floating, see tooltip.ts) ---------- */
+.rl-screen > .rl-tip {
   position: absolute;
-  left: 50%;
-  bottom: calc(100% + 3px);
-  transform: translateX(-50%);
   width: max-content;
   max-width: 180px;
   padding: 3px 5px;
@@ -432,7 +429,7 @@ const CSS_TEXT = `
   background: #14120e;
   border: 1px solid #e3b039;
   box-shadow: 0 0 0 1px #000, 2px 2px 0 #000;
-  z-index: 20;
+  z-index: 100;
   pointer-events: none;
 }
 
@@ -726,6 +723,7 @@ function installZoom(): void {
 export function ensureRoguelikeStyles(): void {
   if (typeof document === 'undefined') return;
   installZoom();
+  installRoguelikeTooltips();
   const existing = document.getElementById(STYLE_EL_ID);
   if (existing) {
     existing.textContent = CSS_TEXT;

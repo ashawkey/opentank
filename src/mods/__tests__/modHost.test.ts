@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { FIXED_TICK_MS } from '../../data/constants';
 import { StageData } from '../../data/stageLoader';
 import { GameEngine, PlayerInputState } from '../../engine/gameEngine';
-import { BUILTIN_EXAMPLE_MODS, bountyHunterMod, turboOverdriveMod } from '../builtin/exampleMods';
 import { ModHost, ModPlugin } from '../modHost';
 
 function emptyInput(): PlayerInputState {
@@ -167,41 +166,25 @@ describe('ModHost lifecycle, load order, dependencies & persistence', () => {
   });
 
   it('exports and restores persisted enabledIds and loadOrder', () => {
+    const mods: ModPlugin[] = ['mod-a', 'mod-b'].map((id) => ({
+      manifest: { id, name: id, version: '1.0.0' },
+      setup() {},
+    }));
     const engine = new GameEngine([makeMinimalStage()], {}, 505);
     const host = new ModHost(engine);
-    for (const m of BUILTIN_EXAMPLE_MODS) host.register(m);
+    for (const m of mods) host.register(m);
 
-    host.setEnabled(bountyHunterMod.manifest.id, true);
-    host.moveOrder(bountyHunterMod.manifest.id, -1);
+    host.setEnabled('mod-b', true);
+    host.moveOrder('mod-b', -1);
     const saved = host.exportPersistedState();
 
     const engine2 = new GameEngine([makeMinimalStage()], {}, 505);
     const host2 = new ModHost(engine2);
-    for (const m of BUILTIN_EXAMPLE_MODS) host2.register(m);
+    for (const m of mods) host2.register(m);
     host2.applyPersistedState(saved);
 
-    expect(host2.listMods().map((r) => r.manifest.id)).toEqual([
-      bountyHunterMod.manifest.id,
-      turboOverdriveMod.manifest.id,
-    ]);
-    expect(host2.getEnabledModIds()).toEqual([bountyHunterMod.manifest.id]);
+    expect(host2.listMods().map((r) => r.manifest.id)).toEqual(['mod-b', 'mod-a']);
+    expect(host2.getEnabledModIds()).toEqual(['mod-b']);
     expect(host2.getActiveModCount()).toBe(1);
-  });
-
-  it('built-in Turbo Overdrive mod boosts player speed and reduces fire cooldown when enabled', () => {
-    const engine = new GameEngine([makeMinimalStage()], {}, 606);
-    const host = new ModHost(engine);
-    host.register(turboOverdriveMod);
-    host.setEnabled(turboOverdriveMod.manifest.id, true);
-
-    engine.startNewGame(false);
-    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    const pTank = engine.tanks.find((t) => t.isPlayer)!;
-    pTank.spawnAnimMs = 0;
-    pTank.fireCooldownMs = 0;
-
-    expect(engine.tryFireWeapon(pTank, WeaponType.Normal)).toBe(true);
-    // Vanilla cooldown is 125 * 6 = 750 -> 0.7x = 525
-    expect(pTank.fireCooldownMs).toBe(525);
   });
 });

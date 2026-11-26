@@ -16,7 +16,6 @@ import {
   SaveSlotData,
 } from './engine/gameEngine';
 import { SoundManager } from './audio/soundManager';
-import { initThemePicker } from './themePicker';
 import { InputManager, emptyInput } from './input/inputManager';
 import { LockstepSession } from './net/lockstepSession';
 import { OnlineLobbyConfig, computeStagesHash } from './net/protocol';
@@ -25,7 +24,6 @@ import { AssetLoader } from './render/assetLoader';
 import { Renderer } from './render/renderer';
 import { I18N, Lang } from './i18n';
 import {
-  BUILTIN_EXAMPLE_MODS,
   ModHost,
   PersistedCustomModScript,
   PersistedModState,
@@ -208,9 +206,6 @@ async function bootstrap(): Promise<void> {
     getLang: () => currentLang,
   });
   modHost.register(ironProtocolMod);
-  for (const builtinMod of BUILTIN_EXAMPLE_MODS) {
-    modHost.register(builtinMod);
-  }
   const persistedCustomMods = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []);
   for (const script of persistedCustomMods) {
     try {
@@ -2327,5 +2322,4 @@ async function bootstrap(): Promise<void> {
   requestAnimationFrame(frame);
 }
 
-initThemePicker();
 void bootstrap();

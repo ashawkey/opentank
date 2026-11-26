@@ -51,12 +51,6 @@ export {
 } from './modHost';
 
 export {
-  BUILTIN_EXAMPLE_MODS,
-  turboOverdriveMod,
-  bountyHunterMod,
-} from './builtin/exampleMods';
-
-export {
   ironProtocolMod,
   ROGUELIKE_MOD_ID,
 } from './builtin/roguelike';

@@ -67,7 +67,7 @@ export function buildConsoleStatusHtml(run: RunState, lang: Lang, playerNum: 1 |
 // ---------- Sector map ----------
 
 export const MAP_W = 316; // inner width of the map viewport (CSS px on the 640x480 grid, minus scrollbar)
-export const MAP_ROW = 34; // vertical spacing between floors
+export const MAP_ROW = 50; // vertical spacing between floors (leaves a visible gap for route lines)
 export const MAP_PAD_TOP = 26;
 export const MAP_PAD_BOT = 18;
 const MAP_LEFT = 24; // keeps the floor-label gutter clear
