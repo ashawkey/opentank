@@ -1,11 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   BiomeId,
-  EnvVariantId,
-  LayoutArchetypeId,
+  MAP_TEMPLATES,
+  MAP_TEMPLATE_IDS,
+  OverlayId,
   generateEnhancedRandomStage,
 } from '../randomMapGenerator';
 import { PLAY_COLS, PLAY_ROWS } from '../constants';
+import { parseStageDat } from '../stageLoader';
+import { layoutDistance, layoutMetrics } from '../mapgen/metrics';
 import { DelphiRng } from '../../engine/rng';
 
 function isHardPassable2x2(layer0: Int16Array, layer1: Int16Array, tx: number, ty: number): boolean {
@@ -44,6 +49,45 @@ function bfsReachable2x2(layer0: Int16Array, layer1: Int16Array, sx: number, sy:
   return visited;
 }
 
+const W2 = PLAY_COLS - 1;
+const CORE_ANCHORS: readonly [number, number][] = [
+  [16, 27], // P1 spawn
+  [22, 27], // P2 spawn
+  [0, 0],   // Top-left enemy spawn
+  [19, 0],  // Top-center enemy spawn
+  [38, 0],  // Top-right enemy spawn
+];
+
+function expectReachable(layer0: Int16Array, layer1: Int16Array, anchors: readonly (readonly [number, number])[]): void {
+  const visited = bfsReachable2x2(layer0, layer1, 19, 25);
+  const missing = anchors.filter(([ax, ay]) => visited[ay * W2 + ax] !== 1);
+  expect(missing).toEqual([]);
+}
+
+function expectClear(layer0: Int16Array, layer1: Int16Array, x: number, y: number, w: number, h: number): void {
+  const blocked: string[] = [];
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const i = (y + dy) * PLAY_COLS + x + dx;
+      if (layer1[i] >= 24 || (layer0[i] >= 4 && layer0[i] <= 7)) blocked.push(`${x + dx},${y + dy}`);
+    }
+  }
+  expect(blocked).toEqual([]);
+}
+
+const BIOMES: BiomeId[] = [
+  'classic_brickyard',
+  'iron_foundry',
+  'overgrown_ruins',
+  'river_delta',
+  'glacier_outpost',
+  'scorched_wasteland',
+  'desert_dunes',
+  'emerald_jungle',
+  'crystal_sanctum',
+  'steel_citadel',
+];
+
 describe('Enhanced Procedural Map & Encounter Generator', () => {
   it('is 100% deterministic for identical (seed, stageNumber, difficulty)', () => {
     const r1 = generateEnhancedRandomStage(7, new DelphiRng(0x5eed1234), { difficulty: 3 });
@@ -59,34 +103,27 @@ describe('Enhanced Procedural Map & Encounter Generator', () => {
     expect(Array.from(r1.stage.layer1)).toEqual(Array.from(r2.stage.layer1));
   });
 
-  it('guarantees 2x2 connectivity, density bounds, and clear spawns across 200 generated stages', () => {
-    const w = PLAY_COLS - 1;
-    const anchors: readonly [number, number][] = [
-      [16, 27], // P1 spawn
-      [22, 27], // P2 spawn
-      [0, 0],   // Top-left enemy spawn
-      [19, 0],  // Top-center enemy spawn
-      [38, 0],  // Top-right enemy spawn
-    ];
-
-    for (let i = 0; i < 200; i++) {
+  it('guarantees 2x2 connectivity, density bounds, and clear spawns across 300 generated stages', () => {
+    for (let i = 0; i < 300; i++) {
       const stageNumber = (i % 30) + 1;
       const difficulty = i % 6;
       const rng = new DelphiRng(1000 + i * 7919);
       const { stage, meta } = generateEnhancedRandomStage(stageNumber, rng, { difficulty });
 
-      // 1. Connectivity from Flag apron (19, 25) to all required anchors
-      const visited = bfsReachable2x2(stage.layer0, stage.layer1, 19, 25);
-      for (const [ax, ay] of anchors) {
-        expect(visited[ay * w + ax]).toBe(1);
-      }
+      expectReachable(stage.layer0, stage.layer1, CORE_ANCHORS);
+      // Gates and player spawns are empty
+      expectClear(stage.layer0, stage.layer1, 0, 0, 2, 2);
+      expectClear(stage.layer0, stage.layer1, 18, 0, 4, 2);
+      expectClear(stage.layer0, stage.layer1, 38, 0, 2, 2);
+      expectClear(stage.layer0, stage.layer1, 16, 27, 2, 3);
+      expectClear(stage.layer0, stage.layer1, 22, 27, 2, 3);
 
-      // 2. Density guardrails
-      expect(meta.indestructibleRatio).toBeLessThanOrEqual(0.165);
-      expect(meta.solidRatio).toBeGreaterThanOrEqual(0.16);
-      expect(meta.solidRatio).toBeLessThanOrEqual(0.47);
+      // Global extremes: from near-empty river fields to dig-through ramparts, iron capped at 26%
+      expect(meta.indestructibleRatio).toBeLessThanOrEqual(0.265);
+      expect(meta.solidRatio).toBeGreaterThanOrEqual(0.02);
+      expect(meta.solidRatio).toBeLessThanOrEqual(0.88);
 
-      // 3. Enemy squad invariants
+      // Enemy squad invariants
       const sum = stage.enemyCounts.reduce((a, b) => a + b, 0);
       expect(sum).toBe(meta.totalEnemies);
       expect(sum).toBeGreaterThanOrEqual(10);
@@ -96,7 +133,7 @@ describe('Enhanced Procedural Map & Encounter Generator', () => {
     }
   });
 
-  it('enforces tier progression on Stage 1 and triggers Boss milestones every 5th stage', () => {
+  it('enforces tier progression on Stage 1 and fights Boss milestones on boss-ready arenas every 5th stage', () => {
     // Stage 1 should never spawn Tier 3 juggernauts (IDs 7, 11, 13, 14, 15, 18, 19, 23)
     const tier3Ids = [7, 11, 13, 14, 15, 18, 19, 23];
     for (let s = 0; s < 30; s++) {
@@ -107,11 +144,10 @@ describe('Enhanced Procedural Map & Encounter Generator', () => {
       }
     }
 
-    // Stage 5, 10, 15 are Boss milestones
     for (const st of [5, 10, 15]) {
       const { stage, meta } = generateEnhancedRandomStage(st, new DelphiRng(99 + st), { difficulty: 3 });
       expect(meta.isMilestone).toBe(true);
-      expect(meta.layout).toBe('boss_arena');
+      expect(meta.tags).toContain('boss_ok');
       expect(meta.encounter).toBe('boss_wave');
       expect(stage.caption).toContain('[BOSS]');
     }
@@ -128,63 +164,57 @@ describe('Enhanced Procedural Map & Encounter Generator', () => {
     expect(deep.meta.threatBudget).toBeGreaterThan(early.meta.threatBudget);
   });
 
-  it('generates valid maps for every explicit layout archetype, biome, and environmental variant', () => {
-    const layouts: LayoutArchetypeId[] = [
-      'urban_grid',
-      'twin_bridges',
-      'concentric_citadel',
-      'trench_cavern',
-      'island_archipelago',
-      'bunker_gauntlet',
-      'frozen_basin',
-      'room_of_grid',
-      'diamond_star',
-      'desert_maze',
-      'grass_sea',
-      'iron_chunnel',
-      'great_wall',
-      'boss_arena',
-    ];
-    const biomes: BiomeId[] = [
-      'classic_brickyard',
-      'iron_foundry',
-      'overgrown_ruins',
-      'river_delta',
-      'glacier_outpost',
-      'scorched_wasteland',
-      'desert_dunes',
-      'emerald_jungle',
-      'crystal_sanctum',
-      'steel_citadel',
-    ];
-    const variants: EnvVariantId[] = [
-      'standard',
-      'frozen_roads',
-      'overgrown_cover',
-      'flooded_flanks',
-      'ruined_masonry',
-      'crystal_obelisks',
-    ];
-
-    const w = PLAY_COLS - 1;
+  it('builds a valid map for every template x biome x difficulty, with and without Flag and mod anchors', () => {
+    const extraAnchors: readonly [number, number][] = [[11, 1], [27, 1], [19, 2], [3, 0], [35, 0], [5, 5], [34, 23]];
+    const overlays: OverlayId[][] = [[], ['camouflage'], ['ruins', 'frost'], ['flood'], ['scorch', 'spikes'], ['rubble']];
     let seed = 10;
-    for (const layout of layouts) {
-      for (const biome of biomes) {
-        const variant = variants[seed % variants.length];
-        const { stage, meta } = generateEnhancedRandomStage(4, new DelphiRng(seed++), {
-          difficulty: 2,
-          forceLayout: layout,
-          forceBiome: biome,
-          forceEnvVariant: variant,
-        });
-        expect(meta.layout).toBe(layout);
-        expect(meta.biome).toBe(biome);
-        expect(meta.envVariant).toBe(variant);
-        const visited = bfsReachable2x2(stage.layer0, stage.layer1, 19, 25);
-        expect(visited[0 * w + 0]).toBe(1);
-        expect(visited[0 * w + 38]).toBe(1);
-        expect(visited[27 * w + 16]).toBe(1);
+    for (const template of MAP_TEMPLATE_IDS) {
+      for (const biome of BIOMES) {
+        for (let difficulty = 0; difficulty <= 5; difficulty++) {
+          const noFlag = seed % 3 === 0;
+          const { stage, meta } = generateEnhancedRandomStage(4, new DelphiRng(seed), {
+            difficulty,
+            forceTemplate: template,
+            forceBiome: biome,
+            forceOverlays: overlays[seed % overlays.length],
+            extraAnchors,
+            noFlag,
+          });
+          seed++;
+          expect(meta.template).toBe(template);
+          expect(meta.biome).toBe(biome);
+          expect(meta.flagFortress === 'none').toBe(noFlag);
+          expectReachable(stage.layer0, stage.layer1, [...CORE_ANCHORS, ...extraAnchors]);
+          for (const [ax, ay] of extraAnchors) expectClear(stage.layer0, stage.layer1, ax, ay, 2, 2);
+          let badTile = 0;
+          for (let i = 0; i < PLAY_COLS * PLAY_ROWS; i++) {
+            if (stage.layer0[i] < -1 || stage.layer0[i] > 7 || stage.layer1[i] < -1 || stage.layer1[i] > 63) badTile++;
+          }
+          expect(badTile).toBe(0);
+        }
       }
+    }
+  });
+
+  it('honours tag filters, soft repetition avoidance and reserved rects', () => {
+    for (let i = 0; i < 40; i++) {
+      const open = generateEnhancedRandomStage(3, new DelphiRng(200 + i), { requireTags: ['open'] });
+      expect(open.meta.tags).toContain('open');
+      const noDig = generateEnhancedRandomStage(3, new DelphiRng(300 + i), { excludeTags: ['dig'] });
+      expect(noDig.meta.tags).not.toContain('dig');
+      const fresh = generateEnhancedRandomStage(3, new DelphiRng(400 + i), {
+        avoidFamilies: ['rampart', 'maze'],
+        avoidTemplates: ['pillar_grid', 'meander_river'],
+      });
+      expect(['rampart', 'maze']).not.toContain(fresh.meta.family);
+      expect(['pillar_grid', 'meander_river']).not.toContain(fresh.meta.template);
+
+      const vault = generateEnhancedRandomStage(3, new DelphiRng(500 + i), {
+        reserveRects: [[15, 10, 10, 9]],
+        extraAnchors: [[13, 13]],
+      });
+      expectClear(vault.stage.layer0, vault.stage.layer1, 15, 10, 10, 9);
+      expectReachable(vault.stage.layer0, vault.stage.layer1, [[13, 13]]);
     }
   });
 
@@ -214,5 +244,94 @@ describe('Enhanced Procedural Map & Encounter Generator', () => {
     expect(veryEasyHeavy).toBe(samples);
     expect(normalConcreteOrBetter).toBeGreaterThanOrEqual(25);
     expect(hellFragile).toBeGreaterThanOrEqual(28);
+  });
+
+  it('screens the Flag column (x 19..20) against straight shots: crystal up to Hard, double iron on Evil', () => {
+    const screened = (layer1: Int16Array, x: number, needCrystal: boolean) => {
+      let ironRun = 0;
+      for (let y = 8; y <= 24; y++) {
+        const t = layer1[y * PLAY_COLS + x];
+        if (t >= 60) return true;
+        ironRun = t >= 56 ? ironRun + 1 : 0;
+        if (!needCrystal && ironRun >= 2) return true;
+      }
+      return false;
+    };
+    for (let i = 0; i < 60; i++) {
+      const stageNumber = (i % 12) + 1;
+      for (let difficulty = 0; difficulty <= 4; difficulty++) {
+        const { stage } = generateEnhancedRandomStage(stageNumber, new DelphiRng(5000 + i * 977), { difficulty });
+        for (const x of [19, 20]) expect(screened(stage.layer1, x, difficulty <= 3)).toBe(true);
+      }
+    }
+  });
+});
+
+describe('Layout variety (vs. the 51 official Stage.dat maps)', () => {
+  const buf = readFileSync(resolve(__dirname, '../../../public/assets/data/Stage.dat'));
+  const official = parseStageDat(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)).slice(1);
+  const officialMetrics = official.map((s) => layoutMetrics(s.layer0, s.layer1));
+  const generated = Array.from({ length: 300 }, (_, i) =>
+    generateEnhancedRandomStage((i % 12) + 1, new DelphiRng(77 + i * 7919), { difficulty: i % 6 })
+  );
+  const quantile = (values: number[], q: number) => values.slice().sort((a, b) => a - b)[Math.floor(q * (values.length - 1))];
+
+  it('uses the map edges like the official maps do', () => {
+    const edge2 = generated.map((g) => g.meta.edge2);
+    const officialEdge2 = officialMetrics.map((m) => m.edge2);
+    expect(edge2.reduce((a, b) => a + b, 0) / edge2.length).toBeGreaterThanOrEqual(quantile(officialEdge2, 0.25));
+    // Few maps leave the outer 4 columns nearly bare (open sniper fields may)
+    const bare = generated.filter((g) => g.meta.edge4 < 0.08 && !g.meta.tags.includes('open')).length;
+    expect(bare / generated.length).toBeLessThanOrEqual(0.15);
+  });
+
+  it('spans a wide density range and is often asymmetric', () => {
+    const solid = generated.map((g) => g.meta.solidRatio);
+    expect(quantile(solid, 0.1)).toBeLessThanOrEqual(0.12);
+    expect(quantile(solid, 0.9)).toBeGreaterThanOrEqual(0.45);
+    const asym = generated.filter((g) => g.meta.mirrorLR < 0.8).length;
+    expect(asym / generated.length).toBeGreaterThanOrEqual(0.25);
+  });
+
+  it('keeps templates distinct from each other and varied across seeds', () => {
+    const samples = MAP_TEMPLATES.map((t) =>
+      [0, 1].map((s) => generateEnhancedRandomStage(3, new DelphiRng(9100 + s * 31), { difficulty: 2, forceTemplate: t.id }).stage)
+    );
+    const cross: number[] = [];
+    const within: number[] = [];
+    for (let a = 0; a < samples.length; a++) {
+      within.push(layoutDistance(samples[a][0].layer0, samples[a][0].layer1, samples[a][1].layer0, samples[a][1].layer1));
+      for (let b = a + 1; b < samples.length; b++) {
+        cross.push(layoutDistance(samples[a][0].layer0, samples[a][0].layer1, samples[b][0].layer0, samples[b][0].layer1));
+      }
+    }
+    expect(quantile(cross, 0.5)).toBeGreaterThanOrEqual(0.35);
+    expect(quantile(within, 0.5)).toBeGreaterThanOrEqual(0.15);
+  });
+
+  it('rotates through many families over a short run when fed the recent history', () => {
+    for (let run = 0; run < 10; run++) {
+      const families = new Set<string>();
+      const recentFamilies: string[] = [];
+      const recentTemplates: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const { meta } = generateEnhancedRandomStage(i + 1, new DelphiRng(run * 1000 + i), {
+          difficulty: 2,
+          avoidFamilies: recentFamilies.slice(-2),
+          avoidTemplates: recentTemplates.slice(-6),
+        });
+        expect(recentFamilies.slice(-1)).not.toContain(meta.family);
+        families.add(meta.family);
+        recentFamilies.push(meta.family);
+        recentTemplates.push(meta.template);
+      }
+      expect(families.size).toBeGreaterThanOrEqual(6);
+    }
+  });
+
+  it('generates a stage in well under 20ms on average', () => {
+    const t0 = performance.now();
+    for (let i = 0; i < 100; i++) generateEnhancedRandomStage(i + 1, new DelphiRng(i), { difficulty: i % 6 });
+    expect((performance.now() - t0) / 100).toBeLessThan(20);
   });
 });

@@ -89,12 +89,6 @@ export function renderRoguelikePlayfield(
     ring(ctx, sx, sy, Math.max(3, Math.round(bl.radiusPx * (1 - progress))), progress > 0.7 && blink ? '#ffffff' : hot);
     rect(ctx, sx - 3, sy, 7, 1, hot);
     rect(ctx, sx, sy - 3, 1, 7, hot);
-    if (bl.kind === 'fire_cross') {
-      const arm = 64;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        line(ctx, sx, sy, sx + dx * arm, sy + dy * arm, '#fb923c', { dash: 4, gap: 3, phase: -(tick >> 1), size: 2 });
-      }
-    }
   }
 
   // 3. Boss sniper laser: dashed red guide that turns solid white just before firing

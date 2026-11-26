@@ -1,7 +1,7 @@
 import { PLAY_COLS } from '../../../../data/constants';
 import {
   BiomeId,
-  LayoutArchetypeId,
+  RandomStageOptions,
   generateEnhancedRandomStage,
 } from '../../../../data/randomMapGenerator';
 import type { StageData } from '../../../../data/stageLoader';
@@ -16,13 +16,33 @@ const ACT_BIOMES: Record<number, readonly BiomeId[]> = {
   3: ['scorched_wasteland', 'steel_citadel', 'crystal_sanctum', 'iron_foundry'],
 };
 
-/** Open, many-lane layouts: no single corner to camp in while hunters converge */
-const BLITZ_LAYOUTS: readonly LayoutArchetypeId[] = ['urban_grid', 'room_of_grid', 'grass_sea', 'diamond_star'];
+// Mod spawn spots (playable tile coords of the 2x2 footprint = padded engine tile - 1), kept clear & reachable
+const ELITE_ANCHORS: readonly [number, number][] = [[11, 1], [27, 1]];
+const BOSS_ANCHORS: readonly [number, number][] = [
+  [19, 2], [9, 2], [29, 2], // main boss / twin striders
+  [3, 0], [35, 0],          // summoned escorts
+  [5, 5], [34, 5], [5, 23], [34, 23], // Omega Core pylons
+];
+/** Treasure vault (walls drawn below) plus a 1-tile margin; reachable from its west side */
+const VAULT_RESERVE: readonly [number, number, number, number] = [15, 10, 10, 9];
+const VAULT_ANCHOR: [number, number] = [13, 13];
+
+/** Layouts played recently in this run (soft-avoided by the generator) */
+const RECENT_FAMILIES = 2;
+const RECENT_TEMPLATES = 6;
+
+function remember(list: string[] | undefined, id: string, max: number): string[] {
+  const out = (list ?? []).filter((v) => v !== id);
+  out.push(id);
+  return out.slice(-max);
+}
 
 export function generateRoguelikeStageForNode(
   run: RunState,
   node: SectorNode,
-  rng: DelphiRng
+  rng: DelphiRng,
+  /** Selected game difficulty (0 Very Easy .. 5 Hell); Normal = 2 */
+  gameDifficulty = 2
 ): StageData {
   const actMod = ((run.act - 1) % 3) + 1;
   const biomes = ACT_BIOMES[actMod] ?? ACT_BIOMES[1];
@@ -30,27 +50,33 @@ export function generateRoguelikeStageForNode(
 
   // Effective depth scales smoothly across Act 1 (1..12), Act 2 (13..24), Act 3 (25..36)
   const effectiveStageNum = (run.act - 1) * 8 + node.floor + 1;
-  const difficulty = Math.min(5, Math.max(1, 1 + run.act + Math.floor(run.protocol / 3)));
+  // Map/encounter tier: game difficulty in Act 1, +1 per later Act and per 3 Protocol levels
+  // (drives Flag fortress strength, the anti-AP midfield bulwark, and the enemy threat budget)
+  const difficulty = Math.min(5, Math.max(0, gameDifficulty + run.act - 1 + Math.floor(run.protocol / 3)));
 
   const isBoss = node.type === 'boss';
   const isElite = node.type === 'elite';
   const isBlitz = node.type === 'blitz';
   const isVault = node.type === 'vault';
 
-  const result = generateEnhancedRandomStage(effectiveStageNum, rng, {
+  const options: RandomStageOptions = {
     difficulty,
     forceBiome: biome,
-    forceLayout: isBoss
-      ? 'boss_arena'
-      : isVault
-        ? 'concentric_citadel'
-        : isBlitz
-          ? BLITZ_LAYOUTS[rng.random(BLITZ_LAYOUTS.length)]
-          : undefined,
+    // Boss: big readable arena; Blitz: many open lanes while hunters converge;
+    // Elite / Vault: no dig-through layouts (elites spawn on top, the vault must stay approachable)
+    requireTags: isBoss ? ['boss_ok'] : isBlitz ? ['open'] : [],
+    excludeTags: isElite || isVault ? ['dig'] : [],
+    avoidFamilies: run.recentMapFamilies ?? [],
+    avoidTemplates: run.recentMapTemplates ?? [],
+    extraAnchors: isBoss ? BOSS_ANCHORS : isElite ? ELITE_ANCHORS : isVault ? [VAULT_ANCHOR] : [],
+    reserveRects: isVault ? [VAULT_RESERVE] : [],
     forceEncounter: isBoss ? 'boss_wave' : isBlitz ? 'blitzkrieg' : undefined,
     // Boss & Blitz arenas have no base: the Flag is removed when the battle starts
     noFlag: isBoss || isBlitz,
-  });
+  };
+  const result = generateEnhancedRandomStage(effectiveStageNum, rng, options);
+  run.recentMapFamilies = remember(run.recentMapFamilies, result.meta.family, RECENT_FAMILIES);
+  run.recentMapTemplates = remember(run.recentMapTemplates, result.meta.template, RECENT_TEMPLATES);
 
   const stage = result.stage;
   const p1 = run.players['1'];
@@ -129,7 +155,7 @@ export function generateRoguelikeStageForNode(
           ? 'SURVIVAL BLITZ (45s)'
           : node.type === 'vault'
             ? 'TREASURE VAULT'
-            : result.meta.biomeName.toUpperCase();
+            : result.meta.templateName.toUpperCase();
     stage.caption = `ACT ${run.act} F${node.floor + 1} - ${tag}`;
   }
 

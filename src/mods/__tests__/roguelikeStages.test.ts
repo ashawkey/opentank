@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { PLAY_COLS, PLAY_ROWS } from '../../data/constants';
+import { DelphiRng } from '../../engine/rng';
+import { createFreshRunState } from '../builtin/roguelike/state';
+import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
+import type { NodeType, SectorNode } from '../builtin/roguelike/types';
+import { MAP_TEMPLATES } from '../../data/randomMapGenerator';
+
+const W2 = PLAY_COLS - 1;
+
+function reachable(layer0: Int16Array, layer1: Int16Array): Uint8Array {
+  const pass = (x: number, y: number) => {
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dx = 0; dx <= 1; dx++) {
+        const i = (y + dy) * PLAY_COLS + x + dx;
+        if ((layer0[i] >= 4 && layer0[i] <= 7) || layer1[i] >= 56) return false;
+      }
+    }
+    return true;
+  };
+  const seen = new Uint8Array(W2 * (PLAY_ROWS - 1));
+  const q: [number, number][] = [[19, 25]];
+  seen[25 * W2 + 19] = 1;
+  while (q.length) {
+    const [x, y] = q.pop()!;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W2 || ny >= PLAY_ROWS - 1 || seen[ny * W2 + nx] || !pass(nx, ny)) continue;
+      seen[ny * W2 + nx] = 1;
+      q.push([nx, ny]);
+    }
+  }
+  return seen;
+}
+
+const tagsOf = (id: string) => MAP_TEMPLATES.find((t) => t.id === id)!.tags;
+
+describe('Iron Protocol stage generation', () => {
+  it('maps node types to fitting layouts, keeps mod spawns reachable and never repeats a family back-to-back', () => {
+    const run = createFreshRunState();
+    const rng = new DelphiRng(31337);
+    const types: NodeType[] = ['skirmish', 'elite', 'blitz', 'vault', 'skirmish', 'boss'];
+    let lastFamily = '';
+    const families = new Set<string>();
+    for (let floor = 0; floor < 36; floor++) {
+      run.act = 1 + Math.floor(floor / 12);
+      const type = types[floor % types.length];
+      const node: SectorNode = { id: `n${floor}`, act: run.act, floor: floor % 12, col: 2, type, nextIds: [], visited: false };
+      const stage = generateRoguelikeStageForNode(run, node, rng, 2);
+      const family = run.recentMapFamilies!.at(-1)!;
+      const template = run.recentMapTemplates!.at(-1)!;
+      expect(family).not.toBe(lastFamily);
+      lastFamily = family;
+      families.add(family);
+
+      const tags = tagsOf(template);
+      if (type === 'boss') expect(tags).toContain('boss_ok');
+      if (type === 'blitz') expect(tags).toContain('open');
+      if (type === 'elite' || type === 'vault') expect(tags).not.toContain('dig');
+
+      const seen = reachable(stage.layer0, stage.layer1);
+      const anchors: [number, number][] =
+        type === 'boss' ? [[19, 2], [3, 0], [35, 0]] : type === 'elite' ? [[11, 1], [27, 1]] : type === 'vault' ? [[13, 13]] : [];
+      for (const [ax, ay] of [[16, 27], [0, 0], [38, 0], ...anchors]) expect(seen[ay * W2 + ax]).toBe(1);
+      if (type === 'vault') {
+        // The vault ring (x 16..23, y 11..17) sits in a cleared reserve with a reachable west approach
+        expect(stage.layer1[13 * PLAY_COLS + 15]).toBeLessThan(24);
+        expect(stage.layer1[11 * PLAY_COLS + 16]).toBeGreaterThanOrEqual(24);
+      }
+      expect(stage.caption).toMatch(/^ACT \d+ /);
+    }
+    expect(run.recentMapTemplates!.length).toBeLessThanOrEqual(6);
+    expect(families.size).toBeGreaterThanOrEqual(7);
+  });
+});

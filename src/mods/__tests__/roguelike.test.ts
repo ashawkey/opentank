@@ -781,4 +781,34 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.state).toBe('playing');
     expect(avgDist()).toBeLessThan(before);
   });
+
+  it('Act 1 Inferno Juggernaut: 75 HP, no Moon shield, Phase 2 leaves a fire trail instead of fire crosses', () => {
+    const { engine } = bootRoguelike(2468);
+    const run = getRunState(engine);
+    const bossNode = run.sectorMap!.nodes.find((n) => n.type === 'boss')!;
+    run.currentNodeId = bossNode.id;
+    run.battleNodeType = 'boss';
+    run.battleBossId = 'inferno_juggernaut';
+    engine.beginStage(true);
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(run.bosses.length).toBe(1);
+    const meta = run.bosses[0];
+    const boss = engine.tanks.find((t) => t.id === meta.tankId)!;
+    expect(meta.maxHp).toBe(75);
+    expect(boss.auxItem).toBe(AuxItem.None);
+
+    // Drop into Phase 2 and let it roam: fires appear along its path, no telegraphed blasts
+    boss.armor = Math.floor(meta.maxHp * 0.4);
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    const ownFires = () => engine.fires.filter((f) => !f.dead && f.ownerId === boss.id).length;
+    let maxFires = 0;
+    for (let i = 0; i < 500 && !boss.dead; i++) {
+      pTank.invulnMs = 999999;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      expect(run.blasts.length).toBe(0);
+      maxFires = Math.max(maxFires, ownFires());
+    }
+    expect(meta.phase).toBe(2);
+    expect(maxFires).toBeGreaterThan(4);
+  });
 });

@@ -338,6 +338,8 @@ function spawnActBosses(engine: GameEngine, run: RunState, bossId: BossId): void
   main.specialAmmo = 999;
   main.powerLvl = 3;
   main.isRed = true;
+  // Archetype 11 carries a Shield of Moon (frontal shell block); the Inferno Juggernaut fights without it
+  if (bossId === 'inferno_juggernaut') main.auxItem = AuxItem.None;
   engine.tanks.push(main);
 
   const generators =
@@ -604,18 +606,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     bl.timerMs -= dt;
     if (bl.timerMs <= 0) {
       run.blasts.splice(i, 1);
-      if (bl.kind === 'fire_cross') {
-        const tx = Math.floor(bl.x / TILE_SIZE);
-        const ty = Math.floor(bl.y / TILE_SIZE);
-        for (let r = -4; r <= 4; r++) {
-          engine.spawnFire(tx + r, ty, bl.team, bl.ownerId, 2);
-          engine.spawnFire(tx, ty + r, bl.team, bl.ownerId, 2);
-        }
-        engine.playSfx('S_Fire');
-      } else {
-        engine.spawnExplosion(bl.x, bl.y, bl.team, bl.ownerId, bl.level);
-        engine.playSfx('ExploseShort1');
-      }
+      engine.spawnExplosion(bl.x, bl.y, bl.team, bl.ownerId, bl.level);
+      engine.playSfx('ExploseShort1');
     }
   }
 
@@ -840,6 +832,26 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
 
   const target = getNearestPlayer(engine, tank.x, tank.y);
 
+  // Inferno Phase 2: every time the hull advances a tile, the 2x2-footprint tiles it vacated catch fire
+  if (bm.bossId === 'inferno_juggernaut' && bm.phase >= 2) {
+    const cx = Math.floor((tank.x + 16) / TILE_SIZE);
+    const cy = Math.floor((tank.y + 16) / TILE_SIZE);
+    if (bm.trailTx === undefined || bm.trailTy === undefined) {
+      bm.trailTx = cx;
+      bm.trailTy = cy;
+    } else if (cx !== bm.trailTx || cy !== bm.trailTy) {
+      // Footprint of a hull centered on tile corner (c) covers tiles c-1..c on each axis
+      for (let ty = bm.trailTy - 1; ty <= bm.trailTy; ty++) {
+        for (let tx = bm.trailTx - 1; tx <= bm.trailTx; tx++) {
+          const stillCovered = tx >= cx - 1 && tx <= cx && ty >= cy - 1 && ty <= cy;
+          if (!stillCovered) engine.spawnFire(tx, ty, 0, tank.id, 1);
+        }
+      }
+      bm.trailTx = cx;
+      bm.trailTy = cy;
+    }
+  }
+
   // Movement steering every ~1s or when stuck
   bm.moveCdMs -= dtControl;
   if (bm.moveCdMs <= 0 || tank.speed === 0) {
@@ -870,35 +882,17 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
     const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
 
     if (bm.bossId === 'inferno_juggernaut') {
-      // Leave flame trail + Phase 2 telegraphed 4-way fire cross
-      const tx = Math.floor((tank.x + 16) / TILE_SIZE);
-      const ty = Math.floor((tank.y + 16) / TILE_SIZE);
-      engine.spawnFire(tx, ty, 0, tank.id, 2);
-      if (bm.phase >= 2 && bm.skillIndex % 2 === 1) {
-        run.blasts.push({
-          id: run.nextLocalId++,
-          x: tank.x + 16,
-          y: tank.y + 16,
-          radiusPx: 64,
-          timerMs: 1100,
-          maxTimerMs: 1100,
-          level: 2,
-          team: 0,
-          ownerId: tank.id,
-          kind: 'fire_cross',
-        });
-      } else {
-        engine.spawnBullet({
-          weapon: WeaponType.Fire,
-          dir: fireDir,
-          team: 0,
-          ownerId: tank.id,
-          x: tank.x + 8,
-          y: tank.y + 8,
-          powerLvl: 2,
-        });
-        engine.playSfx('S_Fire');
-      }
+      // Signature napalm shell (Phase 2 additionally leaves a burning trail, see above)
+      engine.spawnBullet({
+        weapon: WeaponType.Fire,
+        dir: fireDir,
+        team: 0,
+        ownerId: tank.id,
+        x: tank.x + 8,
+        y: tank.y + 8,
+        powerLvl: 2,
+      });
+      engine.playSfx('S_Fire');
       bm.skillIndex++;
       bm.skillCdMs = Math.round(2800 * cdFactor);
     } else if (bm.bossId === 'twin_rail_striders') {

@@ -156,7 +156,7 @@ export interface PendingBlastZone {
   level: number;
   team: number;
   ownerId: number;
-  kind: 'volatile' | 'airstrike' | 'fire_cross';
+  kind: 'volatile' | 'airstrike';
 }
 
 /** Delayed main-cannon follow-up shell (Twin Lv3 other barrel / Double-Tap Trigger) */
@@ -214,6 +214,9 @@ export interface BossRuntimeMeta {
   generators?: { tx: number; ty: number; hp: number; maxHp: number; alive: boolean }[];
   ringShrinkStage?: number;
   shield?: EnemyShield;
+  /** Inferno Juggernaut Phase 2 flame trail: last hull-center tile (internal map coords) */
+  trailTx?: number;
+  trailTy?: number;
 }
 
 export type RunPhase =
@@ -296,6 +299,9 @@ export interface RunState extends Record<string, unknown> {
   ricochetCounts: Record<string, number>;
   stats: RunStats;
   metaRecorded: boolean;
+  /** Map families / templates of the last few battles (the stage generator soft-avoids repeating them) */
+  recentMapFamilies?: string[];
+  recentMapTemplates?: string[];
 }
 
 export interface FieldEventChoice {

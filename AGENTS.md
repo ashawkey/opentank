@@ -5,7 +5,7 @@ Guide for AI coding agents and contributors working in `tank-122-web` (a 1:1 Web
 ## Quick Commands
 
 - `npm run dev` — Start Vite dev server
-- `npm test` — Run Vitest unit test suite (currently 8 test files, 78 tests)
+- `npm test` — Run Vitest unit test suite (currently 12 test files, 119 tests)
 - `npm run build` — Type-check (`tsc`) and build production bundle (`vite build`)
 - `npm run preview` — Preview built bundle
 
@@ -41,9 +41,10 @@ web-remake/
     ├── data/
     │   ├── constants.ts         # Reverse-engineered constants/tables from Tank.exe (640x480, 16px tile, 50Hz tick, 6 weapons, 24 enemy archetypes, 6 difficulties, 25 cookies)
     │   ├── stageLoader.ts       # Binary Stage.dat parser, difficulty scaling, random stage entrypoint
-    │   ├── randomMapGenerator.ts# Enhanced procedural map & encounter generator with 2x2 connectivity guarantees
+    │   ├── randomMapGenerator.ts# Procedural stage entrypoint: biome/template selection, Flag fortress, enemy squad director
+    │   ├── mapgen/              # 40x30 material canvas + ~34 templates in 10 families modeled on Stage.dat (rampart, maze, grid, keeps, rivers, funnel, stamps, gradient, sparse, glyph), base modules, overlays, connectivity repair & anti-AP bulwark
     │   ├── battleManager.ts     # Battle packs (Official, Random, Roguelike, custom .dat imports) & BattleStageProvider abstraction
-    │   └── __tests__/           # battleManager.test.ts, randomMapGenerator.test.ts
+    │   └── __tests__/           # battleManager.test.ts, randomMapGenerator.test.ts (validity matrix + variety vs. Stage.dat)
     ├── engine/
     │   ├── gameEngine.ts        # Core 50Hz deterministic simulation, state machine, combat, AI, spawner, cookies, save/load, sync hash
     │   ├── entities.ts          # Entity interfaces & helpers (Tank, Bullet, Explosion, Fire, Mine, Cookie, Flag, FX, FloatingText)

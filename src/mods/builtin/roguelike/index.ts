@@ -121,7 +121,7 @@ export const ironProtocolMod: ModPlugin = {
       run.currentNodeId = node.id;
       run.battleNodeType = node.type;
       run.battleBossId = node.bossId ?? null;
-      ctx.stage = generateRoguelikeStageForNode(run, node, engine.rng);
+      ctx.stage = generateRoguelikeStageForNode(run, node, engine.rng, engine.difficulty);
     });
 
     // 4. After Stage Load -> Init Battle Runtime (or re-open the current menu phase when resuming a save)

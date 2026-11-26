@@ -139,7 +139,7 @@ textarea {
   flex-direction: column;
   align-items: stretch;
   min-width: 176px;
-  margin-top: 162px;
+  margin-top: 210px;
   padding: 6px 4px;
   border: 6px solid transparent;
   border-image: url('/assets/sprites/rl/frame_gold.png') 16 / 16px repeat;

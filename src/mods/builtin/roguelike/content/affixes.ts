@@ -78,7 +78,7 @@ export const BOSS_SPECS: Readonly<Record<BossId, BossSpec>> = {
     act: 1,
     name: { en: 'INFERNO JUGGERNAUT', zh: '焦土堡垒' },
     subtitle: { en: 'Act I Flame Dreadnought', zh: '第一战区 · 烈焰无畏舰' },
-    baseHp: 100,
+    baseHp: 75,
     accentColor: '#fb923c',
   },
   twin_rail_striders: {
