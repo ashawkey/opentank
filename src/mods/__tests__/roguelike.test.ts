@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { AuxItem, CookieType, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { AuxItem, CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { createEnemyTank } from '../../engine/entities';
 import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
 import { GameEngine } from '../../engine/gameEngine';
 import { DelphiRng } from '../../engine/rng';
@@ -129,10 +130,16 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(b.mainLevel).toBe(3);
     expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus).toBe(5);
 
-    // Relics never stack
+    // Numeric relics stack up to maxStacks (values add up); unique relics never stack
+    expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(true);
+    expect(b.maxHull).toBe(7);
+    expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(true);
     expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(true);
     expect(grantRelicToBuild(b, 'reactive_armor', true, run)).toBe(false);
-    expect(b.maxHull).toBe(7);
+    expect(b.relics['reactive_armor']).toBe(3);
+    expect(b.maxHull).toBe(9);
+    expect(grantRelicToBuild(b, 'asbestos_plating', true, run)).toBe(true);
+    expect(grantRelicToBuild(b, 'asbestos_plating', true, run)).toBe(false);
 
     // Modular Turret: +1 level to both weapons, Max Hull -1
     const run2 = createFreshRunState('bastion', 0);
@@ -167,8 +174,28 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const lv3 = avgGapMs(3);
     expect(lv1).toBeGreaterThan(740); // 800ms base reload (quantized to the 25Hz control tick)
     expect(lv3).toBeLessThan(420); // Standard Lv3 -50% -> ~400ms, no bullet-slot stalls
-    grantRelicToBuild(b, 'autoloader');
-    expect(avgGapMs(3)).toBeLessThan(lv3 - 30); // reload relics still matter on top of Lv3
+    grantRelicToBuild(b, 'quick_breech');
+    expect(avgGapMs(3)).toBeLessThan(lv3 - 60); // reload relics still matter on top of Lv3 (-25%)
+    // Boss reload is its own multiplicative layer: Chrono-Trigger halves the whole reload
+    const before = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult;
+    grantRelicToBuild(b, 'boss_hyper_overclock', true, run);
+    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult).toBeCloseTo(before * 0.5);
+  });
+
+  it('Autoloader: every kill instantly finishes the reload', () => {
+    const { engine } = bootRoguelike(778);
+    const run = getRunState(engine);
+    const b = run.players['1'];
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    const enemy = createEnemyTank(0, 160, 160, DIFFICULTIES[2], engine.rng);
+    enemy.spawnAnimMs = 0;
+    engine.tanks.push(enemy);
+    grantRelicToBuild(b, 'autoloader', true, run);
+    pTank.fireCooldownMs = 900;
+    enemy.armor = 1;
+    engine.damageTank(enemy, 5, pTank.team, pTank.id);
+    expect(enemy.dead).toBe(true);
+    expect(pTank.fireCooldownMs).toBe(0);
   });
 
   it('makes move speed a run stat: wide chassis spread, speed relics, 2x cap, and unlimited Sapper mines', () => {
@@ -337,6 +364,19 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const glass = createFreshRunState('amphibian', 0).players['1'];
     expect(getEventChoiceBlock(glass, emitter)).not.toBeNull();
 
+    // Event relic duplicates stack; a maxed unique relic is swapped for another relic instead of Gold
+    const run3 = createFreshRunState('vanguard', 0);
+    const b3 = run3.players['1'];
+    resolveFieldEventChoice(run3, 'armored_bank_vault', 'grab_voucher', new DelphiRng(2));
+    resolveFieldEventChoice(run3, 'armored_bank_vault', 'grab_voucher', new DelphiRng(3));
+    expect(b3.relics['tactical_blueprint']).toBe(2);
+    grantRelicToBuild(b3, 'flag_auto_iron', true, run3);
+    const gold3 = b3.gold;
+    const relicCount = Object.keys(b3.relics).length;
+    resolveFieldEventChoice(run3, 'rogue_artillery_ai', 'splice_base', new DelphiRng(4));
+    expect(b3.gold).toBe(gold3);
+    expect(Object.keys(b3.relics).length).toBe(relicCount + 1);
+
     // Every event offers a "take neither" choice except deliberately negative ones
     for (const ev of FIELD_EVENTS) {
       expect(ev.choices.some((c) => c.id === 'leave'), ev.id).toBe(!ev.noLeave);
@@ -354,11 +394,18 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(bossDraft.length).toBe(3);
     expect(bossDraft.every((o) => o.kind === 'relic' && RELICS.find((r) => r.id === o.refId)?.rarity === 'boss')).toBe(true);
 
-    // Normal draft: 1 refit + 2 relics; perfect battle guarantees a Rare
+    // Normal draft: 3 options, refits are occasional (not every draft); perfect battle guarantees a Rare
     run.battlePerfect = true;
-    const normal = generateDraftOptions(run, false, false, new DelphiRng(890));
-    expect(['main_swap', 'sub_swap']).toContain(normal[0].kind);
-    expect(RELICS.find((r) => r.id === normal[1].refId)?.rarity).toBe('rare');
+    let refits = 0;
+    for (let seed = 0; seed < 200; seed++) {
+      const normal = generateDraftOptions(run, false, false, new DelphiRng(890 + seed));
+      expect(normal.length).toBe(3);
+      const relics = normal.filter((o) => o.kind === 'relic');
+      expect(relics.some((o) => RELICS.find((r) => r.id === o.refId)?.rarity === 'rare')).toBe(true);
+      if (normal.some((o) => o.kind === 'main_swap' || o.kind === 'sub_swap')) refits++;
+    }
+    expect(refits).toBeGreaterThan(30);
+    expect(refits).toBeLessThan(110);
 
     const shop = generateShopStock(run, new DelphiRng(891));
     expect(shop.length).toBeGreaterThanOrEqual(5);

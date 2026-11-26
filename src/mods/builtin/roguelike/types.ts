@@ -37,7 +37,10 @@ export interface ChassisDef {
 /** Integer-only stat modifiers (no crits, no dodge, no % damage) */
 export interface StatModifiers {
   maxSpeedPct?: number;
+  /** Additive with other reload modifiers (common / rare relics, chassis); floor x0.4 */
   fireCooldownPct?: number;
+  /** Separate multiplicative reload factor (Boss / Cursed relics): x(1 + pct/100) per stack */
+  reloadScalePct?: number;
   maxHullFlat?: number;
   maxShieldFlat?: number;
   bulletLifeFlat?: number;
@@ -60,6 +63,10 @@ export interface RelicDef {
   modifiers?: StatModifiers;
   /** Weapon modifiers only apply to the main cannon */
   mainOnly?: boolean;
+  /** Copies one player can own (default 1); `modifiers` add up per stack */
+  maxStacks?: number;
+  /** What each extra stack does, for relics whose special effect scales (numeric relics just add up) */
+  stackDesc?: LocalizedText;
 }
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
@@ -109,7 +116,7 @@ export interface PlayerBuildState {
   mainShotCount: number;
   /** Gold is personal (shop / rewards are per player, like Slay the Spire 2 co-op) */
   gold: number;
-  relics: Record<string, number>; // relicId -> 1 (relics never stack)
+  relics: Record<string, number>; // relicId -> stacks (1..RelicDef.maxStacks)
   auxCores: AuxItem[];
   stillTimerMs: number;
   distMovedPx: number;

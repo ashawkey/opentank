@@ -39,12 +39,24 @@ const RARITY_NAME_COLOR: Readonly<Record<string, string>> = {
   cursed: '#fda4af',
 };
 
+/** "×2" corner badge on a relic icon well (nothing for a single copy) */
+function stackBadge(stacks: number): string {
+  return stacks > 1 ? `<span class="rl-stack-badge">×${stacks}</span>` : '';
+}
+
+/** Owned relics with their stack counts */
+export function ownedRelics(b: PlayerBuildState): { def: RelicDef; stacks: number }[] {
+  return Object.entries(b.relics)
+    .map(([id, stacks]) => ({ def: getRelicDef(id), stacks }))
+    .filter((r): r is { def: RelicDef; stacks: number } => Boolean(r.def));
+}
+
 /** Compact relic row: icon + name + one-line effect */
-export function relicRowHtml(def: RelicDef, lang: Lang, locked = false): string {
-  const name = locked ? '???' : resolveLocalizedText(def.name, lang);
+export function relicRowHtml(def: RelicDef, lang: Lang, locked = false, stacks = 1): string {
+  const name = locked ? '???' : `${resolveLocalizedText(def.name, lang)}${stacks > 1 ? ` ×${stacks}` : ''}`;
   const desc = locked ? (lang === 'zh' ? '尚未发现' : 'Undiscovered') : resolveLocalizedText(def.description, lang);
   return `<div class="rl-row ${locked ? 'r-locked' : RARITY_ROW[def.rarity]}">
-    <span class="rl-icon-well sm w-${locked ? 'silver' : RARITY_TONE[def.rarity]}" style="width:30px;height:30px;">${glyph(def.id, 1, locked ? 'rl-sprite-mystery' : '')}</span>
+    <span class="rl-icon-well sm w-${locked ? 'silver' : RARITY_TONE[def.rarity]}" style="width:30px;height:30px;position:relative;">${glyph(def.id, 1, locked ? 'rl-sprite-mystery' : '')}${stackBadge(stacks)}</span>
     <div class="rl-row-text">
       <span class="rl-row-name" style="color:${locked ? '#7a7260' : RARITY_NAME_COLOR[def.rarity]}">${name}</span>
       <span class="rl-row-desc">${desc}</span>
@@ -53,9 +65,10 @@ export function relicRowHtml(def: RelicDef, lang: Lang, locked = false): string 
 }
 
 /** Relic icon chip with hover tooltip (name + effect) */
-export function relicChipHtml(def: RelicDef, lang: Lang): string {
-  const tip = `${resolveLocalizedText(def.name, lang)}\n${resolveLocalizedText(def.description, lang)}`;
-  return `<span class="rl-icon-well w-${RARITY_TONE[def.rarity]}" style="width:30px;height:30px;border-width:3px;" data-tip="${escapeAttr(tip)}">${glyph(def.id, 1)}</span>`;
+export function relicChipHtml(def: RelicDef, lang: Lang, stacks = 1): string {
+  const name = `${resolveLocalizedText(def.name, lang)}${stacks > 1 ? ` ×${stacks}` : ''}`;
+  const tip = `${name}\n${resolveLocalizedText(def.description, lang)}`;
+  return `<span class="rl-icon-well w-${RARITY_TONE[def.rarity]}" style="width:30px;height:30px;border-width:3px;position:relative;" data-tip="${escapeAttr(tip)}">${glyph(def.id, 1)}${stackBadge(stacks)}</span>`;
 }
 
 export function buildConsoleStatusHtml(run: RunState, lang: Lang, playerNum: 1 | 2 = 1): string {
@@ -145,7 +158,7 @@ export function renderLoadoutInspector(container: HTMLElement, run: RunState, la
     .map((b) => {
       const c = getChassisDef(b.chassisId);
       const gun = getMainGunDef(b.mainGun);
-      const relics = Object.keys(b.relics).map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+      const relics = ownedRelics(b);
       const weaponRow = (iconHtml: string, name: string, slot: string, desc: string) => `
         <div class="rl-row r-weapon">
           ${iconHtml}
@@ -167,7 +180,7 @@ export function renderLoadoutInspector(container: HTMLElement, run: RunState, la
         </div>
         <div class="rl-orange-bar"></div>
         <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${relics.length}</span></div>
-        <div class="rl-row-list">${relics.map((r) => relicRowHtml(r, lang)).join('') || `<div class="rl-empty-slot">${zh ? '暂无遗物' : 'NONE'}</div>`}</div>
+        <div class="rl-row-list">${relics.map((r) => relicRowHtml(r.def, lang, false, r.stacks)).join('') || `<div class="rl-empty-slot">${zh ? '暂无遗物' : 'NONE'}</div>`}</div>
       `;
     })
     .join('<div class="rl-orange-bar" style="margin:8px 0;"></div>');

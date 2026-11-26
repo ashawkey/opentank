@@ -327,6 +327,16 @@ const CSS_TEXT = `
   background-clip: padding-box;
 }
 .rl-icon-well.lg { width: 44px; height: 44px; }
+.rl-stack-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -4px;
+  padding: 0 2px;
+  font: 900 9px/11px sans-serif;
+  color: #fde047;
+  background: #0c0b09;
+  border: 1px solid #b38b2d;
+}
 .rl-icon-well.sm { width: 26px; height: 26px; border-width: 3px; }
 .rl-icon-well.w-blue { border-image-source: url('${A}/well_blue.png'); }
 .rl-icon-well.w-red { border-image-source: url('${A}/well_red.png'); }

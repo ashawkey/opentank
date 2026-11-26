@@ -98,7 +98,11 @@ function renderRelicStrip(ctx: CanvasRenderingContext2D, renderer: Renderer, b: 
   const shown = ids.slice(0, MAX_RELICS_SHOWN);
   const w = shown.length * RELIC_STEP;
   const x0 = align === 'left' ? x : x - w;
-  shown.forEach((rid, i) => renderer.drawSprite('RlGlyphs', RL_GLYPH[rid] ?? 0, x0 + i * RELIC_STEP, y));
+  shown.forEach((rid, i) => {
+    renderer.drawSprite('RlGlyphs', RL_GLYPH[rid] ?? 0, x0 + i * RELIC_STEP, y);
+    const stacks = b.relics[rid];
+    if (stacks > 1) label(ctx, `×${stacks}`, x0 + i * RELIC_STEP + 21, y + 13, GOLD.pale, { size: 8, align: 'right', weight: 900 });
+  });
   if (ids.length > MAX_RELICS_SHOWN) {
     const more = `+${ids.length - MAX_RELICS_SHOWN}`;
     if (align === 'left') label(ctx, more, x0 + w + 1, y + 6, GOLD.pale, { size: 9 });

@@ -30,6 +30,7 @@ import {
   mainReloadLabel,
   moveSpeedLabel,
   mapColX,
+  ownedRelics,
   relicChipHtml,
   relicRowHtml,
   renderLoadoutInspector,
@@ -565,7 +566,7 @@ export class RunScreens {
     // Dossier for the shown player
     const pn = this.shownPlayer();
     const b = getPlayerBuild(run, pn);
-    const relics = Object.keys(b.relics).map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+    const relics = ownedRelics(b);
     const legend = (['skirmish', 'elite', 'blitz', 'vault', 'event', 'depot', 'shop', 'boss'] as const)
       .map((t) => {
         const v = NODE_VISUALS[t];
@@ -588,7 +589,7 @@ export class RunScreens {
       </div>
       <div class="rl-orange-bar"></div>
       <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${relics.length}</span></div>
-      <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r, lang)).join('') || `<span class="rl-row-desc">—</span>`}</div>
+      <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r.def, lang, r.stacks)).join('') || `<span class="rl-row-desc">—</span>`}</div>
       <div class="rl-orange-bar"></div>
       <div class="rl-legend">${legend}</div>`;
 
@@ -905,7 +906,7 @@ export class RunScreens {
     const playerBlock = (pn: 1 | 2) => {
       const b = getPlayerBuild(run, pn);
       const chassis = getChassisDef(b.chassisId);
-      const relics = Object.keys(b.relics).map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
+      const relics = ownedRelics(b);
       return `
         <div style="display:flex;align-items:center;gap:6px;margin:4px 0;">
           ${run.playerCount === 2 ? `<span class="rl-pbadge p${pn}">P${pn}</span>` : ''}
@@ -915,7 +916,7 @@ export class RunScreens {
           <span class="rl-stat" style="margin-left:auto;">${glyph(`gun_${b.mainGun}`, 1)}${bmp(`L${b.mainLevel}`, 'Text2')}</span>
           <span class="rl-stat">${glyph(weaponGlyphKey(b.subWeapon), 1)}${bmp(`L${b.subLevel}`, 'Text2')}</span>
         </div>
-        <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r, lang)).join('')}</div>`;
+        <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r.def, lang, r.stacks)).join('')}</div>`;
     };
     const canDecide = this.flow.canAct();
     const body = `

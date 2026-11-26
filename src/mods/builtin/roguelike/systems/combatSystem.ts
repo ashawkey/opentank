@@ -21,6 +21,7 @@ import {
   anyPlayerHasRelic,
   getActivePlayerBuilds,
   getPlayerBuild,
+  getRelicStacks,
   hasRelic,
   maxAmmoFor,
   repairHull,
@@ -33,10 +34,16 @@ import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 export const GOLD_PER_KILL = { normal: 4, red: 12, elite: 30, boss: 60 } as const;
 export const GOLD_PER_BATTLE_CLEAR = 20;
 export const GOLD_PERFECT_BONUS = 20;
+/** Scrap Crane: extra battle-clear Gold per stack */
+export const SCRAP_CRANE_GOLD = 15;
 /** Boss summons escorts on this cadence */
 const BOSS_SUMMON_INTERVAL_MS = 20000;
 /** Aegis Dynamo: ms without damage before 1 shield recharges */
 export const SHIELD_REGEN_DELAY_MS = 8000;
+export const SHIELD_REGEN_STACK_MS = 2000;
+/** Sentry Turret (Boss relic): 1 damage to the nearest enemy within range every 1.5s (75 ticks) */
+export const SENTRY_TURRET_TICKS = 75;
+const SENTRY_TURRET_RANGE_PX = 10 * TILE_SIZE;
 /** Any single hit on a player deals at most this much (boss lasers / AP shells hit for 2) */
 export const PLAYER_MAX_DAMAGE_PER_HIT = 2;
 /** Bosses take at most this much per hit so burst weapons can't skip the fight */
@@ -201,7 +208,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
 
     // Every battle starts with at least the weapon's base ammo
     const baseAmmo = WEAPONS[b.subWeapon].ammoBase;
-    b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon), Math.max(b.specialAmmo, baseAmmo));
+    b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
 
     const tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
     if (tank) {
@@ -451,10 +458,11 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
 
-    // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage
-    if (hasRelic(b, 'shield_regenerator') && b.shield < b.maxShield && engine.state === 'playing') {
+    // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
+    const dynamo = getRelicStacks(b, 'shield_regenerator');
+    if (dynamo > 0 && b.shield < b.maxShield && engine.state === 'playing') {
       b.shieldRegenTimerMs += dt;
-      if (b.shieldRegenTimerMs >= SHIELD_REGEN_DELAY_MS) {
+      if (b.shieldRegenTimerMs >= SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS) {
         b.shieldRegenTimerMs = 0;
         b.shield = Math.min(b.maxShield, b.shield + 1);
         engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', {
@@ -463,6 +471,10 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
           zh: '+1 护盾',
         });
       }
+    }
+
+    if (hasRelic(b, 'auto_turret') && engine.state === 'playing' && engine.tickCount % SENTRY_TURRET_TICKS === 0) {
+      fireSentryTurret(engine, pt);
     }
   }
 
@@ -983,9 +995,31 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
 }
 
 
-/** Double-Tap Trigger: every Nth main-cannon shot repeats after a short delay */
+/** Double-Tap Trigger: every Nth main-cannon shot repeats after a short delay (every 3rd at 2 stacks) */
 export const DOUBLE_TAP_EVERY = 4;
 const DOUBLE_TAP_DELAY_MS = 120;
+/** Pressure Chamber: every Nth main-cannon shot gets +1 damage per stack */
+export const PRESSURE_CHAMBER_EVERY = 3;
+/** Salvo Core: the extra shell follows the volley's first shell after this delay */
+const SALVO_DELAY_MS = 80;
+
+/** Sentry Turret: hits the nearest live enemy in range (no line of sight needed) */
+function fireSentryTurret(engine: GameEngine, pt: TankEntity): void {
+  let best: TankEntity | null = null;
+  let bestDist = SENTRY_TURRET_RANGE_PX;
+  for (const e of engine.tanks) {
+    if (e.isPlayer || e.dead || e.spawnAnimMs > 0) continue;
+    const d = Math.hypot(e.x - pt.x, e.y - pt.y);
+    if (d <= bestDist) {
+      bestDist = d;
+      best = e;
+    }
+  }
+  if (!best) return;
+  engine.spawnFx('_B_16', best.x + 16, best.y + 16);
+  engine.playSfx('S_Normal');
+  engine.damageTank(best, 1, pt.team, pt.id, true);
+}
 
 /**
  * Places a main-cannon shell at the barrel center plus a perpendicular offset (same formula as the
@@ -1050,6 +1084,8 @@ export function handleAfterBulletSpawn(
     const p = getMainGunProfile(b.mainGun, b.mainLevel);
     const shot = b.mainShotCount;
     b.mainShotCount = (shot + 1) & 0xffff;
+    const pressure = getRelicStacks(b, 'pressure_chamber');
+    if (pressure > 0 && (shot + 1) % PRESSURE_CHAMBER_EVERY === 0) main.life += pressure;
     // Muzzle sway follows the main gun (vanilla ties it to powerLvl, which is the sub-weapon level here)
     const sway = getMuzzleSway(p.muzzle, shot);
     const base = { life: main.life, speed: main.speed, accel: main.accel, maxSpeed: main.maxSpeed, lifetimeMs: main.lifetimeMs };
@@ -1067,7 +1103,13 @@ export function handleAfterBulletSpawn(
       }
     });
 
-    if (hasRelic(b, 'double_tap') && (shot + 1) % DOUBLE_TAP_EVERY === 0) {
+    if (hasRelic(b, 'salvo_core')) {
+      const s0 = p.shells[0];
+      run.volleys.push({ ownerId: tank.id, timerMs: SALVO_DELAY_MS + s0.delayMs, offsetPx: s0.off + sway.off, spread: s0.spread + sway.spread, ...base });
+    }
+
+    const tapEvery = getRelicStacks(b, 'double_tap') >= 2 ? DOUBLE_TAP_EVERY - 1 : DOUBLE_TAP_EVERY;
+    if (hasRelic(b, 'double_tap') && (shot + 1) % tapEvery === 0) {
       for (const s of p.shells) {
         run.volleys.push({
           ownerId: tank.id,
@@ -1101,25 +1143,38 @@ export function handleAfterBulletSpawn(
   }
 }
 
-/** Ricochet main cannon reverses the shell; Railgun Lv3 passes through breakable walls */
+/**
+ * Main-cannon wall hits: Breacher Warhead smashes brick for free, Railgun Lv3 passes through breakable
+ * walls, Ricochet guns / Ricochet Alloy reverse the shell. Returns true to cancel the wall's life cost.
+ */
 export function handleBulletHitWall(
   engine: GameEngine,
   run: RunState,
   bullet: { id: number; team: number; ownerId: number; weapon: WeaponType; dir: Direction; x: number; y: number; life: number },
-  hitTiles: readonly (readonly [number, number])[]
+  hitTiles: readonly (readonly [number, number])[],
+  maxWallCost = 0
 ): boolean {
   if (bullet.team <= 0 || bullet.weapon !== WeaponType.Normal) return false;
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
   if (!owner) return false;
   const b = buildForPlayerTank(run, owner);
   const p = getMainGunProfile(b.mainGun, b.mainLevel);
+  // Breacher Warhead: chipped brick (24..39) is cleared outright and the shell flies on at full damage.
+  // Brick costs at most 2 life (full brick at life > 1), so a higher cost means concrete/iron was hit.
+  if (hasRelic(b, 'breacher_warhead') && maxWallCost <= 2) {
+    for (const [tx, ty] of hitTiles) {
+      const t = engine.map.get1(tx, ty);
+      if (t >= 24 && t < 40) engine.map.set1(tx, ty, -1);
+    }
+    if (hitTiles.every(([tx, ty]) => engine.map.get1(tx, ty) < 24)) return true;
+  }
   // Railgun Lv3 tunnels on once the hit brick / concrete is destroyed, losing 1 damage per wall
   // (iron & walls that survived the hit still stop it)
   if (p.wallPierce && bullet.life > 1 && hitTiles.every(([tx, ty]) => engine.map.get1(tx, ty) < 24)) {
     bullet.life -= 1;
     return true;
   }
-  const maxBounces = p.bounces;
+  const maxBounces = p.bounces + getRelicStacks(b, 'ricochet_alloy');
   if (maxBounces <= 0) return false;
 
   const key = String(bullet.id);
@@ -1263,25 +1318,29 @@ export function handleRoguelikeTankKilled(
 
   const b = getPlayerBuild(run, attackerTeam);
   if (hasRelic(b, 'adrenaline_injector')) b.speedBurstMs = 3000;
-  const redGold = hasRelic(b, 'bounty_ledger') ? GOLD_PER_KILL.red * 2 : GOLD_PER_KILL.red;
+  const redGold = GOLD_PER_KILL.red * (1 + getRelicStacks(b, 'bounty_ledger'));
   const baseGold = bossMeta ? GOLD_PER_KILL.boss : eliteMeta ? GOLD_PER_KILL.elite : tank.isRed ? redGold : GOLD_PER_KILL.normal;
   spawnScrapCoin(run, tank.x + 16, tank.y + 16, baseGold, attackerTeam);
 
   const attackerTank = engine.tanks.find((t) => t.id === attackerId && !t.dead);
   const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
 
+  // Autoloader: any kill finishes the current reload
+  if (attackerTank && hasRelic(b, 'autoloader') && attackerTank.fireCooldownMs > 0) attackerTank.fireCooldownMs = 0;
+
   if (attackerTank && stats.ammoRegenPerKill > 0) {
-    attackerTank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon), attackerTank.specialAmmo + stats.ammoRegenPerKill);
+    attackerTank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), attackerTank.specialAmmo + stats.ammoRegenPerKill);
     b.specialAmmo = attackerTank.specialAmmo;
   }
 
   if (eliteMeta && hasRelic(b, 'salvage_plating') && attackerTank) {
-    if (repairHull(b, 1) > 0) {
+    const healed = repairHull(b, getRelicStacks(b, 'salvage_plating'));
+    if (healed > 0) {
       attackerTank.armor = b.hull;
-      engine.spawnFloatingText('+1 HULL', attackerTank.x, attackerTank.y - 14, 'Text2', {
+      engine.spawnFloatingText(`+${healed} HULL`, attackerTank.x, attackerTank.y - 14, 'Text2', {
         kind: 'localized',
-        en: '+1 HULL',
-        zh: '+1 车体',
+        en: `+${healed} HULL`,
+        zh: `+${healed} 车体`,
       });
     }
   }
@@ -1305,7 +1364,10 @@ export function handleRoguelikeTankKilled(
   }
 
   if (!killedByMain && hasRelic(b, 'shrapnel_pierce')) {
-    for (const d of [Direction.Left, Direction.Right]) {
+    const dirs = getRelicStacks(b, 'shrapnel_pierce') >= 2
+      ? [Direction.Up, Direction.Right, Direction.Down, Direction.Left]
+      : [Direction.Left, Direction.Right];
+    for (const d of dirs) {
       engine.spawnBullet({
         weapon: WeaponType.Rapid,
         dir: d,
@@ -1329,7 +1391,9 @@ export function handleRoguelikeTankKilled(
     if (nearFire) engine.spawnExplosion(cx, cy, attackerTeam, attackerId, 1);
   }
 
-  if (hasRelic(b, 'mine_magnetizer') && run.stats.kills % 5 === 0) {
+  // Seismic Detonator: every 5th / 4th / 3rd kill at 1 / 2 / 3 stacks
+  const seismic = getRelicStacks(b, 'mine_magnetizer');
+  if (seismic > 0 && run.stats.kills % (6 - seismic) === 0) {
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, 2);
   }
 }
@@ -1350,12 +1414,12 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
       // Fallen 2P ally limps back with 1 Hull if the partner cleared the room
       b.hull = 1;
     }
-    if (perfect && hasRelic(b, 'repair_nanites')) repairHull(b, 1);
+    if (perfect) repairHull(b, getRelicStacks(b, 'repair_nanites'));
     b.shield = b.maxShield;
   }
 
   // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet)
   const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
-  for (const b of builds) addGold(run, b.playerNum, bonus);
+  for (const b of builds) addGold(run, b.playerNum, bonus + getRelicStacks(b, 'scrap_crane') * SCRAP_CRANE_GOLD);
   run.coins = [];
 }

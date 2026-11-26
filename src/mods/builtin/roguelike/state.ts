@@ -1,7 +1,7 @@
 import { AuxItem, WEAPONS, WeaponType } from '../../../data/constants';
 import type { GameEngine } from '../../../engine/gameEngine';
 import { getChassisDef } from './content/chassis';
-import { getRelicDef } from './content/relics';
+import { getRelicDef, getRelicMaxStacks } from './content/relics';
 import { MAX_WEAPON_LEVEL, getMaxSpecialAmmo } from './content/weapons';
 import {
   ChassisId,
@@ -22,8 +22,13 @@ export function createPlayerMenuState(): PlayerMenuState {
   return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, outcome: null };
 }
 
-export function maxAmmoFor(weapon: WeaponType): number {
-  return getMaxSpecialAmmo(WEAPONS[weapon].ammoBase);
+/** Extended Magazine: +50% max sub-weapon ammo per stack */
+export const EXTENDED_MAG_PCT = 50;
+
+export function maxAmmoFor(weapon: WeaponType, build?: PlayerBuildState): number {
+  const base = getMaxSpecialAmmo(WEAPONS[weapon].ammoBase);
+  const stacks = build ? getRelicStacks(build, 'extended_mag') : 0;
+  return Math.floor((base * (100 + stacks * EXTENDED_MAG_PCT)) / 100);
 }
 
 export function createPlayerBuildFromChassis(
@@ -143,11 +148,11 @@ export function syncBuildCapacities(build: PlayerBuildState): void {
   let maxHull = chassis.baseHull + build.hullMaxBonus;
   let maxShield = chassis.baseShield + (build.shieldMaxBonus ?? 0);
 
-  for (const relicId of Object.keys(build.relics)) {
+  for (const [relicId, stacks] of Object.entries(build.relics)) {
     const def = getRelicDef(relicId);
     if (!def) continue;
-    if (def.modifiers?.maxHullFlat) maxHull += def.modifiers.maxHullFlat;
-    if (def.modifiers?.maxShieldFlat) maxShield += def.modifiers.maxShieldFlat;
+    if (def.modifiers?.maxHullFlat) maxHull += def.modifiers.maxHullFlat * stacks;
+    if (def.modifiers?.maxShieldFlat) maxShield += def.modifiers.maxShieldFlat * stacks;
     if (def.grantsAux !== undefined && !build.auxCores.includes(def.grantsAux)) {
       build.auxCores.push(def.grantsAux);
     }
@@ -162,19 +167,24 @@ export function syncBuildCapacities(build: PlayerBuildState): void {
   build.shield = Math.min(build.maxShield, Math.max(0, build.shield));
 }
 
-/** Grants a relic (relics never stack). Returns false if already owned or unknown. */
+/** True if the build can take (another stack of) this relic */
+export function canGainRelic(build: PlayerBuildState, relicId: string): boolean {
+  const def = getRelicDef(relicId);
+  return !!def && getRelicStacks(build, relicId) < getRelicMaxStacks(def);
+}
+
+/** Grants a relic or one more stack of it. Returns false if unknown or already at max stacks. */
 export function grantRelicToBuild(
   build: PlayerBuildState,
   relicId: string,
   healOnMaxIncrease = true,
   run?: RunState
 ): boolean {
-  const def = getRelicDef(relicId);
-  if (!def || hasRelic(build, relicId)) return false;
+  if (!canGainRelic(build, relicId)) return false;
 
   const prevMaxHull = build.maxHull;
   const prevMaxShield = build.maxShield;
-  build.relics[relicId] = 1;
+  build.relics[relicId] = getRelicStacks(build, relicId) + 1;
   syncBuildCapacities(build);
 
   if (healOnMaxIncrease) {
@@ -194,9 +204,14 @@ export function grantRelicToBuild(
   return true;
 }
 
-/** Removes a relic and its Aux core (used when Memory of Sea shatters) */
+/** Removes one stack of a relic; its Aux core goes with the last stack (used when Memory of Sea shatters) */
 export function removeRelicFromBuild(build: PlayerBuildState, relicId: string): void {
   const def = getRelicDef(relicId);
+  const left = getRelicStacks(build, relicId) - 1;
+  if (left > 0) {
+    build.relics[relicId] = left;
+    return;
+  }
   delete build.relics[relicId];
   if (def?.grantsAux !== undefined) {
     build.auxCores = build.auxCores.filter((a) => a !== def.grantsAux);

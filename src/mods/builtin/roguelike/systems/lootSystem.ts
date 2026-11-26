@@ -3,7 +3,7 @@ import type { TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { DelphiRng } from '../../../../engine/rng';
 import type { LocalizedText } from '../../../modHost';
-import { RELICS, getRelicDef } from '../content/relics';
+import { RELICS, getRelicDef, getRelicMaxStacks } from '../content/relics';
 import {
   MAIN_GUNS,
   SUB_WEAPONS,
@@ -13,8 +13,10 @@ import {
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
   addGold,
+  canGainRelic,
   canUpgradeWeapon,
   getPlayerBuild,
+  getRelicStacks,
   getWeaponLevel,
   grantRelicToBuild,
   hasRelic,
@@ -75,19 +77,25 @@ function nameOf(text: LocalizedText, lang: 'en' | 'zh'): string {
   return typeof text === 'string' ? text : text[lang];
 }
 
+/** Relics this build can still gain (new, or another stack below maxStacks) */
 export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Rarity[]): RelicDef[] {
   // Shield relics are pointless once the shield layer cap is reached
   const shieldCapped = build.maxShield >= MAX_SHIELD_LAYERS;
   return RELICS.filter(
-    (r) => rarities.includes(r.rarity) && !hasRelic(build, r.id) && !(shieldCapped && r.modifiers?.maxShieldFlat)
+    (r) => rarities.includes(r.rarity) && canGainRelic(build, r.id) && !(shieldCapped && r.modifiers?.maxShieldFlat)
   );
+}
+
+/** Base offer weight by rarity, halved for every stack already owned */
+function relicWeight(build: PlayerBuildState, r: RelicDef): number {
+  const base = r.rarity === 'common' ? 70 : r.rarity === 'rare' ? 30 : 20;
+  return Math.max(1, base >> getRelicStacks(build, r.id));
 }
 
 function pickRelic(build: PlayerBuildState, rarities: readonly Rarity[], exclude: Set<string>, rng: DelphiRng): RelicDef | null {
   const pool = getEligibleRelics(build, rarities).filter((r) => !exclude.has(r.id));
   if (pool.length === 0) return null;
-  const weights = pool.map((r) => (r.rarity === 'common' ? 70 : r.rarity === 'rare' ? 30 : 20));
-  const pick = pickWeighted(pool, weights, rng);
+  const pick = pickWeighted(pool, pool.map((r) => relicWeight(build, r)), rng);
   exclude.add(pick.id);
   return pick;
 }
@@ -96,6 +104,16 @@ function pickUpgradeSlot(build: PlayerBuildState, rng: DelphiRng): WeaponSlot | 
   const slots = (['main', 'sub'] as const).filter((s) => canUpgradeWeapon(build, s));
   if (slots.length === 0) return null;
   return slots[rng.random(slots.length)];
+}
+
+/**
+ * Chance (%) that a normal battle reward / shop offers a weapon refit. Refits are build-defining early
+ * and mostly dead picks once a build has committed, so they fade out with depth and weapon investment.
+ */
+export function getSwapOfferPct(run: RunState, build: PlayerBuildState, shop: boolean): number {
+  let pct = shop ? 40 : run.act === 1 && run.stats.floorsCleared < 4 ? 35 : 15;
+  if (build.mainLevel >= 2 && build.subLevel >= 2) pct = Math.floor(pct / 2);
+  return pct;
 }
 
 function pickSwap(build: PlayerBuildState, rng: DelphiRng): { kind: OfferKind; refId: string } {
@@ -111,7 +129,8 @@ function pickSwap(build: PlayerBuildState, rng: DelphiRng): { kind: OfferKind; r
  * Post-battle reward (pick 1 of 3):
  * - Boss: 3 Boss relics.
  * - Elite: 1 weapon upgrade + 2 Rare relics.
- * - Normal: 1 weapon refit (swap) + 2 relics (Common-weighted); a perfect battle guarantees 1 Rare.
+ * - Normal: 3 relics (Common-weighted), one slot sometimes a weapon refit (getSwapOfferPct);
+ *   a perfect battle guarantees 1 Rare.
  */
 export function generateDraftOptions(
   run: RunState,
@@ -144,10 +163,9 @@ export function generateDraftOptions(
     return options;
   }
 
-  const swap = pickSwap(build, rng);
-  options.push({ uid: uid(), ...swap });
+  if (rng.random(100) < getSwapOfferPct(run, build, false)) options.push({ uid: uid(), ...pickSwap(build, rng) });
   pushRelic(run.battlePerfect ? ['rare'] : ['common', 'rare']);
-  pushRelic(['common', 'rare']);
+  while (options.length < 3) pushRelic(['common', 'rare']);
   return options;
 }
 
@@ -172,8 +190,9 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
   const slot = pickUpgradeSlot(build, rng);
   if (slot) stock.push({ uid: uid(), kind: 'upgrade', refId: slot, price: price(SHOP_PRICES.upgrade), sold: false });
 
-  const swap = pickSwap(build, rng);
-  stock.push({ uid: uid(), ...swap, price: price(SHOP_PRICES.swap), sold: false });
+  if (rng.random(100) < getSwapOfferPct(run, build, true)) {
+    stock.push({ uid: uid(), ...pickSwap(build, rng), price: price(SHOP_PRICES.swap), sold: false });
+  }
 
   stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
   stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
@@ -218,9 +237,17 @@ export function describeOffer(
   switch (kind) {
     case 'relic': {
       const def = getRelicDef(refId);
+      const owned = getRelicStacks(build, refId);
+      const max = def ? getRelicMaxStacks(def) : 1;
+      let desc = def ? nameOf(def.description, lang) : '';
+      if (def && max > 1) {
+        const stackNote = owned > 0 ? (zh ? `已有 ${owned} 层 → ${owned + 1}/${max} 层` : `Owned ${owned} → ${owned + 1}/${max}`) : zh ? `可叠加 ${max} 层` : `Stacks up to ${max}`;
+        const extra = def.stackDesc ? `${zh ? '，' : ': '}${nameOf(def.stackDesc, lang)}` : '';
+        desc += zh ? `（${stackNote}${extra}）` : ` (${stackNote}${extra})`;
+      }
       return {
         title: def ? nameOf(def.name, lang) : refId,
-        desc: def ? nameOf(def.description, lang) : '',
+        desc,
         tag: zh ? '遗物' : 'RELIC',
         rarity: def?.rarity,
       };
@@ -331,7 +358,8 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
 }
 
 export const HEART_DROP_PCT = 5;
-export const HEART_DROP_RELIC_PCT = 10;
+/** Medic Beacon: +5% Heart drop chance per stack */
+export const HEART_DROP_RELIC_PCT = 5;
 /** Hull repaired by a yellow Heart (enemy drop) / a hidden treasure cache */
 export const HEART_HEAL = 1;
 export const TREASURE_HEAL = 2;
@@ -377,11 +405,11 @@ export function sanitizeRoguelikeCookie(run: RunState, cookie: CookieType): Cook
 }
 
 export const HELMET_MS = 10000;
-export const HELMET_RELIC_MS = 15000;
 export const HOLD_ENEMY_MS = 10000;
-export const HOLD_ENEMY_RELIC_MS = 15000;
 export const BOMB_DAMAGE = 5;
-export const BOMB_RELIC_DAMAGE = 10;
+/** Aegis Extender / Cryo Capacitor: +5s per stack; Shockwave Amplifier: +5 damage per stack */
+export const PICKUP_RELIC_BONUS_MS = 5000;
+export const BOMB_RELIC_BONUS_DAMAGE = 5;
 
 /**
  * Battlefield cookie handler (both Player AND Enemy pickups).
@@ -404,7 +432,7 @@ export function handleRoguelikeCookiePickup(
       return gained;
     };
     const addAmmo = (amount: number) => {
-      tank.specialAmmo = Math.min(maxAmmoFor(build.subWeapon), tank.specialAmmo + amount);
+      tank.specialAmmo = Math.min(maxAmmoFor(build.subWeapon, build), tank.specialAmmo + amount);
       build.specialAmmo = tank.specialAmmo;
     };
     const heal = (amount: number) => {
@@ -438,7 +466,7 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.Helmet: {
-        const invulnMs = hasRelic(build, 'aegis_extender') ? HELMET_RELIC_MS : HELMET_MS;
+        const invulnMs = HELMET_MS + getRelicStacks(build, 'aegis_extender') * PICKUP_RELIC_BONUS_MS;
         tank.invulnMs = Math.max(tank.invulnMs, invulnMs);
         const sec = invulnMs / 1000;
         engine.spawnFloatingText(`AEGIS ${sec}s`, tank.x, tank.y - 12, 'Text2', {
@@ -449,7 +477,7 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.HoldEnemy: {
-        const holdMs = hasRelic(build, 'cryo_capacitor') ? HOLD_ENEMY_RELIC_MS : HOLD_ENEMY_MS;
+        const holdMs = HOLD_ENEMY_MS + getRelicStacks(build, 'cryo_capacitor') * PICKUP_RELIC_BONUS_MS;
         engine.holdEnemyMs = Math.max(engine.holdEnemyMs, holdMs);
         const sec = holdMs / 1000;
         engine.spawnFloatingText(`EMP FREEZE ${sec}s`, tank.x, tank.y - 12, 'Text2', {
@@ -461,7 +489,7 @@ export function handleRoguelikeCookiePickup(
       }
       case CookieType.Bomb: {
         // Damage to all active enemies (Bosses take it as normal capped damage)
-        const dmg = hasRelic(build, 'shockwave_amplifier') ? BOMB_RELIC_DAMAGE : BOMB_DAMAGE;
+        const dmg = BOMB_DAMAGE + getRelicStacks(build, 'shockwave_amplifier') * BOMB_RELIC_BONUS_DAMAGE;
         for (const e of engine.tanks) {
           if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
             engine.damageTank(e, dmg, tank.team, tank.id, true);
@@ -592,21 +620,25 @@ export function resolveFieldEventChoice(
     b.hullMaxBonus -= n;
     syncBuildCapacities(b);
   };
-  const relicOutcome = (id: string, extraEn = '', extraZh = ''): Outcome => {
-    if (!grantRelicToBuild(b, id, true, run)) {
-      gainGold(50);
-      return { en: `Already owned — salvaged +50G.${extraEn}`, zh: `已拥有该遗物，拆解获得 +50G。${extraZh}` };
-    }
-    const def = getRelicDef(id)!;
-    return { en: `Gained ${nameOf(def.name, 'en')}!${extraEn}`, zh: `获得遗物【${nameOf(def.name, 'zh')}】！${extraZh}` };
-  };
   const randomRelic = (rarities: readonly Rarity[], extraEn = '', extraZh = ''): Outcome => {
     const pool = getEligibleRelics(b, rarities);
     if (pool.length === 0) {
       gainGold(50);
       return { en: `Nothing left to find — +50G.${extraEn}`, zh: `一无所获，折算 +50G。${extraZh}` };
     }
-    return relicOutcome(pool[rng.random(pool.length)].id, extraEn, extraZh);
+    return relicOutcome(pickWeighted(pool, pool.map((r) => relicWeight(b, r)), rng).id, extraEn, extraZh);
+  };
+  /** Grants the relic (or another stack); a maxed unique relic becomes a random one of the same rarity */
+  const relicOutcome = (id: string, extraEn = '', extraZh = ''): Outcome => {
+    const def = getRelicDef(id)!;
+    if (!grantRelicToBuild(b, id, true, run)) {
+      const alt = randomRelic([def.rarity], extraEn, extraZh);
+      return { en: `${nameOf(def.name, 'en')} is maxed — ${alt.en}`, zh: `【${nameOf(def.name, 'zh')}】已达上限，改为：${alt.zh}` };
+    }
+    const stacks = getRelicStacks(b, id);
+    const stackEn = stacks > 1 ? ` (x${stacks})` : '';
+    const stackZh = stacks > 1 ? `（${stacks} 层）` : '';
+    return { en: `Gained ${nameOf(def.name, 'en')}${stackEn}!${extraEn}`, zh: `获得遗物【${nameOf(def.name, 'zh')}】${stackZh}！${extraZh}` };
   };
   const upgradeOutcome = (slot: WeaponSlot | null, extraEn = '', extraZh = ''): Outcome => {
     if (!slot || !upgradeWeapon(b, slot)) {
@@ -624,7 +656,7 @@ export function resolveFieldEventChoice(
     return slots.reduce((a, s) => (getWeaponLevel(b, s) < getWeaponLevel(b, a) ? s : a));
   };
   const refillAmmo = () => {
-    b.specialAmmo = maxAmmoFor(b.subWeapon);
+    b.specialAmmo = maxAmmoFor(b.subWeapon, b);
   };
   const pay = (cost: number): boolean => {
     if (b.gold < cost) return false;
@@ -681,12 +713,9 @@ export function resolveFieldEventChoice(
       }
       return relicOutcome(aux[rng.random(aux.length)], ' (-1 Hull)', '（-1 车体）');
     }
-    case 'ancient_armory:take_mod': {
-      const guns = MAIN_GUNS.filter((g) => g.id !== b.mainGun);
-      const g = guns[rng.random(guns.length)];
-      switchMainGun(b, g.id);
-      return { en: `Main cannon refitted: ${nameOf(g.name, 'en')}.`, zh: `主炮换装为【${nameOf(g.name, 'zh')}】。` };
-    }
+    case 'ancient_armory:take_mod':
+      loseHull(1);
+      return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (-1 Hull)', '（-1 车体）');
 
     case 'scrap_gambler:bet_gold':
       if (!pay(50)) return noGold(50);
@@ -737,11 +766,9 @@ export function resolveFieldEventChoice(
       return upgradeOutcome(canUpgradeWeapon(b, 'main') ? 'main' : null, ' (Max Hull -1)', '（车体上限 -1）');
 
     case 'ammunition_train:loot_warheads': {
-      const subs = SUB_WEAPONS.filter((w) => w !== b.subWeapon);
-      const w = subs[rng.random(subs.length)];
-      switchSubWeapon(b, w);
+      const out = upgradeOutcome(canUpgradeWeapon(b, 'sub') ? 'sub' : null);
       refillAmmo();
-      return { en: `Sub-weapon refitted: ${nameOf(WEAPON_NAMES[w], 'en')} (full ammo).`, zh: `副武器换装为【${nameOf(WEAPON_NAMES[w], 'zh')}】并补满弹药。` };
+      return { en: `${out.en} Ammo refilled.`, zh: `${out.zh}弹药已补满。` };
     }
     case 'ammunition_train:loot_fuel':
       gainGold(30);

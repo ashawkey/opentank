@@ -21,6 +21,7 @@ import {
   createPlayerMenuState,
   getMenu,
   getPlayerBuild,
+  getRelicStacks,
   hasRelic,
   maxAmmoFor,
   repairHull,
@@ -61,12 +62,12 @@ type NetMsg =
   | { k: 'act'; p: 1 | 2; a: Action }
   | { k: 'snap'; run: RunState; seed: number };
 
-/** Hull repaired by a Depot (30% of max, min 2; 20% at Protocol 8+). 0 with Chrono-Trigger Core. */
+/** Hull repaired by a Depot (30% of max, min 2; 20% at Protocol 8+; +1 per Field Toolkit). 0 with Chrono-Trigger Core. */
 export function getDepotRepairAmount(run: RunState, playerNum: 1 | 2): number {
   const b = getPlayerBuild(run, playerNum);
   if (hasRelic(b, 'boss_hyper_overclock')) return 0;
   const pct = run.protocol >= 8 ? 0.2 : 0.3;
-  return Math.max(2, Math.round(b.maxHull * pct));
+  return Math.max(2, Math.round(b.maxHull * pct)) + getRelicStacks(b, 'field_toolkit');
 }
 
 /** Phases where every player acts and the run waits until all are done */
@@ -260,7 +261,7 @@ export class CoopFlow {
     for (const pn of runPlayerNums(run)) {
       const m = getMenu(run, pn);
       m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn);
-      m.draftRerolls = isBoss ? 0 : hasRelic(getPlayerBuild(run, pn), 'tactical_blueprint') ? 1 : 0;
+      m.draftRerolls = isBoss ? 0 : getRelicStacks(getPlayerBuild(run, pn), 'tactical_blueprint');
     }
   }
 
@@ -388,7 +389,7 @@ export class CoopFlow {
           const amt = getDepotRepairAmount(run, p);
           if (amt <= 0 || b.hull >= b.maxHull) return;
           repairHull(b, amt);
-          b.specialAmmo = Math.max(b.specialAmmo, maxAmmoFor(b.subWeapon));
+          b.specialAmmo = Math.max(b.specialAmmo, maxAmmoFor(b.subWeapon, b));
           this.engine.playSfx('UpRest');
         } else if (a.choice === 'base') {
           if (run.flagHp >= run.flagMaxHp) return;

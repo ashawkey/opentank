@@ -10,6 +10,8 @@ import {
   createFreshRunState,
   getPlayerBuild,
   anyPlayerHasRelic,
+  getActivePlayerBuilds,
+  getRelicStacks,
   getRunState,
   hasRelic,
   removeRelicFromBuild,
@@ -243,7 +245,7 @@ export const ironProtocolMod: ModPlugin = {
     api.on('onBulletHitWall', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      if (handleBulletHitWall(engine, run, ctx.bullet, ctx.hitTiles)) {
+      if (handleBulletHitWall(engine, run, ctx.bullet, ctx.hitTiles, ctx.maxWallCost)) {
         ctx.cancel = true;
       }
     });
@@ -333,10 +335,12 @@ export const ironProtocolMod: ModPlugin = {
         const b = getPlayerBuild(run, ctx.attackerTeam);
         let dmg = ctx.damage;
         if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
-          dmg += 2;
+          dmg += 2 * getRelicStacks(b, 'static_sniper');
           b.stillTimerMs = 0;
         }
-        if (run.bosses.some((bm) => bm.tankId === ctx.tank.id)) {
+        const isBoss = run.bosses.some((bm) => bm.tankId === ctx.tank.id);
+        if (isBoss || run.elites.some((em) => em.tankId === ctx.tank.id)) dmg += getRelicStacks(b, 'hunter_protocol');
+        if (isBoss) {
           dmg = Math.min(BOSS_MAX_DAMAGE_PER_HIT, dmg);
         }
         ctx.damage = Math.max(1, dmg);
@@ -344,7 +348,7 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 16. Memory of Sea: survive one fatal hit per run, then the core shatters
+    // 16. Memory of Sea: each stack survives one fatal hit per run, then shatters
     api.on('onPlayerDeath', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
@@ -434,7 +438,8 @@ export const ironProtocolMod: ModPlugin = {
     api.on('beforeEnemyDrop', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      const heartPct = anyPlayerHasRelic(engine, run, 'medic_beacon') ? HEART_DROP_RELIC_PCT : HEART_DROP_PCT;
+      const beacon = Math.max(...getActivePlayerBuilds(engine, run).map((b) => getRelicStacks(b, 'medic_beacon')));
+      const heartPct = HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
       ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct);
       ctx.lifeMs = 15000;
     });

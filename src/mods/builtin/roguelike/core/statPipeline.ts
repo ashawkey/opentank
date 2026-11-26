@@ -28,12 +28,19 @@ const BASE_MAGNET_RADIUS_PX = 96;
 const MAX_BULLET_SPEED_MULT = 3;
 export const MAX_SPEED_MULT = 2;
 
-function accumulate(acc: Required<StatModifiers>, m: StatModifiers | undefined): void {
+function accumulate(acc: Required<StatModifiers>, m: StatModifiers | undefined, stacks: number): void {
   if (!m) return;
   for (const key of Object.keys(m) as (keyof StatModifiers)[]) {
-    acc[key] += m[key] ?? 0;
+    if (key === 'reloadScalePct') continue; // multiplicative, applied separately
+    acc[key] += (m[key] ?? 0) * stacks;
   }
 }
+
+/** Final reload floor (x of base) so stacked Boss / Cursed reload never makes fire rate degenerate */
+const MIN_RELOAD_MULT = 0.1;
+/** Combo Feeder: -5% reload per combo step, up to -25% */
+const COMBO_FEEDER_PCT_PER_COMBO = 5;
+const COMBO_FEEDER_MAX_PCT = 25;
 
 /**
  * @param weaponForFire when provided, includes the main-gun profile for Normal shells
@@ -50,6 +57,7 @@ export function computeEffectiveBuildStats(
   const acc: Required<StatModifiers> = {
     maxSpeedPct: getChassisDef(build.chassisId).speedBonusPct,
     fireCooldownPct: 0,
+    reloadScalePct: 0,
     maxHullFlat: 0,
     maxShieldFlat: 0,
     bulletLifeFlat: 0,
@@ -60,10 +68,13 @@ export function computeEffectiveBuildStats(
     magnetRadiusFlat: 0,
   };
 
-  for (const relicId of Object.keys(build.relics)) {
+  // Boss / Cursed reload is its own multiplicative layer (x per stack), so it stays strong on any gun
+  let reloadScale = 1;
+  for (const [relicId, stacks] of Object.entries(build.relics)) {
     const def = getRelicDef(relicId);
     if (def?.mainOnly && weaponForFire !== WeaponType.Normal) continue;
-    accumulate(acc, def?.modifiers);
+    accumulate(acc, def?.modifiers, stacks);
+    if (def?.modifiers?.reloadScalePct) reloadScale *= Math.pow(1 + def.modifiers.reloadScalePct / 100, stacks);
   }
 
   // Main-gun level reload multiplies with relic / chassis reload (additive among themselves),
@@ -85,6 +96,11 @@ export function computeEffectiveBuildStats(
     if (combos >= 3) acc.fireCooldownPct -= 20;
   }
 
+  if (build.relics['combo_feeder'] && engine) {
+    const combos = engine.players[build.playerNum - 1]?.combos ?? 0;
+    acc.fireCooldownPct -= Math.min(COMBO_FEEDER_MAX_PCT, combos * COMBO_FEEDER_PCT_PER_COMBO);
+  }
+
   if (build.chassisId === 'amphibian' && engine && tank) {
     const tx = Math.floor((tank.x + 16) / TILE_SIZE);
     const ty = Math.floor((tank.y + 16) / TILE_SIZE);
@@ -98,7 +114,7 @@ export function computeEffectiveBuildStats(
   return {
     // Capped at 2x so very fast builds stay controllable on the 16px grid
     maxSpeedMult: Math.max(0.5, Math.min(MAX_SPEED_MULT, 1 + acc.maxSpeedPct / 100)),
-    fireCooldownMult: gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100),
+    fireCooldownMult: Math.max(MIN_RELOAD_MULT, gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100) * reloadScale),
     bulletLifeBonus: acc.bulletLifeFlat,
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),

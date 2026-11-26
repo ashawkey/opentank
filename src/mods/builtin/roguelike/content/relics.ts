@@ -3,9 +3,11 @@ import type { RelicDef } from '../types';
 
 /**
  * Relic design rules:
- * - Relics never stack (each id can be owned once).
  * - One sentence each: at most one condition + one effect.
- * - Boss relics are strong but always carry a drawback ("X, but Y").
+ * - Stacking: `maxStacks` copies (default 1 = unique). Numeric `modifiers` add up per stack; relics with a
+ *   special effect scale it per stack (`stackDesc`); drawback relics, aux cores and on/off effects stay unique.
+ * - Boss relics are strong but always carry a drawback ("X, but Y"); Boss / Cursed reload changes use the
+ *   separate multiplicative `reloadScalePct` so they are felt on top of gun levels and common relics.
  * - Cursed relics only come from events.
  * Icons live in RlGlyphs.png (scripts/gen_rl_icons.py), keyed by relic id.
  */
@@ -18,7 +20,8 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Max Hull +1.', zh: '车体上限 +1。' },
     visualKey: 'relic_reactive_armor',
     modifiers: { maxHullFlat: 1 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'turbo_tracks',
     rarity: 'common',
@@ -26,7 +29,8 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Move speed +20%.', zh: '移动速度 +20%。' },
     visualKey: 'relic_turbo',
     modifiers: { maxSpeedPct: 20 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'adrenaline_injector',
     rarity: 'common',
@@ -35,21 +39,14 @@ export const RELICS: readonly RelicDef[] = [
     visualKey: 'relic_adrenaline',
   },
   {
-    id: 'autoloader',
-    rarity: 'common',
-    name: { en: 'Autoloader', zh: '自动装填机' },
-    description: { en: 'Fire cooldown -15%.', zh: '所有武器装填冷却 -15%。' },
-    visualKey: 'relic_battery',
-    modifiers: { fireCooldownPct: -15 },
-  },
-  {
     id: 'high_velocity',
     rarity: 'common',
     name: { en: 'Hyper-Velocity Barrel', zh: '超高速身管' },
     description: { en: 'Shell speed +30%.', zh: '炮弹飞行速度 +30%。' },
     visualKey: 'relic_sight',
     modifiers: { bulletSpeedPct: 30 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'extended_barrel',
     rarity: 'common',
@@ -58,16 +55,18 @@ export const RELICS: readonly RelicDef[] = [
     visualKey: 'relic_extended_barrel',
     mainOnly: true,
     modifiers: { rangePct: 35 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'quick_breech',
     rarity: 'common',
     name: { en: 'Quick-Release Breech', zh: '快拆炮闩' },
-    description: { en: 'Main cannon reload -20%.', zh: '主炮装填 -20%。' },
+    description: { en: 'Main cannon reload -25%.', zh: '主炮装填 -25%。' },
     visualKey: 'relic_quick_breech',
     mainOnly: true,
-    modifiers: { fireCooldownPct: -20 },
-  },
+    modifiers: { fireCooldownPct: -25 },
+
+    maxStacks: 3,  },
   {
     id: 'ammo_scavenger',
     rarity: 'common',
@@ -75,7 +74,8 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Kills restore +2 sub-weapon ammo.', zh: '每次击杀额外回复 2 发副武器弹药。' },
     visualKey: 'relic_scavenger',
     modifiers: { ammoRegenFlat: 2 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'scrap_magnet',
     rarity: 'common',
@@ -83,14 +83,17 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Gold pickup radius doubled.', zh: '金币磁吸范围翻倍。' },
     visualKey: 'relic_magnet',
     modifiers: { magnetRadiusFlat: 96 },
-  },
+
+    maxStacks: 2,  },
   {
     id: 'repair_nanites',
     rarity: 'common',
     name: { en: 'Repair Nanites', zh: '纳米修复虫' },
     description: { en: 'After a perfect battle, repair 1 Hull.', zh: '完美战斗（车体与基地无损）后修复 1 点车体。' },
     visualKey: 'relic_nanites',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack repairs +1 more Hull.', zh: '每层额外多修复 1 点车体。' },  },
   {
     id: 'incendiary_tip',
     rarity: 'common',
@@ -111,14 +114,18 @@ export const RELICS: readonly RelicDef[] = [
     name: { en: 'Quartermaster Voucher', zh: '军需官折扣券' },
     description: { en: '+1 reroll on every battle reward.', zh: '每次战后奖励可多刷新 1 次。' },
     visualKey: 'relic_voucher',
-  },
+
+    maxStacks: 3,
+    stackDesc: { en: 'Each stack adds +1 reroll.', zh: '每层再多 1 次刷新。' },  },
   {
     id: 'bounty_ledger',
     rarity: 'common',
     name: { en: 'Bounty Ledger', zh: '赏金账簿' },
     description: { en: 'Red tanks drop double Gold.', zh: '红色坦克掉落双倍金币。' },
     visualKey: 'relic_bounty',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds another x1 Red-tank Gold.', zh: '每层红色坦克金币再 +1 倍。' },  },
   {
     id: 'aux_amphi',
     rarity: 'common',
@@ -141,9 +148,84 @@ export const RELICS: readonly RelicDef[] = [
     name: { en: 'Medic Beacon', zh: '战地医疗信标' },
     description: { en: 'Enemy Heart drop chance 5% → 10%.', zh: '敌军掉落黄心（+1 车体）的概率由 5% 提升至 10%。' },
     visualKey: 'relic_medic_beacon',
+
+    maxStacks: 3,
+    stackDesc: { en: 'Each stack adds +5% Heart drop chance.', zh: '每层黄心掉率再 +5%。' },  },
+
+  {
+    id: 'ricochet_alloy',
+    rarity: 'common',
+    name: { en: 'Ricochet Alloy', zh: '跳弹合金' },
+    description: { en: 'Main cannon shells bounce off walls 1 more time.', zh: '主炮炮弹撞墙后多反弹 1 次。' },
+    visualKey: 'relic_ricochet_alloy',
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +1 bounce.', zh: '每层再多反弹 1 次。' },
+  },
+  {
+    id: 'extended_mag',
+    rarity: 'common',
+    name: { en: 'Extended Magazine', zh: '扩容弹鼓' },
+    description: { en: 'Sub-weapon max ammo +50%.', zh: '副武器弹药上限 +50%。' },
+    visualKey: 'relic_extended_mag',
+    maxStacks: 2,
+  },
+  {
+    id: 'scrap_crane',
+    rarity: 'common',
+    name: { en: 'Scrap Crane', zh: '废料吊车' },
+    description: { en: 'Each won battle pays +15 Gold.', zh: '每场战斗胜利额外获得 15 金币。' },
+    visualKey: 'relic_scrap_crane',
+    maxStacks: 3,
+  },
+  {
+    id: 'field_toolkit',
+    rarity: 'common',
+    name: { en: 'Field Toolkit', zh: '战地工具箱' },
+    description: { en: 'Depot repairs restore +1 Hull.', zh: '修理厂维修额外修复 1 点车体。' },
+    visualKey: 'relic_field_toolkit',
+    maxStacks: 2,
   },
 
   // ---------- RARE ----------
+  {
+    id: 'autoloader',
+    rarity: 'rare',
+    name: { en: 'Autoloader', zh: '自动装填机' },
+    description: { en: 'Every kill instantly reloads your cannon.', zh: '每次击杀立即完成装填。' },
+    visualKey: 'relic_battery',
+  },
+  {
+    id: 'breacher_warhead',
+    rarity: 'rare',
+    name: { en: 'Breacher Warhead', zh: '破墙弹头' },
+    description: { en: 'Main cannon shells smash through brick without losing damage.', zh: '主炮炮弹一击粉碎砖墙并继续飞行，不损失伤害。' },
+    visualKey: 'relic_breacher',
+  },
+  {
+    id: 'pressure_chamber',
+    rarity: 'rare',
+    name: { en: 'Pressure Chamber', zh: '增压膛室' },
+    description: { en: 'Every 3rd main cannon shot deals +1 damage (pierces).', zh: '每第 3 次主炮射击伤害 +1（可贯穿）。' },
+    visualKey: 'relic_pressure_chamber',
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +1 damage.', zh: '每层伤害再 +1。' },
+  },
+  {
+    id: 'hunter_protocol',
+    rarity: 'rare',
+    name: { en: 'Hunter Protocol', zh: '猎手协议' },
+    description: { en: 'Hits on Elites and Bosses deal +1 damage.', zh: '对精英与首领的命中伤害 +1。' },
+    visualKey: 'relic_hunter',
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +1 damage.', zh: '每层伤害再 +1。' },
+  },
+  {
+    id: 'combo_feeder',
+    rarity: 'rare',
+    name: { en: 'Combo Feeder', zh: '连杀供弹' },
+    description: { en: 'Each combo step cuts reload by 5% (up to -25%).', zh: '每层连杀使装填 -5%（最多 -25%）。' },
+    visualKey: 'relic_combo_feeder',
+  },
   {
     id: 'capacitor_cell',
     rarity: 'rare',
@@ -151,14 +233,17 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Max Shield +1.', zh: '护盾上限 +1（每场战斗开始时充满）。' },
     visualKey: 'relic_capacitor',
     modifiers: { maxShieldFlat: 1 },
-  },
+
+    maxStacks: 3,  },
   {
     id: 'shield_regenerator',
     rarity: 'rare',
     name: { en: 'Aegis Dynamo', zh: '神盾发电机' },
     description: { en: 'After 8s without damage, recharge 1 Shield.', zh: '连续 8 秒未受伤时，恢复 1 层护盾。' },
     visualKey: 'relic_dynamo',
-  },
+
+    maxStacks: 3,
+    stackDesc: { en: 'Each stack shortens the delay by 2s.', zh: '每层等待时间缩短 2 秒。' },  },
   {
     id: 'shield_discharge',
     rarity: 'rare',
@@ -172,21 +257,27 @@ export const RELICS: readonly RelicDef[] = [
     name: { en: 'Cryo Capacitor', zh: '低温冻结电容' },
     description: { en: 'EMP Freeze pickups last 15s instead of 10s.', zh: '拾取电磁冻结时，冻结时间由 10 秒延长至 15 秒。' },
     visualKey: 'relic_cryo_capacitor',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +5s.', zh: '每层再延长 5 秒。' },  },
   {
     id: 'shockwave_amplifier',
     rarity: 'rare',
     name: { en: 'Shockwave Amplifier', zh: '震荡增幅器' },
     description: { en: 'Shockwave pickups deal 10 damage instead of 5.', zh: '拾取全屏震荡（炸弹）时，伤害由 5 点提升至 10 点。' },
     visualKey: 'relic_shockwave_amp',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +5 damage.', zh: '每层伤害再 +5。' },  },
   {
     id: 'aegis_extender',
     rarity: 'rare',
     name: { en: 'Aegis Extender', zh: '无敌延时线圈' },
     description: { en: 'Aegis pickups last 15s instead of 10s.', zh: '拾取无敌头盔时，无敌时间由 10 秒延长至 15 秒。' },
     visualKey: 'relic_aegis_extender',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +5s.', zh: '每层再延长 5 秒。' },  },
   {
     id: 'aux_moon_shield',
     rarity: 'rare',
@@ -208,14 +299,18 @@ export const RELICS: readonly RelicDef[] = [
     name: { en: 'Shrapnel Core', zh: '碎裂破片核心' },
     description: { en: 'Sub-weapon kills fire 2 shrapnel shots sideways.', zh: '副武器击杀时向两侧射出 2 发破片。' },
     visualKey: 'relic_penetrator',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'At max stacks shrapnel flies in all 4 directions.', zh: '满层时破片向四个方向射出。' },  },
   {
     id: 'static_sniper',
     rarity: 'rare',
     name: { en: 'Stabilized Bipod', zh: '稳态狙击架' },
     description: { en: 'After standing still 1s, your next hit deals +2 damage.', zh: '静止 1 秒后，下一次命中伤害 +2。' },
     visualKey: 'relic_bipod',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack adds +2 damage.', zh: '每层伤害再 +2。' },  },
   {
     id: 'pyro_detonator',
     rarity: 'rare',
@@ -236,21 +331,27 @@ export const RELICS: readonly RelicDef[] = [
     name: { en: 'Seismic Detonator', zh: '震荡地雷增幅器' },
     description: { en: 'Every 5th kill leaves a mine on the wreck.', zh: '每第 5 次击杀在残骸处留下一枚地雷。' },
     visualKey: 'relic_seismic',
-  },
+
+    maxStacks: 3,
+    stackDesc: { en: 'Each stack needs 1 fewer kill.', zh: '每层所需击杀数 -1。' },  },
   {
     id: 'salvage_plating',
     rarity: 'rare',
     name: { en: 'Crimson Salvage', zh: '猩红拆解核心' },
     description: { en: 'Killing an Elite repairs 1 Hull.', zh: '击杀精英时修复 1 点车体。' },
     visualKey: 'relic_crimson',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack repairs +1 more Hull.', zh: '每层额外多修复 1 点车体。' },  },
   {
     id: 'double_tap',
     rarity: 'rare',
     name: { en: 'Double-Tap Trigger', zh: '双击扳机' },
     description: { en: 'Every 4th main cannon shot fires again 0.12s later.', zh: '每第 4 次主炮射击会在 0.12 秒后再追加一轮。' },
     visualKey: 'relic_double_tap',
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'At max stacks: every 3rd shot.', zh: '满层时改为每第 3 次射击。' },  },
   {
     id: 'sabot_rounds',
     rarity: 'rare',
@@ -259,7 +360,8 @@ export const RELICS: readonly RelicDef[] = [
     visualKey: 'relic_sabot',
     mainOnly: true,
     modifiers: { bulletSpeedPct: 60, rangePct: 30 },
-  },
+
+    maxStacks: 2,  },
   {
     id: 'flag_auto_iron',
     rarity: 'rare',
@@ -281,18 +383,18 @@ export const RELICS: readonly RelicDef[] = [
     id: 'boss_heavy_breech',
     rarity: 'boss',
     name: { en: 'Siege Breech', zh: '攻城炮闩' },
-    description: { en: 'Main cannon damage +2 (pierces), but main cannon reload +40%.', zh: '主炮伤害 +2（可贯穿），但主炮装填 +40%。' },
+    description: { en: 'Main cannon damage +2 (pierces), but main cannon reload x1.3.', zh: '主炮伤害 +2（可贯穿），但主炮装填 ×1.3。' },
     visualKey: 'relic_heavy_breech',
     mainOnly: true,
-    modifiers: { bulletLifeFlat: 2, fireCooldownPct: 40 },
+    modifiers: { bulletLifeFlat: 2, reloadScalePct: 30 },
   },
   {
     id: 'boss_hyper_overclock',
     rarity: 'boss',
     name: { en: 'Chrono-Trigger Core', zh: '时序超频核心' },
-    description: { en: 'Fire cooldown -30%, but Depots can no longer repair Hull.', zh: '装填冷却 -30%，但修理厂无法再修复车体。' },
+    description: { en: 'All reloads x0.5, but Depots can no longer repair Hull.', zh: '所有武器装填 ×0.5，但修理厂无法再修复车体。' },
     visualKey: 'relic_boss_chrono',
-    modifiers: { fireCooldownPct: -30 },
+    modifiers: { reloadScalePct: -50 },
   },
   {
     id: 'boss_orbital_strike',
@@ -318,13 +420,32 @@ export const RELICS: readonly RelicDef[] = [
     modifiers: { maxSpeedPct: 50, maxHullFlat: -1 },
   },
   {
+    id: 'salvo_core',
+    rarity: 'boss',
+    name: { en: 'Salvo Core', zh: '齐射核心' },
+    description: { en: 'Each main cannon shot fires 1 extra shell, but main cannon reload x1.25.', zh: '每次主炮射击追加 1 发炮弹，但主炮装填 ×1.25。' },
+    visualKey: 'relic_salvo',
+    mainOnly: true,
+    modifiers: { reloadScalePct: 25 },
+  },
+  {
+    id: 'auto_turret',
+    rarity: 'boss',
+    name: { en: 'Sentry Turret', zh: '自动哨戒炮塔' },
+    description: { en: 'A turret shoots the nearest enemy every 1.5s, but move speed -20%.', zh: '炮塔每 1.5 秒自动射击最近的敌军，但移动速度 -20%。' },
+    visualKey: 'relic_auto_turret',
+    modifiers: { maxSpeedPct: -20 },
+  },
+  {
     id: 'aux_memory_sea',
     rarity: 'boss',
     name: { en: 'Memory of Sea Core', zh: '沧海记忆核心' },
     description: { en: 'Survive one fatal hit, then this core shatters.', zh: '抵挡一次致命伤害，随后此核心碎裂。' },
     visualKey: 'relic_aux_memory',
     grantsAux: AuxItem.MemoryOfSea,
-  },
+
+    maxStacks: 2,
+    stackDesc: { en: 'Each stack survives one more fatal hit.', zh: '每层可多抵挡一次致命伤害。' },  },
 
   // ---------- CURSED (events only) ----------
   {
@@ -339,10 +460,10 @@ export const RELICS: readonly RelicDef[] = [
     id: 'cursed_sawn_off',
     rarity: 'cursed',
     name: { en: 'Sawn-Off Barrel', zh: '【诅咒】锯短炮管' },
-    description: { en: 'Main cannon reload -35%, but main cannon range -45%.', zh: '主炮装填 -35%，但主炮射程 -45%。' },
+    description: { en: 'Main cannon reload x0.65, but main cannon range -45%.', zh: '主炮装填 ×0.65，但主炮射程 -45%。' },
     visualKey: 'relic_sawn_off',
     mainOnly: true,
-    modifiers: { fireCooldownPct: -35, rangePct: -45 },
+    modifiers: { reloadScalePct: -35, rangePct: -45 },
   },
   {
     id: 'cursed_blood_gold',
@@ -356,9 +477,9 @@ export const RELICS: readonly RelicDef[] = [
     id: 'cursed_berserk_engine',
     rarity: 'cursed',
     name: { en: 'Unstable Overcharger', zh: '【诅咒】失控过载器' },
-    description: { en: 'Fire cooldown -25%, but you can never have Shields.', zh: '装填冷却 -25%，但永远无法拥有护盾。' },
+    description: { en: 'All reloads x0.7, but you can never have Shields.', zh: '所有武器装填 ×0.7，但永远无法拥有护盾。' },
     visualKey: 'relic_berserk',
-    modifiers: { fireCooldownPct: -25 },
+    modifiers: { reloadScalePct: -30 },
   },
   {
     id: 'cursed_lead_tracks',
@@ -376,4 +497,8 @@ export const RELIC_MAP: Readonly<Record<string, RelicDef>> = Object.fromEntries(
 
 export function getRelicDef(id: string): RelicDef | undefined {
   return RELIC_MAP[id];
+}
+
+export function getRelicMaxStacks(def: RelicDef): number {
+  return def.maxStacks ?? 1;
 }

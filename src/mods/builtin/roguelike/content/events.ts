@@ -121,8 +121,8 @@ const EVENT_DEFS: readonly FieldEventDef[] = [
       },
       {
         id: 'take_mod',
-        label: { en: 'Take a prototype cannon', zh: '拿走原型主炮' },
-        hint: { en: 'Swap to a random different main cannon (keeps level).', zh: '随机换装一种不同的主炮（保留等级）。' },
+        label: { en: 'Graft prototype barrel parts', zh: '移植原型炮管零件' },
+        hint: { en: 'Lose 1 Hull, main cannon +1 level.', zh: '损失 1 点车体，主炮 +1 级。' },
       },
     ],
   },
@@ -265,8 +265,8 @@ const EVENT_DEFS: readonly FieldEventDef[] = [
     choices: [
       {
         id: 'loot_warheads',
-        label: { en: 'Grab experimental launcher', zh: '搬走实验型发射器' },
-        hint: { en: 'Swap to a random different sub-weapon with full ammo.', zh: '随机换装一种不同的副武器并补满弹药。' },
+        label: { en: 'Grab experimental warheads', zh: '搬走实验型弹头' },
+        hint: { en: 'Sub-weapon +1 level and full ammo.', zh: '副武器 +1 级并补满弹药。' },
       },
       {
         id: 'loot_fuel',

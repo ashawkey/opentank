@@ -3,7 +3,7 @@ import type { BaseModule } from './types';
 import { E, mx } from './util';
 
 // Bottom band (rows 24..29). x 16..23 / rows 25..29 is locked (spawns, Flag, apron), so modules
-// shape the flanks: x 0..15 and 24..39. Most are mirrored, a few are deliberately lopsided.
+// shape the flanks: x 0..15 and 24..39. All are mirrored so the base band matches the template.
 
 const openYard: BaseModule = {
   id: 'open_yard',
@@ -64,16 +64,4 @@ const bunkers: BaseModule = {
   },
 };
 
-const lopsided: BaseModule = {
-  id: 'lopsided',
-  build(c, x) {
-    // One heavy flank, one open flank
-    const left = x.chance(50);
-    const x0 = left ? 0 : 24;
-    c.rect(x0 + 2, 24, 12, 2, x.soft());
-    c.rect(x0 + (left ? 12 : 2), 26, 2, 3, x.mid());
-    c.rect(left ? 28 : 4, 27, 6, 2, x.cover());
-  },
-};
-
-export const BASE_MODULES: readonly BaseModule[] = [openYard, moat, grassBelt, pillarRow, bunkers, lopsided];
+export const BASE_MODULES: readonly BaseModule[] = [openYard, moat, grassBelt, pillarRow, bunkers];
