@@ -28,6 +28,7 @@ import {
   drawMapLines,
   mainGunLabel,
   mainReloadLabel,
+  moveSpeedLabel,
   mapColX,
   relicChipHtml,
   relicRowHtml,
@@ -577,6 +578,7 @@ export class RunScreens {
         <div class="rl-dossier-stat"><span>${zh ? '护盾' : 'SHIELD'}</span>${b.maxShield > 0 ? pips(b.maxShield, b.maxShield, 'shield') : '<span style="color:#6f6a5c">—</span>'}</div>
         <div class="rl-dossier-stat"><span>${zh ? '基地' : 'BASE'}</span>${pips(run.flagHp, run.flagMaxHp, 'hull')}</div>
         <div class="rl-dossier-stat"><span>${zh ? '金币' : 'GOLD'}</span><span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold}</b></span></div>
+        <div class="rl-dossier-stat"><span>${zh ? '机动' : 'SPEED'}</span><b style="color:var(--rl-jade)">${moveSpeedLabel(run, b)}</b></div>
       </div>
       <div class="rl-orange-bar"></div>
       <div class="rl-dossier-sec-title"><span>${zh ? '武器' : 'WEAPONS'}</span></div>

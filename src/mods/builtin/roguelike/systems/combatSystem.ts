@@ -76,6 +76,7 @@ function buildForPlayerTank(run: RunState, tank: TankEntity): PlayerBuildState {
 function spawnPlayerMine(engine: GameEngine, run: RunState, team: number, ownerId: number, px: number, py: number, level: number): void {
   const tx = Math.max(2, Math.min(MAP_COLS - 3, Math.round(px / TILE_SIZE)));
   const ty = Math.max(2, Math.min(MAP_ROWS - 3, Math.round(py / TILE_SIZE)));
+  if (engine.mines.some((m) => !m.dead && m.tileX === tx && m.tileY === ty)) return;
   engine.mines.push({
     id: run.nextLocalId++ + 600000,
     tileX: tx,
@@ -151,6 +152,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.shieldRegenTimerMs = 0;
     b.stillTimerMs = 0;
     b.distMovedPx = 0;
+    b.speedBurstMs = 0;
 
     // Every battle starts with at least the weapon's base ammo
     const baseAmmo = WEAPONS[b.subWeapon].ammoBase;
@@ -389,13 +391,12 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       b.distMovedPx += (pt.speed * dt) / 10000;
     }
 
-    // Sapper chassis passive: drop a free mine every 160px driven (max 3 active)
+    if ((b.speedBurstMs ?? 0) > 0) b.speedBurstMs = Math.max(0, (b.speedBurstMs ?? 0) - dt);
+
+    // Sapper chassis passive: drop a free mine every 160px driven (no limit; skips occupied tiles)
     if (b.chassisId === 'sapper' && b.distMovedPx >= 160) {
       b.distMovedPx = 0;
-      const myMines = engine.mines.filter((m) => !m.dead && m.team === pt.team).length;
-      if (myMines < 3) {
-        spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
-      }
+      spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
 
     // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage
@@ -1019,6 +1020,7 @@ export function handleRoguelikeTankKilled(
   }
 
   const b = getPlayerBuild(run, attackerTeam);
+  if (hasRelic(b, 'adrenaline_injector')) b.speedBurstMs = 3000;
   const redGold = hasRelic(b, 'bounty_ledger') ? GOLD_PER_KILL.red * 2 : GOLD_PER_KILL.red;
   const baseGold = bossMeta ? GOLD_PER_KILL.boss : eliteMeta ? GOLD_PER_KILL.elite : tank.isRed ? redGold : GOLD_PER_KILL.normal;
   spawnScrapCoin(run, tank.x + 16, tank.y + 16, baseGold, attackerTeam);

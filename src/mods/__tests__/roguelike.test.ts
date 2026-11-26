@@ -162,6 +162,41 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(avgGapMs(3)).toBeLessThan(lv3 - 30); // reload relics still matter on top of Lv3
   });
 
+  it('makes move speed a run stat: wide chassis spread, speed relics, 2x cap, and unlimited Sapper mines', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const speedOf = (id: Parameters<typeof createFreshRunState>[0]) =>
+      computeEffectiveBuildStats(run, createFreshRunState(id, 0).players['1']).maxSpeedMult;
+    expect(speedOf('sapper')).toBeCloseTo(1.35);
+    expect(speedOf('bastion')).toBeCloseTo(0.75);
+
+    const b = run.players['1'];
+    grantRelicToBuild(b, 'turbo_tracks');
+    grantRelicToBuild(b, 'boss_overdrive_engine');
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.8);
+    b.speedBurstMs = 1000;
+    grantRelicToBuild(b, 'adrenaline_injector');
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBe(2); // capped
+
+    // Sapper: no active-mine limit (one per 10 tiles driven)
+    const { engine } = bootRoguelike(2468);
+    const r = getRunState(engine);
+    const sb = r.players['1'];
+    sb.chassisId = 'sapper';
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.spawnAnimMs = 0;
+    for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
+    let placed = 0;
+    for (let i = 0; i < 6; i++) {
+      pTank.x = 64 + i * 48; // distinct tiles
+      pTank.speed = 1;
+      sb.distMovedPx = 160;
+      const before = engine.mines.filter((m) => !m.dead && m.team === pTank.team).length;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      placed += engine.mines.filter((m) => !m.dead && m.team === pTank.team).length - before;
+    }
+    expect(placed).toBe(6);
+  });
+
   it('keeps Hull & Shield scarce: only the glass-hull chassis starts with shields', () => {
     for (const c of CHASSIS_LIST) {
       if (c.baseShield > 0) {

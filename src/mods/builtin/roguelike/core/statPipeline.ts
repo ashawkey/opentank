@@ -22,6 +22,7 @@ export interface EffectiveBuildStats {
 }
 
 const BASE_MAGNET_RADIUS_PX = 96;
+export const MAX_SPEED_MULT = 2;
 
 function accumulate(acc: Required<StatModifiers>, m: StatModifiers | undefined): void {
   if (!m) return;
@@ -82,8 +83,13 @@ export function computeEffectiveBuildStats(
     if (isWater(engine.map.get0(tx, ty))) acc.fireCooldownPct -= 30;
   }
 
+  // Situational move-speed relics
+  if (build.relics['adrenaline_injector'] && (build.speedBurstMs ?? 0) > 0) acc.maxSpeedPct += 40;
+  if (build.relics['gyro_stabilizer'] && tank && tank.fireCooldownMs > 0) acc.maxSpeedPct += 30;
+
   return {
-    maxSpeedMult: Math.max(0.5, 1 + acc.maxSpeedPct / 100),
+    // Capped at 2x so very fast builds stay controllable on the 16px grid
+    maxSpeedMult: Math.max(0.5, Math.min(MAX_SPEED_MULT, 1 + acc.maxSpeedPct / 100)),
     fireCooldownMult: gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100),
     bulletLifeBonus: acc.bulletLifeFlat,
     bulletSpeedMult: Math.max(0.6, 1 + acc.bulletSpeedPct / 100),
@@ -91,6 +97,11 @@ export function computeEffectiveBuildStats(
     ammoRegenPerKill: Math.max(0, acc.ammoRegenFlat),
     magnetRadiusPx: BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
   };
+}
+
+/** Permanent move-speed change in % from chassis + relics, after the cap (excludes situational bursts) */
+export function getMoveSpeedPct(run: RunState, build: PlayerBuildState): number {
+  return Math.round((computeEffectiveBuildStats(run, build).maxSpeedMult - 1) * 100);
 }
 
 /** Main-cannon reload in ms from gun level + relics (excludes situational chassis bonuses) */

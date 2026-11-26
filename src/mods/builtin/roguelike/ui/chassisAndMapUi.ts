@@ -5,7 +5,7 @@ import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
 import { getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { CHASSIS_TANK_SPRITE_COL, getLocalizedWeaponName } from '../render/visualRegistry';
-import { getMainReloadMs } from '../core/statPipeline';
+import { getMainReloadMs, getMoveSpeedPct } from '../core/statPipeline';
 import { getPlayerBuild } from '../state';
 import type { PlayerBuildState, RelicDef, RunState } from '../types';
 import { RARITY_TONE, bmp, coin, escapeAttr, glyph, pips, sprite, weaponGlyphKey } from './pixelUi';
@@ -17,6 +17,12 @@ export function mainGunLabel(b: PlayerBuildState, lang: Lang): string {
 /** e.g. "装填 0.40s" — current main-cannon reload including relics */
 export function mainReloadLabel(run: RunState, b: PlayerBuildState, lang: Lang): string {
   return `${lang === 'zh' ? '装填' : 'RELOAD'} ${(getMainReloadMs(run, b) / 1000).toFixed(2)}s`;
+}
+
+/** e.g. "+35%" — permanent move speed from chassis + relics */
+export function moveSpeedLabel(run: RunState, b: PlayerBuildState): string {
+  const pct = getMoveSpeedPct(run, b);
+  return `${pct >= 0 ? '+' : ''}${pct}%`;
 }
 
 export function subWeaponLabel(b: PlayerBuildState, lang: Lang): string {

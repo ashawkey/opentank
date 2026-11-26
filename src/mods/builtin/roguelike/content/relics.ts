@@ -23,9 +23,16 @@ export const RELICS: readonly RelicDef[] = [
     id: 'turbo_tracks',
     rarity: 'common',
     name: { en: 'Turbo Tracks', zh: '涡轮履带' },
-    description: { en: 'Move speed +15%.', zh: '移动速度 +15%。' },
+    description: { en: 'Move speed +20%.', zh: '移动速度 +20%。' },
     visualKey: 'relic_turbo',
-    modifiers: { maxSpeedPct: 15 },
+    modifiers: { maxSpeedPct: 20 },
+  },
+  {
+    id: 'adrenaline_injector',
+    rarity: 'common',
+    name: { en: 'Adrenaline Injector', zh: '肾上腺注射器' },
+    description: { en: 'After each kill, move speed +40% for 3s.', zh: '每次击杀后 3 秒内移动速度 +40%。' },
+    visualKey: 'relic_adrenaline',
   },
   {
     id: 'autoloader',
@@ -171,6 +178,13 @@ export const RELICS: readonly RelicDef[] = [
     visualKey: 'relic_thermobaric',
   },
   {
+    id: 'gyro_stabilizer',
+    rarity: 'rare',
+    name: { en: 'Gyro Stabilizer', zh: '陀螺稳定仪' },
+    description: { en: 'While reloading, move speed +30%.', zh: '装填期间移动速度 +30%。' },
+    visualKey: 'relic_gyro',
+  },
+  {
     id: 'mine_magnetizer',
     rarity: 'rare',
     name: { en: 'Seismic Detonator', zh: '震荡地雷增幅器' },
@@ -232,6 +246,14 @@ export const RELICS: readonly RelicDef[] = [
     modifiers: { maxHullFlat: -1 },
   },
   {
+    id: 'boss_overdrive_engine',
+    rarity: 'boss',
+    name: { en: 'Overdrive Engine', zh: '超驰引擎' },
+    description: { en: 'Move speed +50%, but Max Hull -1.', zh: '移动速度 +50%，但车体上限 -1。' },
+    visualKey: 'relic_boss_overdrive',
+    modifiers: { maxSpeedPct: 50, maxHullFlat: -1 },
+  },
+  {
     id: 'aux_memory_sea',
     rarity: 'boss',
     name: { en: 'Memory of Sea Core', zh: '沧海记忆核心' },
@@ -264,6 +286,14 @@ export const RELICS: readonly RelicDef[] = [
     description: { en: 'Fire cooldown -25%, but you can never have Shields.', zh: '装填冷却 -25%，但永远无法拥有护盾。' },
     visualKey: 'relic_berserk',
     modifiers: { fireCooldownPct: -25 },
+  },
+  {
+    id: 'cursed_lead_tracks',
+    rarity: 'cursed',
+    name: { en: 'Lead-Lined Tracks', zh: '【诅咒】灌铅履带' },
+    description: { en: 'Max Hull +2, but move speed -30%.', zh: '车体上限 +2，但移动速度 -30%。' },
+    visualKey: 'relic_lead_tracks',
+    modifiers: { maxHullFlat: 2, maxSpeedPct: -30 },
   },
 ];
 

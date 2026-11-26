@@ -105,6 +105,8 @@ export interface PlayerBuildState {
   auxCores: AuxItem[];
   stillTimerMs: number;
   distMovedPx: number;
+  /** Adrenaline Injector: remaining post-kill speed burst (optional for older saves) */
+  speedBurstMs?: number;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
