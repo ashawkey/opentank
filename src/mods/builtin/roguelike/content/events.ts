@@ -1,6 +1,13 @@
-import type { FieldEventDef } from '../types';
+import type { FieldEventChoice, FieldEventDef } from '../types';
 
-export const FIELD_EVENTS: readonly FieldEventDef[] = [
+/** Generic "take neither" choice appended to every event except deliberately negative ones */
+export const LEAVE_CHOICE: FieldEventChoice = {
+  id: 'leave',
+  label: { en: 'Leave it be', zh: '都不选，离开' },
+  hint: { en: 'Take nothing and move on.', zh: '放弃本次奇遇，直接继续前进。' },
+};
+
+const EVENT_DEFS: readonly FieldEventDef[] = [
   {
     id: 'abandoned_foundry',
     title: { en: 'Abandoned Tank Foundry', zh: '废弃坦克兵工厂' },
@@ -45,6 +52,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
         id: 'sell_armor',
         label: { en: 'Trade spare armor plates', zh: '出售备用装甲板' },
         hint: { en: 'Max Hull -1, gain +90 Gold.', zh: '车体上限 -1，换取 +90 金币。' },
+        maxHullCost: 1,
       },
       {
         id: 'move_on',
@@ -61,6 +69,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
       zh: '一座无法摧毁的水晶方尖碑正散发着狂暴能量。汲取其核心能获得禁忌般的火力，但也伴随沉重诅咒。',
     },
     accentColor: '#c084fc',
+    noLeave: true,
     choices: [
       {
         id: 'embrace_curse',
@@ -71,6 +80,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
         id: 'tune_shield',
         label: { en: 'Attune shield harmonics', zh: '调谐护盾共振' },
         hint: { en: 'Lose 2 Hull, gain Shield Capacitor (+1 Max Shield).', zh: '损失 2 点车体，获得「护盾电容器」（护盾上限 +1）。' },
+        grantsShield: true,
       },
     ],
   },
@@ -171,6 +181,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
         id: 'claim_relic',
         label: { en: 'Recover the Ace Relic', zh: '回收王牌遗物' },
         hint: { en: 'Max Hull -1, gain a random Rare relic.', zh: '车体上限 -1，随机获得 1 件稀有遗物。' },
+        maxHullCost: 1,
       },
       {
         id: 'salute_repair',
@@ -239,6 +250,7 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
         id: 'splice_cannon',
         label: { en: 'Splice into Fire Control', zh: '接入战车火控系统' },
         hint: { en: 'Max Hull -1, main cannon +1 level.', zh: '车体上限 -1，主炮 +1 级。' },
+        maxHullCost: 1,
       },
     ],
   },
@@ -315,9 +327,11 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
     accentColor: '#38bdf8',
     choices: [
       {
-        id: 'take_thorn',
+        id: 'install_emitter',
         label: { en: 'Install a shield emitter', zh: '加装护盾发生器' },
-        hint: { en: 'Max Hull -1, gain Shield Capacitor (+1 Max Shield).', zh: '车体上限 -1，获得「护盾电容器」（护盾上限 +1）。' },
+        hint: { en: 'Max Hull -2, gain 1 Shield layer (max 4).', zh: '车体上限 -2，换取 1 层护盾（最多 4 层）。' },
+        maxHullCost: 2,
+        grantsShield: true,
       },
       {
         id: 'take_dynamo',
@@ -327,6 +341,10 @@ export const FIELD_EVENTS: readonly FieldEventDef[] = [
     ],
   },
 ];
+
+export const FIELD_EVENTS: readonly FieldEventDef[] = EVENT_DEFS.map((e) =>
+  e.noLeave ? e : { ...e, choices: [...e.choices, LEAVE_CHOICE] }
+);
 
 export const FIELD_EVENT_MAP: Readonly<Record<string, FieldEventDef>> = Object.fromEntries(
   FIELD_EVENTS.map((e) => [e.id, e])

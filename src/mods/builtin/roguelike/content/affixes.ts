@@ -45,6 +45,12 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     shortTag: { en: 'SPLIT', zh: '裂变' },
     color: '#f472b6',
   },
+  aegis: {
+    id: 'aegis',
+    name: { en: 'Aegis', zh: '护盾' },
+    shortTag: { en: 'AEGIS', zh: '护盾' },
+    color: '#7dd3fc',
+  },
 };
 
 export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
@@ -54,6 +60,7 @@ export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
   'sapper',
   'commander',
   'splitter',
+  'aegis',
 ];
 
 export interface BossSpec {

@@ -11,9 +11,6 @@ import {
   COIN_PALETTE,
   COIN_ROWS,
   GOLD,
-  SHIELD_PIP_EMPTY,
-  SHIELD_PIP_PALETTE,
-  SHIELD_PIP_ROWS,
   dither,
   gauge,
   label,
@@ -22,8 +19,11 @@ import {
 } from './pixelDraw';
 import type { PlayerBuildState, RunState } from '../types';
 
-/** Native Text.png armor capsules exactly like vanilla: 16 = full (2 Hull), 17 = half (1 Hull); missing Hull dimmed. */
-function drawHullAndShield(ctx: CanvasRenderingContext2D, renderer: Renderer, b: PlayerBuildState, x: number, y: number, blink: boolean): number {
+/**
+ * Native Text.png armor capsules exactly like vanilla: 16 = full (2 Hull), 17 = half (1 Hull); missing Hull dimmed.
+ * Shields are read from the blue rings around the tank, not from the HUD.
+ */
+function drawHull(ctx: CanvasRenderingContext2D, renderer: Renderer, b: PlayerBuildState, x: number, y: number, blink: boolean): number {
   const hull = Math.max(0, b.hull);
   const caps = Math.ceil(b.maxHull / 2);
   for (let i = 0; i < caps; i++) {
@@ -43,12 +43,7 @@ function drawHullAndShield(ctx: CanvasRenderingContext2D, renderer: Renderer, b:
       ctx.restore();
     }
   }
-  let sx = x + caps * 12 + (b.maxShield > 0 ? 2 : 0);
-  for (let i = 0; i < b.maxShield; i++) {
-    pattern(ctx, SHIELD_PIP_ROWS, i < b.shield ? SHIELD_PIP_PALETTE : SHIELD_PIP_EMPTY, sx, y + 8);
-    sx += 6;
-  }
-  return sx;
+  return x + caps * 12;
 }
 
 /** Bottom-corner player deck mirroring the vanilla HUD rows (y 418 / 446). */
@@ -60,9 +55,9 @@ function renderPlayerDeck(engine: GameEngine, ctx: CanvasRenderingContext2D, ren
   ctx.save();
   ctx.globalAlpha = alive ? 1 : 0.4;
 
-  // Row 1: heart + hull capsules + shield pips, then sub-weapon icon + ammo (Text.png digits)
+  // Row 1: heart + hull capsules, then sub-weapon icon + ammo (Text.png digits)
   renderer.drawTextIcon(10, baseX, 418);
-  const afterBars = drawHullAndShield(ctx, renderer, b, baseX + 24, 418, blink);
+  const afterBars = drawHull(ctx, renderer, b, baseX + 24, 418, blink);
 
   if (b.subWeapon >= WeaponType.Rapid && b.subWeapon <= WeaponType.Mine) {
     const ammoW = String(b.specialAmmo).length * 12;

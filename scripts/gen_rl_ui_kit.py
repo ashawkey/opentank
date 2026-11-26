@@ -4,11 +4,12 @@ Outputs into public/assets/sprites/rl/ (all consumed by ui/styles.ts):
   frame_<tone>.png      thick 9-slice panel border (StageScore bevel, 16px slice)
   card_<tone>.png       thin 9-slice card border (8px slice)
   well_<tone>.png       icon-well / map-node border (5px slice)
-  btn[_hot|_gold|_off].png   pixel button 9-slice (4px slice)
+  btn[_hot|_gold|_off|_red].png   pixel button 9-slice (4px slice)
   pip_s_<kind>.png      5x9 hull / shield / empty capsules
   dither.png            2x2 black checker (50% darken)
   coin.png              8x8 gold coin
   bar.png               native orange-yellow divider (cropped from StageScore.png)
+  arrow_down.png        7x4 select arrow (main menu screens, src/style.css)
 """
 import colorsys
 import math
@@ -116,6 +117,7 @@ save(button((52, 48, 39, 255), (30, 28, 22, 255)), 'btn.png')
 save(button((96, 87, 60, 255), (60, 55, 40, 255), TONES['hot']), 'btn_hot.png')
 save(button((242, 188, 62, 255), (227, 176, 57, 255)), 'btn_gold.png')
 save(button((40, 40, 40, 255), (24, 24, 24, 255), TONES['silver']), 'btn_off.png')
+save(button((92, 30, 30, 255), (62, 20, 20, 255), TONES['red']), 'btn_red.png')
 
 # Dither (50% black checker)
 d = Image.new('RGBA', (2, 2), (0, 0, 0, 0))
@@ -173,3 +175,12 @@ for y, row in enumerate(CHECK):
         elif ch == 'G':
             chk.putpixel((x, y), (163, 230, 53, 255))
 save(chk, 'pip_check.png')
+
+# 7x4 gold drop-down arrow for <select> controls in the main menu screens (src/style.css)
+ARROW = ['XXXXXXX', '.XXXXX.', '..XXX..', '...X...']
+arrow = Image.new('RGBA', (7, 4), (0, 0, 0, 0))
+for y, row in enumerate(ARROW):
+    for x, ch in enumerate(row):
+        if ch == 'X':
+            arrow.putpixel((x, y), (242, 188, 62, 255))
+save(arrow, 'arrow_down.png')

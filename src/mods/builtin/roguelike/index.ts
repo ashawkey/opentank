@@ -20,6 +20,7 @@ import {
   BOSS_MAX_DAMAGE_PER_HIT,
   SHIELD_ABSORB_INVULN_MS,
   SHIELD_BREAK_INVULN_MS,
+  absorbEnemyShieldHit,
   handleAfterBulletSpawn,
   handleBulletHitWall,
   handleBulletKill,
@@ -29,7 +30,7 @@ import {
   runHunterAiControl,
   updateRoguelikeTick,
 } from './systems/combatSystem';
-import { handleRoguelikeCookiePickup, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
+import { HEART_DROP_PCT, HEART_DROP_RELIC_PCT, handleRoguelikeCookiePickup, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { ROGUELIKE_MOD_ID } from './types';
 import { RunScreens } from './ui/runScreens';
@@ -321,6 +322,12 @@ export const ironProtocolMod: ModPlugin = {
         return;
       }
 
+      // Enemy shield layers (Aegis elites, some bosses) absorb whole hits from any source
+      if (absorbEnemyShieldHit(engine, run, ctx.tank)) {
+        ctx.cancel = true;
+        return;
+      }
+
       // Enemy taking damage from a Player
       if (ctx.attackerTeam === 1 || ctx.attackerTeam === 2) {
         const b = getPlayerBuild(run, ctx.attackerTeam);
@@ -423,11 +430,12 @@ export const ironProtocolMod: ModPlugin = {
       }
     });
 
-    // 20. Battlefield drops: gold, ammo and short tactical tools (never Hull)
+    // 20. Battlefield drops: gold, ammo, tactical tools and a rare yellow Heart (+1 Hull)
     api.on('beforeEnemyDrop', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      ctx.cookieType = rollRoguelikeDrop(engine.rng);
+      const heartPct = anyPlayerHasRelic(engine, run, 'medic_beacon') ? HEART_DROP_RELIC_PCT : HEART_DROP_PCT;
+      ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct);
       ctx.lifeMs = 15000;
     });
 

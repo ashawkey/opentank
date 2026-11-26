@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   BattleManager,
-  MT_BATTLE_ID,
   OFFICIAL_BATTLE_ID,
   RANDOM_BATTLE_ID,
+  ROGUELIKE_BATTLE_ID,
   createBattleProvider,
   detectHasSplashRecord,
 } from '../battleManager';
-import { parseStageDat } from '../stageLoader';
+import { STAGE_RECORD_SIZE, parseStageDat } from '../stageLoader';
 import { FIXED_TICK_MS } from '../constants';
 import { GameEngine } from '../../engine/gameEngine';
 import { DelphiRng } from '../../engine/rng';
@@ -20,28 +20,29 @@ function readAssetBuffer(relPath: string): ArrayBuffer {
   return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 }
 
-describe('BattleManager & Extensible Battle System', () => {
-  it('registers Official (51 playable), MT Map Pack (5 playable), and Endless Random battles', () => {
-    const bm = new BattleManager();
-    const officialStages = parseStageDat(readAssetBuffer('Stage.dat'));
-    const mtStages = parseStageDat(readAssetBuffer('MT_Stage.dat'));
+/** 5-record MapEditor-style pack (no Splash record) cut from Stage.dat records 1..5, allowed on every difficulty */
+function makeCustomPackBuffer(): ArrayBuffer {
+  const src = new Uint8Array(readAssetBuffer('Stage.dat'));
+  const out = src.slice(STAGE_RECORD_SIZE, STAGE_RECORD_SIZE * 6);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < 5; i++) view.setUint16(i * STAGE_RECORD_SIZE + 0x00d2, 0, true); // difficultyExcludeMask
+  return out.buffer;
+}
 
-    bm.setBattleStages(OFFICIAL_BATTLE_ID, officialStages);
-    bm.setBattleStages(MT_BATTLE_ID, mtStages);
+describe('BattleManager & Extensible Battle System', () => {
+  it('registers only the Official (51 playable), Endless Random and Iron Protocol built-in battles', () => {
+    const bm = new BattleManager();
+    bm.setBattleStages(OFFICIAL_BATTLE_ID, parseStageDat(readAssetBuffer('Stage.dat')));
+
+    expect(bm.getAllBattles().map((b) => b.id).sort()).toEqual([OFFICIAL_BATTLE_ID, RANDOM_BATTLE_ID, ROGUELIKE_BATTLE_ID].sort());
 
     const official = bm.getBattle(OFFICIAL_BATTLE_ID)!;
     expect(official.hasSplashRecord).toBe(true);
     expect(official.stageCount).toBe(51);
     expect(createBattleProvider(official).getPlayableStages().length).toBe(51);
 
-    const mt = bm.getBattle(MT_BATTLE_ID)!;
-    expect(detectHasSplashRecord(mtStages)).toBe(false);
-    expect(mt.hasSplashRecord).toBe(false);
-    expect(mt.stageCount).toBe(5);
-    const mtPlayable = createBattleProvider(mt).getPlayableStages();
-    expect(mtPlayable.length).toBe(5);
-    expect(mtPlayable[0].recordIndex).toBe(0);
-    expect(mtPlayable[0].stage.caption).toContain('Nusty Obstacles');
+    const packStages = parseStageDat(makeCustomPackBuffer());
+    expect(detectHasSplashRecord(packStages)).toBe(false);
 
     const rnd = bm.getBattle(RANDOM_BATTLE_ID)!;
     const rndProvider = createBattleProvider(rnd);
@@ -53,8 +54,7 @@ describe('BattleManager & Extensible Battle System', () => {
 
   it('imports, persists, reloads, and deletes custom .dat battles without touching built-ins', () => {
     const bm = new BattleManager();
-    const mtBuf = readAssetBuffer('MT_Stage.dat');
-    const custom = bm.importCustomBattle('My MapEditor Pack', mtBuf, 'Custom 5-level pack');
+    const custom = bm.importCustomBattle('My MapEditor Pack', makeCustomPackBuffer(), 'Custom 5-level pack');
 
     expect(custom.source).toBe('custom');
     expect(custom.name).toBe('My MapEditor Pack');
@@ -74,24 +74,23 @@ describe('BattleManager & Extensible Battle System', () => {
 
     // Built-in battles cannot be deleted; custom battles can
     expect(bm2.deleteCustomBattle(OFFICIAL_BATTLE_ID)).toBe(false);
-    expect(bm2.deleteCustomBattle(MT_BATTLE_ID)).toBe(false);
+    expect(bm2.deleteCustomBattle(RANDOM_BATTLE_ID)).toBe(false);
     expect(bm2.deleteCustomBattle(custom.id)).toBe(true);
     expect(bm2.getBattle(custom.id)).toBeUndefined();
   });
 
   it('unlocks levels one-by-one in game and persists battleId + unlockedStages in SaveSlotData', () => {
     const bm = new BattleManager();
-    const mtStages = parseStageDat(readAssetBuffer('MT_Stage.dat'));
-    bm.setBattleStages(MT_BATTLE_ID, mtStages);
-    const mtBattle = bm.getBattle(MT_BATTLE_ID)!;
+    const packBattle = bm.importCustomBattle('Custom Pack', makeCustomPackBuffer());
+    const packId = packBattle.id;
 
-    const engine = new GameEngine(mtBattle.stages, {}, 77);
-    engine.setBattle(mtBattle);
-    engine.options.difficulty = 3; // Hard: all 5 MT maps allowed
+    const engine = new GameEngine(packBattle.stages, {}, 77);
+    engine.setBattle(packBattle);
+    engine.options.difficulty = 3; // exclude masks cleared: all 5 maps allowed
     engine.startNewGame(false, 0);
 
     // Only the first playable stage (rec 0) is unlocked initially
-    expect(engine.battleId).toBe(MT_BATTLE_ID);
+    expect(engine.battleId).toBe(packId);
     expect(engine.stageIndex).toBe(0);
     expect(engine.isStageUnlocked(0)).toBe(true);
     expect(engine.isStageUnlocked(1)).toBe(false);
@@ -121,14 +120,14 @@ describe('BattleManager & Extensible Battle System', () => {
     expect(engine.isStageUnlocked(2)).toBe(false);
 
     // Export save slot and restore into a fresh engine
-    const slot = engine.exportSaveSlot('MT Map Pack');
-    expect(slot.battleId).toBe(MT_BATTLE_ID);
+    const slot = engine.exportSaveSlot('Custom Pack');
+    expect(slot.battleId).toBe(packId);
     expect(slot.unlockedStages).toEqual([0, 1]);
 
     const engine2 = new GameEngine([], {}, 88);
-    engine2.setBattle(mtBattle);
+    engine2.setBattle(packBattle);
     engine2.loadSaveSlot(slot);
-    expect(engine2.battleId).toBe(MT_BATTLE_ID);
+    expect(engine2.battleId).toBe(packId);
     expect(engine2.stageIndex).toBe(1);
     expect(engine2.stageNumber).toBe(2);
     expect(engine2.isStageUnlocked(0)).toBe(true);

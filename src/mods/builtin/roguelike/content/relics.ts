@@ -135,6 +135,13 @@ export const RELICS: readonly RelicDef[] = [
     visualKey: 'relic_aux_antiskid',
     grantsAux: AuxItem.AntiSkid,
   },
+  {
+    id: 'medic_beacon',
+    rarity: 'common',
+    name: { en: 'Medic Beacon', zh: '战地医疗信标' },
+    description: { en: 'Enemy Heart drop chance 5% → 10%.', zh: '敌军掉落黄心（+1 车体）的概率由 5% 提升至 10%。' },
+    visualKey: 'relic_medic_beacon',
+  },
 
   // ---------- RARE ----------
   {
@@ -163,15 +170,22 @@ export const RELICS: readonly RelicDef[] = [
     id: 'cryo_capacitor',
     rarity: 'rare',
     name: { en: 'Cryo Capacitor', zh: '低温冻结电容' },
-    description: { en: 'EMP Freeze pickups last 10s instead of 5s.', zh: '拾取电磁冻结时，冻结时间由 5 秒延长至 10 秒。' },
+    description: { en: 'EMP Freeze pickups last 15s instead of 10s.', zh: '拾取电磁冻结时，冻结时间由 10 秒延长至 15 秒。' },
     visualKey: 'relic_cryo_capacitor',
   },
   {
     id: 'shockwave_amplifier',
     rarity: 'rare',
     name: { en: 'Shockwave Amplifier', zh: '震荡增幅器' },
-    description: { en: 'Shockwave pickups deal 6 damage instead of 3.', zh: '拾取全屏震荡（炸弹）时，伤害由 3 点提升至 6 点。' },
+    description: { en: 'Shockwave pickups deal 10 damage instead of 5.', zh: '拾取全屏震荡（炸弹）时，伤害由 5 点提升至 10 点。' },
     visualKey: 'relic_shockwave_amp',
+  },
+  {
+    id: 'aegis_extender',
+    rarity: 'rare',
+    name: { en: 'Aegis Extender', zh: '无敌延时线圈' },
+    description: { en: 'Aegis pickups last 15s instead of 10s.', zh: '拾取无敌头盔时，无敌时间由 10 秒延长至 15 秒。' },
+    visualKey: 'relic_aegis_extender',
   },
   {
     id: 'aux_moon_shield',

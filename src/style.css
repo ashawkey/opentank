@@ -1,18 +1,23 @@
-/* In-Game Visual Language — Unified Translucent Grey UI aligned with Title Menu */
+/* =========================================================
+   Retro pixel UI — shares the Iron Protocol kit (public/assets/sprites/rl, scripts/gen_rl_ui_kit.py)
+   - Every screen is laid out on the native 640x480 grid and scaled as a whole by `--ui-zoom`
+     (set from main.ts), so frames, fonts and sprites share one pixel scale with the canvas.
+   - Frames / cards / buttons are 9-slice PNGs sampled from the StageScore.png bevel palette.
+   - Darkening uses the native 2x2 checker dither instead of blur / translucent gradients.
+   ========================================================= */
 :root {
-  --gold-bright: #ffe65c;
-  --gold-mid: #e0ad38;
-  --gold-soft: rgba(255, 230, 92, 0.22);
-  --panel-bg: rgba(34, 38, 46, 0.78);
-  --panel-surface: rgba(18, 21, 28, 0.46);
-  --panel-surface-strong: rgba(18, 21, 28, 0.65);
-  --panel-hairline: rgba(255, 255, 255, 0.12);
-  --text-main: #f4f1e6;
-  --text-dim: #c4c9d4;
-  --danger-bg: rgba(185, 45, 45, 0.72);
-  --danger-hover: rgba(215, 55, 55, 0.88);
-  --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --ui-zoom: 1;
+  --text-main: #f3e7c0;
+  --text-dim: #b3a57a;
+  --gold: #f2bc3e;
+  --gold-bright: #fef08a;
+  --jade: #b7f07c;
+  --blue: #7dd3fc;
+  --red: #fca5a5;
+  --line: #6c5e3b;
+  --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
   --font-mono: "Cascadia Mono", Consolas, "SFMono-Regular", monospace;
+  --kit: url('/assets/sprites/rl/dither.png');
 }
 
 * {
@@ -28,8 +33,7 @@ html, body {
   background: #000;
   color: var(--text-main);
   font-family: var(--font-ui);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: none;
   overflow: hidden;
 }
 
@@ -38,11 +42,6 @@ input,
 select,
 textarea {
   font-family: inherit;
-}
-
-select option {
-  background: #252932;
-  color: var(--text-main);
 }
 
 #app {
@@ -56,7 +55,7 @@ select option {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #050608;
+  background: #000;
 }
 
 .canvas-frame {
@@ -71,7 +70,6 @@ select option {
   aspect-ratio: 4 / 3;
   background: #000;
   overflow: hidden;
-  box-shadow: 0 0 40px rgba(0, 0, 0, 0.95);
 }
 
 .canvas-frame:fullscreen {
@@ -90,420 +88,546 @@ select option {
   display: block;
 }
 
-/* =========================================================
-   Start Menu Overlay — Positioned in Title.jpg center band
-   (Leaves "决战坦克" logo at top & P1/P2 keycaps at bottom fully visible)
-   ========================================================= */
-.title-menu-overlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 13.5%;
-  pointer-events: none;
-  z-index: 20;
-}
-
-.title-menu-overlay.hidden {
-  display: none;
-}
-
-.title-menu-list {
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  min-width: 240px;
-  padding: 8px 18px;
-  background: radial-gradient(ellipse at center, rgba(24, 28, 36, 0.72) 0%, rgba(24, 28, 36, 0.38) 75%, transparent 100%);
-  border-radius: 10px;
-}
-
-.title-menu-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 220px;
-  padding: 3px 16px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  color: #f4e6b8;
-  font-size: clamp(14px, 2.35vh, 20px);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-shadow:
-    1px 1px 0 rgba(0, 0, 0, 0.92),
-    -1px -1px 0 rgba(0, 0, 0, 0.92),
-    1px -1px 0 rgba(0, 0, 0, 0.92),
-    -1px 1px 0 rgba(0, 0, 0, 0.92),
-    0 2px 4px rgba(0, 0, 0, 0.85);
-  cursor: pointer;
-  transition: transform 0.08s ease, color 0.08s ease;
-}
-
-.title-menu-item.hidden {
-  display: none;
-}
-
-.title-menu-item .cursor {
-  position: absolute;
-  left: 6px;
-  font-size: 0.72em;
-  color: var(--gold-bright);
-  opacity: 0;
-  transition: opacity 0.08s ease;
-}
-
-.title-menu-item .meta {
-  font-size: 0.62em;
-  font-weight: 600;
-  color: #cbd5e1;
-  letter-spacing: 0;
-}
-
-.title-menu-item:hover,
-.title-menu-item.focused {
-  color: var(--gold-bright);
-  background: linear-gradient(90deg, transparent 0%, rgba(217, 160, 33, 0.28) 20%, rgba(217, 160, 33, 0.28) 80%, transparent 100%);
-  border-top-color: rgba(255, 230, 92, 0.45);
-  border-bottom-color: rgba(255, 230, 92, 0.45);
-  transform: scale(1.03);
-}
-
-.title-menu-item:hover .cursor,
-.title-menu-item.focused .cursor {
-  opacity: 1;
-}
-
-/* =========================================================
-   Translucent Grey Dialog Frame (Aligned with Title Menu)
-   No outline, half-transparent grey surface with soft blur
-   ========================================================= */
-.dialog-backdrop {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.34);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 40;
-  padding: 16px;
-}
-
-.dialog-backdrop.hidden {
-  display: none;
-}
-
-.game-panel {
-  background: var(--panel-bg);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border: none;
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-  display: flex;
-  flex-direction: column;
-  max-height: 92%;
-  max-width: 94%;
-  overflow: hidden;
-}
-
-.game-panel-header {
-  padding: 12px 16px 10px;
-  text-align: center;
-  background: rgba(255, 255, 255, 0.03);
-}
-
-.game-panel-header h2 {
-  margin: 0;
-  font-size: clamp(16px, 2.4vh, 20px);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--gold-bright);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-}
-
-.modal-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  text-align: left;
-  padding: 11px 16px;
-}
-
-.head-sub {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-dim);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
-  margin-left: 6px;
-}
-
-.game-close-btn {
-  background: transparent;
-  border: none;
-  border-radius: 5px;
-  color: var(--text-dim);
-  font-size: 20px;
-  line-height: 1;
-  padding: 2px 7px;
-  cursor: pointer;
-  transition: color 0.12s ease, background 0.12s ease;
-}
-
-.game-close-btn:hover {
-  color: var(--gold-bright);
-  background: rgba(255, 255, 255, 0.1);
-}
-
-/* Subtle Translucent Hairline Divider */
-.game-divider {
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.16) 12%,
-    rgba(255, 255, 255, 0.16) 88%,
-    transparent 100%
-  );
-  flex-shrink: 0;
-}
-
-.game-panel-body {
-  padding: 14px 16px;
-  overflow-y: auto;
-  flex: 1;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
-}
-
-.game-panel-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  background: rgba(0, 0, 0, 0.14);
+.hidden {
+  display: none !important;
 }
 
 .spacer {
   flex: 1;
 }
 
-/* Pause Menu — Aligned with Title Menu */
-.pause-panel {
-  width: 272px;
+/* ---------- Shared pixel text ---------- */
+.game-panel,
+.title-menu-list,
+.online-hud-pill,
+.online-banner {
+  font-size: 11px;
+  line-height: 1.45;
+  text-shadow: 1px 1px 0 #000;
+  image-rendering: pixelated;
 }
 
-.pause-stage-info {
-  margin-top: 4px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-dim);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+.game-panel *,
+.game-panel *::before,
+.game-panel *::after {
+  box-sizing: border-box;
 }
 
-.pause-menu-list {
+/* ---------- Scrollbars ---------- */
+.game-panel ::-webkit-scrollbar { width: 6px; height: 6px; }
+.game-panel ::-webkit-scrollbar-track { background: #14120e; }
+.game-panel ::-webkit-scrollbar-thumb { background: #9a7827; border: 1px solid #382b0e; }
+
+/* =========================================================
+   Title Screen menu — gold-framed dither box in Title.jpg's center band
+   (keeps the 决战坦克 logo and the P1/P2 keycaps visible)
+   ========================================================= */
+.title-menu-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 20;
+}
+
+.title-menu-list {
+  zoom: var(--ui-zoom);
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
-  padding: 10px 14px 12px;
-  gap: 3px;
+  align-items: stretch;
+  min-width: 176px;
+  margin-top: 162px;
+  padding: 6px 4px;
+  border: 6px solid transparent;
+  border-image: url('/assets/sprites/rl/frame_gold.png') 16 / 16px repeat;
+  background: var(--kit) repeat, rgba(20, 18, 14, 0.45);
+  background-clip: padding-box;
 }
 
+.title-menu-item,
 .pause-menu-item {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 16px;
+  gap: 4px;
+  height: 17px;
+  padding: 0 20px;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  color: #f4e6b8;
-  font-size: clamp(14px, 2.25vh, 18px);
-  font-weight: 700;
+  border: none;
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 800;
   letter-spacing: 0.06em;
-  text-shadow:
-    1px 1px 0 rgba(0, 0, 0, 0.9),
-    -1px -1px 0 rgba(0, 0, 0, 0.9),
-    1px -1px 0 rgba(0, 0, 0, 0.9),
-    -1px 1px 0 rgba(0, 0, 0, 0.9),
-    0 2px 4px rgba(0, 0, 0, 0.8);
+  text-shadow: 1px 1px 0 #000, -1px 0 0 #000, 0 -1px 0 #000, 1px 0 0 #000;
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.08s ease, color 0.08s ease;
 }
 
+/* Cursor: the native P1 tank sprite (Tank.png col 0, facing right) */
+.title-menu-item .cursor,
 .pause-menu-item .cursor {
   position: absolute;
-  left: 10px;
-  font-size: 0.72em;
-  color: var(--gold-bright);
-  opacity: 0;
-  transition: opacity 0.08s ease;
+  left: 2px;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  font-size: 0;
+  background: url('/assets/sprites/Tank.png') 0 -16px / 448px 128px no-repeat;
+  image-rendering: pixelated;
+  visibility: hidden;
 }
 
+.title-menu-item .meta {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--text-dim);
+}
+
+.title-menu-item:hover,
+.title-menu-item.focused,
 .pause-menu-item:hover,
 .pause-menu-item.focused {
   color: var(--gold-bright);
-  background: linear-gradient(90deg, transparent 0%, rgba(217, 160, 33, 0.28) 20%, rgba(217, 160, 33, 0.28) 80%, transparent 100%);
-  border-top-color: rgba(255, 230, 92, 0.45);
-  border-bottom-color: rgba(255, 230, 92, 0.45);
-  transform: scale(1.02);
+  background: var(--kit) repeat, #6b5420;
+  box-shadow: inset 0 1px 0 #e3b039, inset 0 -1px 0 #9a7827;
 }
 
+.title-menu-item:hover .cursor,
+.title-menu-item.focused .cursor,
 .pause-menu-item:hover .cursor,
 .pause-menu-item.focused .cursor {
-  opacity: 1;
+  visibility: visible;
 }
 
-/* Modal Panel Sizing */
-.modal-panel {
-  width: 500px;
-}
-
-.modal-panel-wide {
-  width: 580px;
-}
-
-/* Game Buttons (Clean Translucent Style) */
-.game-btn {
-  background: rgba(255, 255, 255, 0.12);
+/* =========================================================
+   Frames (9-slice StageScore bevel)
+   ========================================================= */
+.game-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   color: var(--text-main);
-  border: none;
-  border-radius: 5px;
-  padding: 6px 14px;
-  font-size: 12.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  border: 6px solid transparent;
+  border-image: url('/assets/sprites/rl/frame_gold.png') 16 / 16px repeat;
+  background: var(--kit) repeat, #2a2720;
+  background-clip: padding-box;
+  padding: 8px;
 }
 
-.game-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.22);
-  color: var(--gold-bright);
-}
-
-.game-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.game-btn-gold {
-  background: rgba(235, 185, 58, 0.88);
-  color: #191304;
-  font-weight: 700;
+.game-panel-header h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
   text-shadow: none;
+  background: linear-gradient(180deg, #fffbe0 0%, #fde047 45%, #f2bc3e 55%, #b4781a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(2px 2px 0 #000);
 }
 
-.game-btn-gold:hover:not(:disabled) {
-  background: #f5cd58;
-  color: #0e0a02;
+.head-sub {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  -webkit-text-fill-color: var(--text-dim);
+  color: var(--text-dim);
 }
 
-.game-btn-danger {
-  background: var(--danger-bg);
-  color: #fee2e2;
+/* Native orange divider bar */
+.game-divider {
+  height: 6px;
+  flex-shrink: 0;
+  margin: 4px 0;
+  background: url('/assets/sprites/rl/bar.png') center / 100% 6px no-repeat;
 }
 
-.game-btn-danger:hover:not(:disabled) {
-  background: var(--danger-hover);
-  color: #fff;
+/* =========================================================
+   Full-screen menu screens (Settings, Save/Load, New Battle, Battles, Help, Online, Mods)
+   ========================================================= */
+.dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+  background: #000;
+}
+
+.dialog-backdrop > .modal-panel {
+  zoom: var(--ui-zoom);
+  flex: none;
+  width: 640px;
+  height: 480px;
+  padding: 0;
+  border: none;
+  background: #000 center / cover no-repeat;
+}
+
+/* Native-style darkening of the photo backdrop: 50% checker dither + edge vignette */
+.dialog-backdrop > .modal-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    var(--kit) repeat,
+    linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0.1) 22%, rgba(0, 0, 0, 0.1) 78%, rgba(0, 0, 0, 0.7) 100%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.dialog-backdrop > .modal-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+#modal-options > .modal-panel { background-image: url('/assets/map/SI01.jpg'); }
+#modal-saveload > .modal-panel { background-image: url('/assets/map/SI02.jpg'); }
+#modal-new-game > .modal-panel { background-image: url('/assets/map/SI07.jpg'); }
+#modal-stage > .modal-panel { background-image: url('/assets/map/SI06.jpg'); }
+#modal-help > .modal-panel { background-image: url('/assets/map/SI05.jpg'); }
+#modal-online > .modal-panel { background-image: url('/assets/map/SI08.jpg'); }
+#modal-mods > .modal-panel { background-image: url('/assets/map/SI09.jpg'); }
+
+.modal-panel > .game-divider {
+  display: none;
+}
+
+/* Hero header */
+.modal-head-row {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 40px 4px;
+  text-align: center;
+}
+
+.game-close-btn {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  width: 24px;
+  height: 22px;
+  padding: 0 0 2px;
+  border: 3px solid transparent;
+  border-image: url('/assets/sprites/rl/btn.png') 4 fill / 4px repeat;
+  background: none;
+  color: var(--text-main);
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 1px 1px 0 #000;
+  cursor: pointer;
+}
+
+.game-close-btn:hover {
+  border-image-source: url('/assets/sprites/rl/btn_hot.png');
+  color: var(--gold-bright);
 }
 
 /* Tabs */
 .game-tabs {
+  flex-shrink: 0;
   display: flex;
-  gap: 4px;
-  padding: 4px 16px 0;
-  background: rgba(0, 0, 0, 0.12);
-  border-bottom: 1px solid var(--panel-hairline);
+  justify-content: center;
+  gap: 3px;
+  padding: 0 10px 4px;
 }
 
+/* Main body = gold framed dither panel */
+.modal-panel > .game-panel-body {
+  flex: 1;
+  min-height: 0;
+  margin: 0 10px 8px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 6px solid transparent;
+  border-image: url('/assets/sprites/rl/frame_gold.png') 16 / 16px repeat;
+  background: var(--kit) repeat, rgba(32, 29, 23, 0.94);
+  background-clip: padding-box;
+}
+
+/* Bottom console bar */
+.modal-panel > .game-panel-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 8px;
+  background: var(--kit) repeat, #1c1a15;
+  border-top: 2px solid #382b0e;
+  box-shadow: inset 0 1px 0 #e3b039, inset 0 2px 0 #9a7827;
+}
+
+.game-panel-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* =========================================================
+   Buttons & tabs (3px pixel bevel)
+   ========================================================= */
+.game-btn,
 .game-tab {
-  background: transparent;
-  color: var(--text-dim);
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 5px 5px 0 0;
-  padding: 7px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  transition: color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
-}
-
-.game-tab:hover {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border: 3px solid transparent;
+  border-image: url('/assets/sprites/rl/btn.png') 4 fill / 4px repeat;
+  background: none;
   color: var(--text-main);
-  background: rgba(255, 255, 255, 0.06);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-shadow: 1px 1px 0 #000;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
-.game-tab.active {
-  background: rgba(255, 230, 92, 0.14);
+.game-btn:hover:not(:disabled),
+.game-tab:hover {
+  border-image-source: url('/assets/sprites/rl/btn_hot.png');
   color: var(--gold-bright);
-  border-bottom-color: var(--gold-bright);
 }
 
+.game-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.game-btn:disabled {
+  border-image-source: url('/assets/sprites/rl/btn_off.png');
+  color: #6f6a5c;
+  cursor: not-allowed;
+}
+
+.game-btn-gold,
+.game-tab.active {
+  border-image-source: url('/assets/sprites/rl/btn_gold.png');
+  color: #2a1a02;
+  text-shadow: 1px 1px 0 rgba(255, 250, 210, 0.6);
+}
+
+.game-btn-gold:hover:not(:disabled),
+.game-tab.active:hover {
+  border-image-source: url('/assets/sprites/rl/btn_gold.png');
+  color: #000;
+  filter: brightness(1.12);
+}
+
+.game-btn-danger {
+  border-image-source: url('/assets/sprites/rl/btn_red.png');
+  color: #fee2e2;
+}
+
+.game-btn-danger:hover:not(:disabled) {
+  border-image-source: url('/assets/sprites/rl/btn_red.png');
+  color: #fff;
+  filter: brightness(1.2);
+}
+
+/* =========================================================
+   Form controls (sunken pixel wells)
+   ========================================================= */
+.game-panel input[type="text"],
+.game-panel input[type="number"],
+.game-panel select,
+.game-panel textarea {
+  height: 20px;
+  padding: 0 6px;
+  background: #0c0b09;
+  color: var(--text-main);
+  border: 2px solid;
+  border-color: #382b0e #e3b039 #e3b039 #382b0e;
+  border-radius: 0;
+  outline: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  text-shadow: 1px 1px 0 #000;
+}
+
+.game-panel select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 18px;
+  background: url('/assets/sprites/rl/arrow_down.png') right 5px center no-repeat, #0c0b09;
+  cursor: pointer;
+}
+
+.game-panel select option {
+  background: #1c1a15;
+  color: var(--text-main);
+}
+
+.game-panel input[type="text"]:focus,
+.game-panel select:focus,
+.game-panel textarea:focus,
+.game-panel select:hover {
+  border-color: #6b5420 #fef08a #fef08a #6b5420;
+}
+
+.game-panel select:disabled,
+.game-panel input:disabled {
+  color: #6f6a5c;
+  border-color: #26241f #57524a #57524a #26241f;
+  cursor: not-allowed;
+}
+
+.game-panel input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  background: #0c0b09 center no-repeat;
+  border: 2px solid;
+  border-color: #382b0e #e3b039 #e3b039 #382b0e;
+  cursor: pointer;
+}
+
+.game-panel input[type="checkbox"]:checked {
+  background-image: url('/assets/sprites/rl/pip_check.png');
+}
+
+.game-panel input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.game-panel input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  background: var(--kit) repeat, #3a2f12;
+  border: 1px solid;
+  border-color: #000 #9a7827 #9a7827 #000;
+}
+
+.game-panel input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -5px;
+  background: #f2bc3e;
+  border: none;
+  box-shadow: inset 1px 1px 0 #fffbe0, inset -1px -1px 0 #9a7827, 0 0 0 1px #382b0e;
+}
+
+.game-panel input[type="range"]::-moz-range-track {
+  height: 6px;
+  background: #3a2f12;
+  border: 1px solid #9a7827;
+}
+
+.game-panel input[type="range"]::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  border: 1px solid #382b0e;
+  border-radius: 0;
+  background: #f2bc3e;
+}
+
+/* =========================================================
+   Pixel cards (shared by save slots, battles, stages, mods, key tables)
+   ========================================================= */
+.keys-col,
+.save-slot,
+.battle-card,
+.stage-btn,
+.mod-card,
+.mods-empty,
+.online-player-card,
+.battle-desc-box,
+.online-save-preview {
+  position: relative;
+  border: 5px solid transparent;
+  border-image: url('/assets/sprites/rl/card_silver.png') 8 / 8px repeat;
+  background: var(--kit) repeat, #34302a;
+  background-clip: padding-box;
+}
+
+/* Pause Menu — framed StageScore-style panel over a dithered game frame */
+#pause-menu-overlay {
+  background: var(--kit) repeat;
+}
+
+.pause-panel {
+  zoom: var(--ui-zoom);
+  width: 240px;
+  text-align: center;
+}
+
+.pause-stage-info {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+}
+
+.pause-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0;
+}
+
+.pause-menu-item {
+  height: 19px;
+  font-size: 12px;
+}
+
+/* =========================================================
+   Settings
+   ========================================================= */
 .tab-pane,
 .help-pane {
   display: none;
 }
 
-.tab-pane.active,
-.help-pane.active {
+.tab-pane.active {
   display: block;
 }
 
-/* Settings Form Grid */
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px 16px;
+  gap: 8px 16px;
 }
 
 .form-grid label {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-dim);
 }
 
 .form-grid label em {
   font-style: normal;
-  font-weight: 600;
+  font-weight: 800;
   color: var(--gold-bright);
-}
-
-.form-grid input[type="text"],
-.form-grid input[type="number"],
-.form-grid select {
-  background: var(--panel-surface);
-  color: var(--text-main);
-  border: 1px solid var(--panel-hairline);
-  border-radius: 5px;
-  padding: 6px 9px;
-  font-size: 13px;
-  transition: border-color 0.12s ease, background 0.12s ease;
-}
-
-.form-grid input[type="text"]:focus,
-.form-grid input[type="number"]:focus,
-.form-grid select:focus {
-  outline: none;
-  border-color: rgba(255, 230, 92, 0.65);
-  background: var(--panel-surface-strong);
-}
-
-.form-grid input[type="range"] {
-  accent-color: var(--gold-mid);
 }
 
 .checkbox-stack {
@@ -516,14 +640,10 @@ select option {
 .form-grid label.check-row {
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: 6px;
+  font-size: 11px;
   color: var(--text-main);
   cursor: pointer;
-}
-
-.form-grid label.check-row input {
-  accent-color: var(--gold-mid);
 }
 
 .form-row-full {
@@ -534,7 +654,7 @@ select option {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 22px;
+  gap: 8px 22px;
   padding-top: 2px;
 }
 
@@ -543,29 +663,26 @@ select option {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--panel-hairline);
+  margin-top: 10px;
+  padding-top: 11px;
+  background: url('/assets/sprites/rl/bar.png') left top / 100% 6px no-repeat;
 }
 
 .settings-action-label {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-dim);
 }
 
-/* Controls Table */
+/* Controls table */
 .keys-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 6px;
 }
 
 .keys-col {
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 6px;
-  padding: 10px 12px;
+  padding: 4px 8px 5px;
 }
 
 .keys-col-full {
@@ -573,21 +690,24 @@ select option {
 }
 
 .keys-col h3 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 700;
+  margin: 0 0 3px;
+  padding-bottom: 7px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
   color: var(--gold-bright);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  background: url('/assets/sprites/rl/bar.png') left bottom / 100% 4px no-repeat;
 }
 
 .key-line {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 12.5px;
+  gap: 8px;
+  padding: 2px 0;
+  font-size: 11px;
   color: var(--text-dim);
-  padding: 4px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--line);
 }
 
 .key-line:last-child {
@@ -597,30 +717,31 @@ select option {
 .key-line strong {
   color: var(--text-main);
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
 }
 
-/* Save / Load Slots */
+/* =========================================================
+   Save / Load
+   ========================================================= */
 .save-slots {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 3px;
 }
 
 .save-slot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 6px;
+  gap: 8px;
+  min-height: 42px;
+  padding: 1px 4px;
 }
 
 .save-slot-auto {
-  background: rgba(217, 160, 33, 0.14);
+  border-image-source: url('/assets/sprites/rl/card_gold.png');
+  background-color: #3a3220;
 }
 
 .save-slot-info {
@@ -630,19 +751,19 @@ select option {
 
 .save-slot-head {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
 }
 
 .slot-name {
-  font-weight: 700;
+  min-width: 42px;
+  font-weight: 900;
   color: var(--gold-bright);
-  min-width: 48px;
 }
 
 .slot-title {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-main);
   white-space: nowrap;
   overflow: hidden;
@@ -650,14 +771,14 @@ select option {
 }
 
 .slot-empty {
-  color: var(--text-dim);
-  font-size: 12.5px;
+  color: #7a7260;
+  font-weight: 700;
 }
 
 .save-slot-meta {
-  font-size: 11.5px;
+  margin-top: 1px;
+  font-size: 10px;
   color: var(--text-dim);
-  margin-top: 3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -665,43 +786,72 @@ select option {
 
 .save-slot-actions {
   display: flex;
-  gap: 6px;
+  gap: 3px;
   flex-shrink: 0;
 }
 
-/* Stage Progression & Battles Manager */
-.battles-layout {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.slot-battle-tag,
+.battle-badge {
+  display: inline-block;
+  flex-shrink: 0;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 13px;
+  color: #000;
+  background: #fde047;
+  box-shadow: 1px 1px 0 #000;
+  text-shadow: none;
+}
+
+.slot-battle-missing {
+  background: #f87171;
+}
+
+.battle-badge-custom {
+  background: #7dd3fc;
+}
+
+/* =========================================================
+   Battles & Stage Progression (left: battle packs, right: stage grid)
+   ========================================================= */
+.modal-panel > .game-panel-body.battles-layout {
+  display: grid;
+  grid-template-columns: 172px 1fr;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.battle-list,
+.battle-detail {
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .battle-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 2px;
 }
 
 .battle-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  background: var(--panel-surface);
-  border: 1px solid transparent;
-  border-radius: 6px;
-  cursor: pointer;
+  gap: 1px;
+  padding: 2px 4px;
   text-align: left;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  cursor: pointer;
 }
 
 .battle-card:hover {
-  background: rgba(255, 255, 255, 0.1);
+  border-image-source: url('/assets/sprites/rl/card_hot.png');
 }
 
 .battle-card.active {
-  background: rgba(217, 160, 33, 0.2);
-  border-color: rgba(255, 230, 92, 0.5);
+  border-image-source: url('/assets/sprites/rl/card_hot.png');
+  background-color: #4a4026;
 }
 
 .battle-card-head {
@@ -712,8 +862,8 @@ select option {
 }
 
 .battle-card-name {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 900;
   color: var(--gold-bright);
   white-space: nowrap;
   overflow: hidden;
@@ -721,90 +871,83 @@ select option {
 }
 
 .battle-card-del {
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  color: #fca5a5;
-  font-size: 11px;
-  line-height: 1;
-  padding: 3px 6px;
-  cursor: pointer;
   flex-shrink: 0;
+  height: 16px;
+  padding: 0 4px;
+  border: 3px solid transparent;
+  border-image: url('/assets/sprites/rl/btn_red.png') 4 fill / 4px repeat;
+  background: none;
+  color: #fee2e2;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 1px 1px 0 #000;
+  cursor: pointer;
 }
 
 .battle-card-del:hover {
-  background: var(--danger-bg);
-  color: #fff;
+  filter: brightness(1.25);
 }
 
 .battle-card-meta {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-dim);
-}
-
-.battle-badge {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 10.5px;
-  font-weight: 600;
-  background: rgba(255, 230, 92, 0.16);
-  color: var(--gold-bright);
-}
-
-.battle-badge-custom {
-  background: rgba(56, 189, 248, 0.18);
-  color: #7dd3fc;
 }
 
 .battle-progress-hint {
-  font-size: 12px;
+  margin-bottom: 5px;
+  padding-bottom: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
   color: var(--text-dim);
-  margin-bottom: 8px;
+  background: url('/assets/sprites/rl/bar.png') left bottom / 100% 4px no-repeat;
 }
 
 .stage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
 }
 
 .stage-btn {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  padding: 1px 3px;
   text-align: left;
-  padding: 7px 9px;
-  background: var(--panel-surface);
-  border: 1px solid transparent;
-  border-radius: 5px;
   cursor: default;
 }
 
 .stage-btn.stage-locked {
-  opacity: 0.45;
+  filter: saturate(0.2) brightness(0.7);
 }
 
 .stage-btn.stage-unlocked {
-  background: rgba(34, 96, 56, 0.36);
+  border-image-source: url('/assets/sprites/rl/card_jade.png');
+  background-color: #2a3422;
 }
 
 .stage-btn.stage-current {
-  background: rgba(217, 160, 33, 0.22);
-  border-color: rgba(255, 230, 92, 0.5);
+  border-image-source: url('/assets/sprites/rl/card_gold.png');
+  background-color: #4a4026;
 }
 
 .stage-btn .stage-num {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--gold-bright);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--gold-bright);
+}
+
+.stage-btn.stage-unlocked .stage-num {
+  color: var(--jade);
 }
 
 .stage-btn.stage-locked .stage-num {
@@ -812,466 +955,363 @@ select option {
 }
 
 .stage-btn .stage-cap {
-  font-size: 11.5px;
+  font-size: 10px;
   color: var(--text-main);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+/* =========================================================
+   New Battle
+   ========================================================= */
 .new-game-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .new-game-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-dim);
-}
-
-.new-game-field select {
-  background: var(--panel-surface);
-  color: var(--text-main);
-  border: 1px solid var(--panel-hairline);
-  border-radius: 5px;
-  padding: 6px 9px;
-  font-size: 13px;
-}
-
-.new-game-field select:focus {
-  outline: none;
-  border-color: rgba(255, 230, 92, 0.65);
-  background: var(--panel-surface-strong);
 }
 
 .battle-desc-box {
-  padding: 8px 10px;
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 5px;
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.45;
-}
-
-.slot-battle-tag {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
+  min-height: 40px;
+  padding: 3px 6px;
   font-size: 11px;
-  font-weight: 600;
-  background: rgba(255, 230, 92, 0.16);
-  color: var(--gold-bright);
-  flex-shrink: 0;
+  line-height: 1.5;
+  color: #efe6cc;
 }
 
-.slot-battle-missing {
-  background: rgba(185, 45, 45, 0.45);
-  color: #fecaca;
+/* =========================================================
+   Help (native CookieHelp / ScreenHelp boards)
+   ========================================================= */
+.help-pane.active {
+  display: flex;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
 }
 
-/* Help Images */
-.help-img {
+.help-pane > .keys-grid {
   width: 100%;
-  height: auto;
-  display: block;
-  border: none;
-  border-radius: 6px;
 }
 
-/* Loading Overlay */
+.help-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0 auto;
+  box-shadow: 0 0 0 1px #000, 0 0 0 2px #9a7827;
+}
+
+/* =========================================================
+   Loading
+   ========================================================= */
 .loading-overlay {
   position: absolute;
   inset: 0;
-  background: #000;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 80;
-}
-
-.loading-overlay.hidden {
-  display: none;
+  background: #000;
 }
 
 .loading-box {
-  width: 300px;
-  padding: 20px;
+  zoom: var(--ui-zoom);
+  width: 260px;
   text-align: center;
 }
 
 .loading-title {
+  margin-bottom: 4px;
   font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-weight: 900;
+  letter-spacing: 0.08em;
   color: var(--gold-bright);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-  margin-bottom: 8px;
+  text-shadow: 2px 2px 0 #000;
 }
 
 .loading-status {
-  font-size: 12.5px;
+  margin-bottom: 6px;
+  font-size: 10px;
   color: var(--text-dim);
-  margin-bottom: 12px;
 }
 
 .loading-bar-bg {
-  width: 100%;
-  height: 8px;
-  background: rgba(0, 0, 0, 0.42);
-  border: none;
-  border-radius: 4px;
-  overflow: hidden;
+  height: 10px;
+  padding: 1px;
+  background: #0c0b09;
+  border: 2px solid;
+  border-color: #382b0e #e3b039 #e3b039 #382b0e;
 }
 
 .loading-bar {
   width: 0%;
   height: 100%;
-  background: linear-gradient(90deg, #d99b26, #ffe65c);
-  transition: width 0.12s;
+  background: url('/assets/sprites/rl/bar.png') center / 100% 100% no-repeat, #f2bc3e;
 }
 
 /* =========================================================
-   Online Co-op Modal & In-Game HUD
+   Online Co-op screen & in-game HUD
    ========================================================= */
-.online-view.hidden {
-  display: none;
-}
-
-.online-hint {
-  margin: 0 0 10px;
-  font-size: 12.5px;
-  color: var(--text-dim);
+.online-hint,
+.mods-hint {
+  margin: 0 0 6px;
+  font-size: 10.5px;
   line-height: 1.45;
+  color: var(--text-dim);
 }
 
 .online-name-row {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
 }
 
-.online-name-row label {
+.online-name-row label,
+.online-save-row label {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-dim);
-}
-
-.online-name-row input {
-  background: var(--panel-surface);
-  color: var(--text-main);
-  border: 1px solid var(--panel-hairline);
-  border-radius: 5px;
-  padding: 6px 9px;
-  font-size: 13px;
-}
-
-.online-name-row input:focus {
-  outline: none;
-  border-color: rgba(255, 230, 92, 0.65);
-  background: var(--panel-surface-strong);
 }
 
 .online-mode-btns {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
-.online-big-btn {
-  padding: 12px 14px;
-  font-size: 14px;
+.game-btn.online-big-btn {
+  height: 34px;
+  font-size: 13px;
 }
 
 .online-step {
-  margin-bottom: 10px;
-}
-
-.online-step.hidden {
-  display: none;
+  margin-bottom: 8px;
 }
 
 .online-step-label {
-  font-size: 12.5px;
-  font-weight: 600;
+  margin-bottom: 3px;
+  font-size: 11px;
+  font-weight: 800;
   color: var(--gold-bright);
-  margin-bottom: 5px;
 }
 
 .online-code-row {
   display: flex;
-  gap: 6px;
+  gap: 4px;
   align-items: stretch;
 }
 
-.online-code-box {
+.game-panel textarea.online-code-box {
   width: 100%;
+  height: auto;
+  padding: 3px 5px;
   resize: none;
-  background: var(--panel-surface-strong);
   color: #e2e8f0;
-  border: 1px solid var(--panel-hairline);
-  border-radius: 5px;
-  padding: 6px 8px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
   word-break: break-all;
   user-select: text;
 }
 
-.online-code-box:focus {
-  outline: none;
-  border-color: rgba(255, 230, 92, 0.65);
+.online-code-row .game-btn {
+  height: auto;
 }
 
 .online-inline-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 6px;
-}
-
-.online-status-msg {
-  min-height: 18px;
-  font-size: 12.5px;
-  color: var(--gold-bright);
   margin-top: 4px;
 }
 
+.online-status-msg {
+  min-height: 16px;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-bright);
+}
+
 .online-status-msg.error {
-  color: #fca5a5;
+  color: var(--red);
 }
 
 .online-lobby-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
+  padding-bottom: 8px;
+  background: url('/assets/sprites/rl/bar.png') left bottom / 100% 4px no-repeat;
 }
 
 .online-lobby-badge {
-  font-size: 13px;
-  font-weight: 700;
-  color: #86efac;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--jade);
 }
 
 .online-ping-tag {
+  padding: 0 5px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 10px;
+  font-weight: 700;
   color: var(--gold-bright);
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 4px;
-  padding: 2px 8px;
+  background: #0c0b09;
+  box-shadow: 0 0 0 1px #6c5e3b;
 }
 
 .online-lobby-players {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-bottom: 10px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .online-player-card {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 6px;
-  font-size: 13px;
-  font-weight: 600;
+  gap: 6px;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.online-player-card:first-child {
+  border-image-source: url('/assets/sprites/rl/card_gold.png');
+}
+
+.online-player-card:last-child {
+  border-image-source: url('/assets/sprites/rl/card_blue.png');
+  background-color: #22303a;
 }
 
 .online-warn {
-  margin-bottom: 8px;
-  padding: 7px 10px;
-  background: rgba(153, 27, 27, 0.55);
-  border: none;
-  border-radius: 5px;
-  font-size: 12px;
+  margin-bottom: 6px;
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
   color: #fecaca;
-}
-
-.online-warn.hidden {
-  display: none;
-}
-
-.online-lobby-grid {
-  margin-bottom: 8px;
+  background: var(--kit) repeat, #5a1a1a;
+  box-shadow: inset 0 0 0 1px #f87171;
 }
 
 .online-save-row {
-  margin-bottom: 8px;
-}
-
-.online-save-row label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-dim);
-}
-
-.online-save-row select {
-  background: var(--panel-surface);
-  color: var(--text-main);
-  border: 1px solid var(--panel-hairline);
-  border-radius: 5px;
-  padding: 6px 9px;
-  font-size: 12.5px;
-}
-
-.online-save-row select:focus {
-  outline: none;
-  border-color: rgba(255, 230, 92, 0.65);
-  background: var(--panel-surface-strong);
+  margin-bottom: 6px;
 }
 
 .online-save-preview {
-  margin-top: 6px;
-  padding: 6px 9px;
-  background: var(--panel-surface);
-  border: none;
-  border-radius: 5px;
-  font-size: 12px;
+  margin-top: 4px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
   color: var(--gold-bright);
 }
 
-.online-save-preview.hidden {
-  display: none;
+.online-lobby-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 6px;
+}
+
+.online-hud-pill,
+.online-banner {
+  zoom: var(--ui-zoom);
+  position: absolute;
+  color: var(--gold-bright);
+  font-weight: 800;
+  background: var(--kit) repeat, #1c1a15;
+  border: 3px solid transparent;
+  border-image: url('/assets/sprites/rl/btn.png') 4 fill / 4px repeat;
 }
 
 .online-hud-pill {
-  position: absolute;
-  top: 6px;
-  right: 8px;
+  top: 3px;
+  right: 4px;
   z-index: 25;
-  padding: 3px 9px;
-  background: rgba(34, 38, 46, 0.76);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  border: none;
-  border-radius: 5px;
+  padding: 0 5px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--gold-bright);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  font-size: 10px;
   pointer-events: none;
 }
 
-.online-hud-pill.hidden {
-  display: none;
-}
-
 .online-banner {
-  position: absolute;
-  top: 38px;
+  top: 20px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 14px;
-  background: rgba(34, 38, 46, 0.84);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  border: none;
-  border-radius: 7px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--gold-bright);
-}
-
-.online-banner.hidden {
-  display: none;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  border-width: 6px;
+  border-image: url('/assets/sprites/rl/frame_gold.png') 16 / 16px repeat;
+  background-clip: padding-box;
 }
 
 .online-banner.error {
-  background: rgba(127, 29, 29, 0.82);
-  color: #fecaca;
+  color: var(--red);
+  border-image-source: url('/assets/sprites/rl/frame_red.png');
 }
 
 /* =========================================================
-   Mod Manager Modal & Dynamic Mod UI Overlay Root
+   Mod Manager screen & dynamic Mod UI overlay root
    ========================================================= */
-.modal-mods-panel {
-  width: 520px;
-}
-
-.mods-hint {
-  margin: 0 0 10px;
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.45;
-}
-
 .mods-status-msg {
-  margin-bottom: 10px;
-  padding: 7px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  background: rgba(255, 230, 92, 0.14);
+  margin-bottom: 6px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 700;
   color: var(--gold-bright);
+  background: var(--kit) repeat, #4a4026;
+  box-shadow: inset 0 0 0 1px #9a7827;
 }
 
 .mods-status-msg.error {
-  background: rgba(185, 45, 45, 0.35);
   color: #fecaca;
+  background: var(--kit) repeat, #5a1a1a;
+  box-shadow: inset 0 0 0 1px #f87171;
 }
 
 .mods-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 3px;
 }
 
 .mods-empty {
-  padding: 24px 12px;
+  padding: 20px 10px;
   text-align: center;
-  font-size: 13px;
+  font-weight: 700;
   color: var(--text-dim);
-  background: var(--panel-surface);
-  border-radius: 7px;
 }
 
 .mod-card {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--panel-surface);
-  border: 1px solid var(--panel-hairline);
-  border-radius: 7px;
-  transition: border-color 0.12s ease, background 0.12s ease;
+  gap: 8px;
+  padding: 3px 5px;
 }
 
 .mod-card.active {
-  background: rgba(217, 160, 33, 0.12);
-  border-color: rgba(255, 230, 92, 0.38);
+  border-image-source: url('/assets/sprites/rl/card_gold.png');
+  background-color: #3a3220;
 }
 
 .mod-card-toggle {
-  padding-top: 2px;
   flex-shrink: 0;
-}
-
-.mod-card-toggle input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--gold-mid);
-  cursor: pointer;
+  padding-top: 2px;
 }
 
 .mod-card-info {
@@ -1283,12 +1323,12 @@ select option {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .mod-card-name {
-  font-size: 13.5px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 900;
   color: var(--text-main);
 }
 
@@ -1297,56 +1337,57 @@ select option {
 }
 
 .mod-badge {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  color: var(--text-dim);
+  padding: 0 4px;
   font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  color: #000;
+  background: #cbd5e1;
+  box-shadow: 1px 1px 0 #000;
+  text-shadow: none;
 }
 
 .mod-badge.custom {
-  background: rgba(96, 165, 250, 0.22);
-  color: #bfdbfe;
+  background: #7dd3fc;
 }
 
 .mod-card-author {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-dim);
 }
 
 .mod-card-desc {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.4;
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #efe6cc;
 }
 
 .mod-card-deps {
-  margin-top: 4px;
-  font-size: 11px;
-  color: #93c5fd;
+  margin-top: 1px;
   font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--blue);
 }
 
 .mod-card-error {
-  margin-top: 5px;
-  font-size: 11.5px;
-  color: #fca5a5;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--red);
 }
 
 .mod-card-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-shrink: 0;
 }
 
-.mod-order-btn {
-  padding: 3px 7px;
-  font-size: 11px;
-  line-height: 1.2;
+.game-btn.mod-order-btn {
+  height: 18px;
+  padding: 0 5px;
+  font-size: 10px;
 }
 
 .mod-overlay-root {
@@ -1359,17 +1400,17 @@ select option {
 .mod-overlay-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: auto;
   padding: 16px;
+  background: var(--kit) repeat;
+  pointer-events: auto;
 }
 
 .mod-overlay-backdrop.fullscreen {
   padding: 0;
-  background: #05070c;
+  background: #000;
 }
 
 .mod-overlay-surface {
@@ -1386,8 +1427,4 @@ select option {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-}
-
-.hidden {
-  display: none;
 }

@@ -26,7 +26,7 @@ import {
   repairHull,
   syncBuildCapacities,
 } from '../state';
-import type { BossId, EliteAffixId, PendingVolley, PlayerBuildState, RunState } from '../types';
+import type { BossId, EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 
 /** Gold economy (scrap coins dropped on kill) */
@@ -45,6 +45,47 @@ export const BOSS_MAX_DAMAGE_PER_HIT = 5;
 export const HULL_HIT_INVULN_MS = 500;
 export const SHIELD_BREAK_INVULN_MS = 1000;
 export const SHIELD_ABSORB_INVULN_MS = 300;
+/** Enemy shields (Aegis elites, some bosses): ms without damage before one layer regrows */
+export const ENEMY_SHIELD_REGEN_MS = { elite: 5000, boss: 6000 } as const;
+
+function findEnemyShield(run: RunState, tankId: number): EnemyShield | undefined {
+  return run.elites.find((e) => e.tankId === tankId)?.shield ?? run.bosses.find((b) => b.tankId === tankId)?.shield;
+}
+
+/** Enemy shield takes the whole hit (returns true) and every hit resets its regen timer */
+export function absorbEnemyShieldHit(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
+  const sh = findEnemyShield(run, tank.id);
+  if (!sh) return false;
+  sh.regenMs = 0;
+  if (sh.layers <= 0) return false;
+  sh.layers -= 1;
+  engine.playSfx('HitTank2');
+  if (sh.layers === 0) {
+    engine.spawnFloatingText('SHIELD DOWN', tank.x - 8, tank.y - 12, 'Text2', {
+      kind: 'localized',
+      en: 'SHIELD DOWN',
+      zh: '护盾击破',
+    });
+  }
+  return true;
+}
+
+function updateEnemyShields(engine: GameEngine, run: RunState, dt: number): void {
+  if (engine.state !== 'playing') return;
+  const regen = (sh: EnemyShield | undefined, delayMs: number, tankId: number) => {
+    if (!sh || sh.layers >= sh.max) return;
+    sh.regenMs += dt;
+    if (sh.regenMs < delayMs) return;
+    sh.regenMs = 0;
+    sh.layers += 1;
+    const tank = engine.tanks.find((t) => t.id === tankId && !t.dead);
+    if (tank) {
+      engine.spawnFloatingText('+1 SHIELD', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });
+    }
+  };
+  for (const em of run.elites) regen(em.shield, ENEMY_SHIELD_REGEN_MS.elite, em.tankId);
+  for (const bm of run.bosses) regen(bm.shield, ENEMY_SHIELD_REGEN_MS.boss, bm.tankId);
+}
 
 function dirToward(fromX: number, fromY: number, toX: number, toY: number): Direction {
   const dx = toX - fromX;
@@ -122,7 +163,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   // Gold replaces the vanilla score economy (no score popups, StageScore bonus or score 1UPs)
   engine.scoringEnabled = false;
 
-  // Vault node: gold caches inside the central vault (no free healing)
+  // Vault node: gold caches inside the central vault (treasure caches also repair 2 Hull)
   if (isVault) {
     const vaultCoords: [number, number][] = [
       [18, 13], [22, 13], [20, 15], [18, 16], [22, 16],
@@ -220,6 +261,7 @@ function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity)
     sapperCdMs: 3500,
     auraCdMs: 2500,
     maxHp: hp,
+    shield: affixes.includes('aegis') ? { layers: 2, max: 2, regenMs: 0 } : undefined,
   });
 }
 
@@ -280,6 +322,8 @@ function spawnActBosses(engine: GameEngine, run: RunState, bossId: BossId): void
         enraged: false,
         // Only one twin summons at a time
         summonCdMs: 9999999,
+        // The Aegis twin carries a regenerating 2-layer shield
+        shield: { layers: 2, max: 2, regenMs: 0 },
       }
     );
     return;
@@ -328,6 +372,8 @@ function spawnActBosses(engine: GameEngine, run: RunState, bossId: BossId): void
     summonCdMs: BOSS_SUMMON_INTERVAL_MS,
     generators,
     ringShrinkStage: 0,
+    // Omega Core: 3 regenerating layers that only matter once the pylons are down
+    shield: bossId === 'omega_core' ? { layers: 3, max: 3, regenMs: 0 } : undefined,
   });
 }
 
@@ -453,6 +499,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
   }
 
   updateBossSummons(engine, run, dt);
+  updateEnemyShields(engine, run, dt);
 
   // 6. Elite affix passive ticks (Sapper mine laying, Commander aura)
   for (let i = run.elites.length - 1; i >= 0; i--) {

@@ -64,7 +64,7 @@ export interface RelicDef {
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
 
-export type EliteAffixId = 'haste' | 'armored' | 'volatile' | 'sapper' | 'commander' | 'splitter';
+export type EliteAffixId = 'haste' | 'armored' | 'volatile' | 'sapper' | 'commander' | 'splitter' | 'aegis';
 
 export type BossId = 'inferno_juggernaut' | 'twin_rail_striders' | 'omega_core';
 
@@ -94,6 +94,8 @@ export interface PlayerBuildState {
   hull: number;
   /** Permanent max-hull changes from events / protocol (not derived from chassis or relics) */
   hullMaxBonus: number;
+  /** Permanent max-shield changes from events (optional for older saves) */
+  shieldMaxBonus?: number;
   /** Shield refills at battle start; regenerates in battle ONLY with the Aegis Dynamo relic */
   maxShield: number;
   shield: number;
@@ -180,12 +182,20 @@ export interface BossLaserTelegraph {
   maxTimerMs: number;
 }
 
+/** Enemy shield layers: each absorbs one whole hit; one layer regrows after a few seconds without damage */
+export interface EnemyShield {
+  layers: number;
+  max: number;
+  regenMs: number;
+}
+
 export interface EliteRuntimeMeta {
   tankId: number;
   affixes: EliteAffixId[];
   sapperCdMs: number;
   auraCdMs: number;
   maxHp: number;
+  shield?: EnemyShield;
 }
 
 export interface BossRuntimeMeta {
@@ -203,6 +213,7 @@ export interface BossRuntimeMeta {
   /** Act 3 shield generator tile coords (4 generators) */
   generators?: { tx: number; ty: number; hp: number; maxHp: number; alive: boolean }[];
   ringShrinkStage?: number;
+  shield?: EnemyShield;
 }
 
 export type RunPhase =
@@ -246,6 +257,8 @@ export interface RunStats {
 
 export interface RunState extends Record<string, unknown> {
   version: number;
+  /** Identifies one run across save slots (0 = not started); a lost run's saves are deleted by id */
+  runId: number;
   active: boolean;
   phase: RunPhase;
   protocol: number; // Ascension 0..10
@@ -289,6 +302,10 @@ export interface FieldEventChoice {
   id: string;
   label: LocalizedText;
   hint: LocalizedText;
+  /** Max Hull this choice costs; unavailable unless the player keeps at least MIN_MAX_HULL_AFTER_COST */
+  maxHullCost?: number;
+  /** Adds a shield layer; unavailable at the shield cap or when shields are forbidden */
+  grantsShield?: boolean;
 }
 
 export interface FieldEventDef {
@@ -297,6 +314,8 @@ export interface FieldEventDef {
   body: LocalizedText;
   accentColor: string;
   choices: readonly FieldEventChoice[];
+  /** Deliberately negative events: no generic "leave" choice is appended */
+  noLeave?: boolean;
 }
 
 export interface RoguelikeMetaProfile {

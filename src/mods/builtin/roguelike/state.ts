@@ -15,6 +15,8 @@ import {
 } from './types';
 
 export const STARTING_GOLD = 50;
+/** Shield layers are capped (one blue ring per layer around the tank) */
+export const MAX_SHIELD_LAYERS = 4;
 
 export function createPlayerMenuState(): PlayerMenuState {
   return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, outcome: null };
@@ -68,6 +70,7 @@ export function createFreshRunState(
   const baseFlagHp = protocol >= 4 ? 2 : 3;
   return {
     version: RUN_STATE_VERSION,
+    runId: 0,
     active: true,
     phase: 'chassis_pick',
     protocol,
@@ -138,7 +141,7 @@ export function hasRelic(build: PlayerBuildState, relicId: string): boolean {
 export function syncBuildCapacities(build: PlayerBuildState): void {
   const chassis = getChassisDef(build.chassisId);
   let maxHull = chassis.baseHull + build.hullMaxBonus;
-  let maxShield = chassis.baseShield;
+  let maxShield = chassis.baseShield + (build.shieldMaxBonus ?? 0);
 
   for (const relicId of Object.keys(build.relics)) {
     const def = getRelicDef(relicId);
@@ -155,7 +158,7 @@ export function syncBuildCapacities(build: PlayerBuildState): void {
 
   build.maxHull = Math.max(1, maxHull);
   build.hull = Math.min(build.maxHull, Math.max(0, build.hull));
-  build.maxShield = Math.max(0, maxShield);
+  build.maxShield = Math.max(0, Math.min(MAX_SHIELD_LAYERS, maxShield));
   build.shield = Math.min(build.maxShield, Math.max(0, build.shield));
 }
 

@@ -25,7 +25,7 @@ web-remake/
 ├── public/assets/               # Game assets & manifest
 │   ├── manifest.json            # Asset catalog loaded by AssetLoader
 │   ├── audio/                   # WAV sound effects
-│   ├── data/                    # Stage.dat (Official), MT_Stage.dat (MT Pack)
+│   ├── data/                    # Stage.dat (Official campaign)
 │   ├── map/                     # Background images (BG*, SI*, Title, StageWin/Lose, Hiscore)
 │   └── sprites/                 # Sprite sheets (Tank.png, Cookie.png, Text*.png, B_*.png, etc.)
 ├── docs/
@@ -42,7 +42,7 @@ web-remake/
     │   ├── constants.ts         # Reverse-engineered constants/tables from Tank.exe (640x480, 16px tile, 50Hz tick, 6 weapons, 24 enemy archetypes, 6 difficulties, 25 cookies)
     │   ├── stageLoader.ts       # Binary Stage.dat parser, difficulty scaling, random stage entrypoint
     │   ├── randomMapGenerator.ts# Enhanced procedural map & encounter generator with 2x2 connectivity guarantees
-    │   ├── battleManager.ts     # Battle packs (Official, MT Pack, Random, custom .dat imports) & BattleStageProvider abstraction
+    │   ├── battleManager.ts     # Battle packs (Official, Random, Roguelike, custom .dat imports) & BattleStageProvider abstraction
     │   └── __tests__/           # battleManager.test.ts, randomMapGenerator.test.ts
     ├── engine/
     │   ├── gameEngine.ts        # Core 50Hz deterministic simulation, state machine, combat, AI, spawner, cookies, save/load, sync hash

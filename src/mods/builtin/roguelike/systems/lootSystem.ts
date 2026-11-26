@@ -18,6 +18,7 @@ import {
   getWeaponLevel,
   grantRelicToBuild,
   hasRelic,
+  MAX_SHIELD_LAYERS,
   maxAmmoFor,
   repairHull,
   switchMainGun,
@@ -27,6 +28,7 @@ import {
 } from '../state';
 import type {
   DraftOption,
+  FieldEventChoice,
   MainGunId,
   OfferKind,
   PlayerBuildState,
@@ -74,7 +76,11 @@ function nameOf(text: LocalizedText, lang: 'en' | 'zh'): string {
 }
 
 export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Rarity[]): RelicDef[] {
-  return RELICS.filter((r) => rarities.includes(r.rarity) && !hasRelic(build, r.id));
+  // Shield relics are pointless once the shield layer cap is reached
+  const shieldCapped = build.maxShield >= MAX_SHIELD_LAYERS;
+  return RELICS.filter(
+    (r) => rarities.includes(r.rarity) && !hasRelic(build, r.id) && !(shieldCapped && r.modifiers?.maxShieldFlat)
+  );
 }
 
 function pickRelic(build: PlayerBuildState, rarities: readonly Rarity[], exclude: Set<string>, rng: DelphiRng): RelicDef | null {
@@ -324,8 +330,15 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
   }
 }
 
-/** Battlefield drop table: gold, ammo and short tactical tools — never Hull repairs. */
-export function rollRoguelikeDrop(rng: DelphiRng): CookieType {
+export const HEART_DROP_PCT = 5;
+export const HEART_DROP_RELIC_PCT = 10;
+/** Hull repaired by a yellow Heart (enemy drop) / a hidden treasure cache */
+export const HEART_HEAL = 1;
+export const TREASURE_HEAL = 2;
+
+/** Battlefield drop table: a rare yellow Heart (+1 Hull), otherwise gold, ammo and tactical tools. */
+export function rollRoguelikeDrop(rng: DelphiRng, heartPct = HEART_DROP_PCT): CookieType {
+  if (rng.random(100) < heartPct) return CookieType.ArmorUp;
   const r = rng.random(100);
   if (r < 40) return CookieType.Score500;
   if (r < 50) return CookieType.Score1000;
@@ -345,6 +358,7 @@ const ROGUELIKE_COOKIES: ReadonlySet<CookieType> = new Set([
   CookieType.Score500,
   CookieType.Score1000,
   CookieType.Score2000,
+  CookieType.ArmorUp,
   CookieType.Helmet,
   CookieType.FlagGuard,
   CookieType.HoldEnemy,
@@ -362,14 +376,16 @@ export function sanitizeRoguelikeCookie(run: RunState, cookie: CookieType): Cook
   return ROGUELIKE_COOKIES.has(cookie) ? cookie : null;
 }
 
-export const HOLD_ENEMY_MS = 5000;
-export const HOLD_ENEMY_RELIC_MS = 10000;
-export const BOMB_DAMAGE = 3;
-export const BOMB_RELIC_DAMAGE = 6;
+export const HELMET_MS = 10000;
+export const HELMET_RELIC_MS = 15000;
+export const HOLD_ENEMY_MS = 10000;
+export const HOLD_ENEMY_RELIC_MS = 15000;
+export const BOMB_DAMAGE = 5;
+export const BOMB_RELIC_DAMAGE = 10;
 
 /**
  * Battlefield cookie handler (both Player AND Enemy pickups).
- * Cookies never repair Hull: Hull is the run's key resource.
+ * Only yellow Hearts and hidden treasure caches repair Hull: Hull is the run's key resource.
  */
 export function handleRoguelikeCookiePickup(
   engine: GameEngine,
@@ -391,6 +407,12 @@ export function handleRoguelikeCookiePickup(
       tank.specialAmmo = Math.min(maxAmmoFor(build.subWeapon), tank.specialAmmo + amount);
       build.specialAmmo = tank.specialAmmo;
     };
+    const heal = (amount: number) => {
+      build.hull = tank.armor;
+      const healed = repairHull(build, amount);
+      tank.armor = build.hull;
+      return healed;
+    };
 
     switch (cookie) {
       case CookieType.Score200:
@@ -402,12 +424,27 @@ export function handleRoguelikeCookiePickup(
         engine.spawnFloatingText(`+${giveGold(base)}G`, tank.x, tank.y - 12, 'Text2');
         break;
       }
+      case CookieType.ArmorUp: {
+        const healed = heal(HEART_HEAL);
+        if (healed > 0) {
+          engine.spawnFloatingText(`+${healed} HULL`, tank.x, tank.y - 12, 'Text2', {
+            kind: 'localized',
+            en: `+${healed} HULL`,
+            zh: `+${healed} 车体`,
+          });
+        } else {
+          engine.spawnFloatingText(`+${giveGold(8)}G`, tank.x, tank.y - 12, 'Text2');
+        }
+        break;
+      }
       case CookieType.Helmet: {
-        tank.invulnMs = Math.max(tank.invulnMs, 3000);
-        engine.spawnFloatingText('AEGIS 3s', tank.x, tank.y - 12, 'Text2', {
+        const invulnMs = hasRelic(build, 'aegis_extender') ? HELMET_RELIC_MS : HELMET_MS;
+        tank.invulnMs = Math.max(tank.invulnMs, invulnMs);
+        const sec = invulnMs / 1000;
+        engine.spawnFloatingText(`AEGIS ${sec}s`, tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
-          en: 'AEGIS 3s',
-          zh: '无敌 3秒',
+          en: `AEGIS ${sec}s`,
+          zh: `无敌 ${sec}秒`,
         });
         break;
       }
@@ -458,11 +495,10 @@ export function handleRoguelikeCookiePickup(
       case CookieType.MaxCaissonArmor: {
         addAmmo(WEAPONS[build.subWeapon].ammoBase);
         const gained = giveGold(40);
-        engine.spawnFloatingText(`VAULT CACHE +${gained}G`, tank.x - 16, tank.y - 14, 'Text', {
-          kind: 'localized',
-          en: `VAULT CACHE +${gained}G`,
-          zh: `金库秘宝 +${gained}G`,
-        });
+        const healed = heal(TREASURE_HEAL);
+        const en = healed > 0 ? `VAULT CACHE +${gained}G +${healed} HULL` : `VAULT CACHE +${gained}G`;
+        const zh = healed > 0 ? `金库秘宝 +${gained}G +${healed}车体` : `金库秘宝 +${gained}G`;
+        engine.spawnFloatingText(en, tank.x - 16, tank.y - 14, 'Text', { kind: 'localized', en, zh });
         break;
       }
       default: {
@@ -525,6 +561,21 @@ export function handleRoguelikeCookiePickup(
 
 type Outcome = { en: string; zh: string };
 
+/** Max-Hull costs may not push a player below this many Max Hull */
+export const MIN_MAX_HULL_AFTER_COST = 2;
+
+/** Why an event choice is unavailable to this player, or null when it can be picked */
+export function getEventChoiceBlock(b: PlayerBuildState, choice: FieldEventChoice): Outcome | null {
+  if (choice.maxHullCost && b.maxHull - choice.maxHullCost < MIN_MAX_HULL_AFTER_COST) {
+    return { en: `Needs Max Hull ≥ ${choice.maxHullCost + MIN_MAX_HULL_AFTER_COST}.`, zh: `车体上限需 ≥ ${choice.maxHullCost + MIN_MAX_HULL_AFTER_COST}。` };
+  }
+  if (choice.grantsShield) {
+    if (hasRelic(b, 'cursed_berserk_engine')) return { en: 'Shields are forbidden.', zh: '当前无法拥有护盾。' };
+    if (b.maxShield >= MAX_SHIELD_LAYERS) return { en: `Shield already at ${MAX_SHIELD_LAYERS} layers.`, zh: `护盾已达 ${MAX_SHIELD_LAYERS} 层上限。` };
+  }
+  return null;
+}
+
 export function resolveFieldEventChoice(
   run: RunState,
   eventId: string,
@@ -581,6 +632,8 @@ export function resolveFieldEventChoice(
     return true;
   };
   const noGold = (cost: number): Outcome => ({ en: `Not enough Gold (need ${cost}G).`, zh: `金币不足 ${cost}G。` });
+
+  if (choiceId === 'leave') return { en: 'Left empty-handed and moved on.', zh: '一无所取，继续前进。' };
 
   switch (`${eventId}:${choiceId}`) {
     case 'abandoned_foundry:forge_risk':
@@ -707,9 +760,15 @@ export function resolveFieldEventChoice(
       gainGold(80);
       return { en: 'Hauled away +80G.', zh: '搬走了 +80G。' };
 
-    case 'shield_laboratory:take_thorn':
-      loseMaxHull(1);
-      return relicOutcome('capacitor_cell', ' (Max Hull -1)', '（车体上限 -1）');
+    case 'shield_laboratory:install_emitter':
+      loseMaxHull(2);
+      b.shieldMaxBonus = (b.shieldMaxBonus ?? 0) + 1;
+      syncBuildCapacities(b);
+      b.shield = b.maxShield;
+      return {
+        en: `Shield emitter installed: ${b.maxShield} Shield layer(s) (Max Hull -2).`,
+        zh: `护盾发生器已加装：护盾 ${b.maxShield} 层（车体上限 -2）。`,
+      };
     case 'shield_laboratory:take_dynamo':
       return relicOutcome('shield_regenerator');
 

@@ -13,7 +13,7 @@
  * after applying the same snapshot, so battles resume from identical state.
  */
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { FIELD_EVENTS } from '../content/events';
+import { FIELD_EVENT_MAP, FIELD_EVENTS } from '../content/events';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds } from './runDirector';
 import {
   createFreshRunState,
@@ -27,7 +27,14 @@ import {
   runPlayerNums,
   upgradeWeapon,
 } from '../state';
-import { applyOffer, generateDraftOptions, generateShopStock, resolveFieldEventChoice, SHOP_PRICES } from '../systems/lootSystem';
+import {
+  applyOffer,
+  generateDraftOptions,
+  generateShopStock,
+  getEventChoiceBlock,
+  resolveFieldEventChoice,
+  SHOP_PRICES,
+} from '../systems/lootSystem';
 import { applyPostBattleRecovery } from '../systems/combatSystem';
 import type { ChassisId, RunPhase, RunState, SectorNode, WeaponSlot } from '../types';
 import { ROGUELIKE_MOD_ID } from '../types';
@@ -395,6 +402,8 @@ export class CoopFlow {
       }
       case 'event_choose': {
         if (run.phase !== 'event' || m.outcome || !run.activeEventId) return;
+        const choice = FIELD_EVENT_MAP[run.activeEventId]?.choices.find((c) => c.id === a.choiceId);
+        if (!choice || getEventChoiceBlock(b, choice)) return;
         m.outcome = resolveFieldEventChoice(run, run.activeEventId, a.choiceId, this.engine.rng, p);
         break;
       }
@@ -425,6 +434,8 @@ export class CoopFlow {
       fresh.players['2'] = createPlayerBuildFromChassis(2, getMenu(run, 2).chassis ?? 'bastion', protocol);
     }
     fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng);
+    // Wall-clock id is fine here: it is host-only state that the guest adopts via the snapshot
+    fresh.runId = Date.now();
     this.enterMap(fresh);
     this.run = fresh;
   }

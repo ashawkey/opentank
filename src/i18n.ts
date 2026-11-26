@@ -84,8 +84,6 @@ export interface Translations {
   battlesTitle: string;
   battleOfficialName: string;
   battleOfficialDesc: string;
-  battleMtName: string;
-  battleMtDesc: string;
   battleRandomName: string;
   battleRandomDesc: string;
   battleRoguelikeName: string;
@@ -327,8 +325,6 @@ export const I18N: Record<Lang, Translations> = {
     battlesTitle: 'Battles',
     battleOfficialName: 'Official Campaign',
     battleOfficialDesc: 'Classic 51-level campaign from Battle Tank v1.2.2.',
-    battleMtName: 'MT Map Pack',
-    battleMtDesc: 'Challenging 5-level MT custom map pack.',
     battleRandomName: 'Endless Random',
     battleRandomDesc: 'Infinite procedurally generated battlefields.',
     battleRoguelikeName: 'Iron Protocol (Roguelike)',
@@ -590,8 +586,6 @@ export const I18N: Record<Lang, Translations> = {
     battlesTitle: '战役管理',
     battleOfficialName: '官方战役',
     battleOfficialDesc: '决战坦克 v1.2.2 经典 51 关官方战役。',
-    battleMtName: 'MT 地图包',
-    battleMtDesc: '高难度 5 关 MT 特色地图包。',
     battleRandomName: '无尽随机',
     battleRandomDesc: '无限程序化随机生成的战场。',
     battleRoguelikeName: '铁血轮回 (Roguelike)',

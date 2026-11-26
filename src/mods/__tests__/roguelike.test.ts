@@ -12,7 +12,9 @@ import {
   createFreshRunState,
   getRunState,
   grantRelicToBuild,
+  MAX_SHIELD_LAYERS,
   switchMainGun,
+  syncBuildCapacities,
   upgradeWeapon,
 } from '../builtin/roguelike/state';
 import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
@@ -27,7 +29,9 @@ import {
   applyOffer,
   generateDraftOptions,
   generateShopStock,
+  getEventChoiceBlock,
   resolveFieldEventChoice,
+  rollRoguelikeDrop,
 } from '../builtin/roguelike/systems/lootSystem';
 import {
   applyPostBattleRecovery,
@@ -314,6 +318,29 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(b.shield).toBe(1);
     grantRelicToBuild(b, 'cursed_berserk_engine', true, run);
     expect(b.maxShield).toBe(0);
+
+    // Shield emitter event: Max Hull -2 for one Shield layer, capped at 4 layers, blocked at low Max Hull
+    const lab = FIELD_EVENTS.find((e) => e.id === 'shield_laboratory')!;
+    const emitter = lab.choices.find((c) => c.id === 'install_emitter')!;
+    const run2 = createFreshRunState('bastion', 0);
+    const b2 = run2.players['1'];
+    const hull0 = b2.maxHull;
+    expect(getEventChoiceBlock(b2, emitter)).toBeNull();
+    resolveFieldEventChoice(run2, lab.id, emitter.id, new DelphiRng(1));
+    expect(b2.maxHull).toBe(hull0 - 2);
+    expect(b2.maxShield).toBe(1);
+    expect(b2.shield).toBe(1);
+    b2.shieldMaxBonus = 10;
+    syncBuildCapacities(b2);
+    expect(b2.maxShield).toBe(MAX_SHIELD_LAYERS);
+    expect(getEventChoiceBlock(b2, emitter)).not.toBeNull();
+    const glass = createFreshRunState('amphibian', 0).players['1'];
+    expect(getEventChoiceBlock(glass, emitter)).not.toBeNull();
+
+    // Every event offers a "take neither" choice except deliberately negative ones
+    for (const ev of FIELD_EVENTS) {
+      expect(ev.choices.some((c) => c.id === 'leave'), ev.id).toBe(!ev.noLeave);
+    }
   });
 
   it('generates draft options & black market stock deterministically', () => {
@@ -475,6 +502,20 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     engine.damageTank(boss, 50, 1, pTank.id);
     expect(boss.armor).toBe(bossHp - 5);
 
+    // The Aegis twin carries a 2-layer shield: each layer eats a whole hit, then one layer regrows after 6s
+    const betaMeta = run.bosses.find((bm) => bm.role === 'beta')!;
+    const beta = engine.tanks.find((t) => t.id === betaMeta.tankId)!;
+    expect(betaMeta.shield).toEqual({ layers: 2, max: 2, regenMs: 0 });
+    const betaHp = beta.armor;
+    beta.invulnMs = 0;
+    engine.damageTank(beta, 3, 1, pTank.id);
+    engine.damageTank(beta, 3, 1, pTank.id);
+    expect(betaMeta.shield!.layers).toBe(0);
+    expect(beta.armor).toBe(betaHp);
+    for (let i = 0; i < 300; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(betaMeta.shield!.layers).toBe(1);
+    betaMeta.shield = undefined;
+
     // Defeating both bosses triggers immediate boss victory via checkStageOutcome
     for (const bmItem of run.bosses.slice()) {
       const bt = engine.tanks.find((t) => t.id === bmItem.tankId);
@@ -600,8 +641,8 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.floatingTexts.length).toBe(1);
     expect(engine.floatingTexts[0].payload).toEqual({
       kind: 'localized',
-      en: 'EMP FREEZE 5s',
-      zh: '电磁冻结 5秒',
+      en: 'EMP FREEZE 10s',
+      zh: '电磁冻结 10秒',
     });
 
     // Verify beforeRenderHud cancels vanilla HUD while Roguelike run is active
@@ -644,14 +685,22 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     engine.spawnCookieAt(100, 100, CookieType.HoldEnemy, 5000);
     expect(engine.cookies.map((c) => c.cookieType)).toEqual([CookieType.Caisson, CookieType.HoldEnemy]);
 
-    // (5) Cryo Capacitor doubles EMP Freeze (5s -> 10s); Shockwave Amplifier doubles Bomb damage (3 -> 6)
-    engine.holdEnemyMs = 0;
-    engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
-    expect(engine.holdEnemyMs).toBe(5000);
-    grantRelicToBuild(b, 'cryo_capacitor', true, run);
+    // (5) Pickup buffs: Aegis 10s (+5s relic), EMP Freeze 10s (+5s relic), Shockwave 5 dmg (+5 relic)
+    pTank.invulnMs = 0;
+    engine.applyCookieEffect(pTank, CookieType.Helmet);
+    expect(pTank.invulnMs).toBe(10000);
+    grantRelicToBuild(b, 'aegis_extender', true, run);
+    pTank.invulnMs = 0;
+    engine.applyCookieEffect(pTank, CookieType.Helmet);
+    expect(pTank.invulnMs).toBe(15000);
+
     engine.holdEnemyMs = 0;
     engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
     expect(engine.holdEnemyMs).toBe(10000);
+    grantRelicToBuild(b, 'cryo_capacitor', true, run);
+    engine.holdEnemyMs = 0;
+    engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
+    expect(engine.holdEnemyMs).toBe(15000);
 
     grantRelicToBuild(b, 'shockwave_amplifier', true, run);
     const dummy = engine.tanks.find((t) => !t.isPlayer && !t.dead);
@@ -661,8 +710,30 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       dummy.maxArmor = 20;
       dummy.armor = 20;
       engine.applyCookieEffect(pTank, CookieType.Bomb);
-      expect(dummy.armor).toBe(14);
+      expect(dummy.armor).toBe(10);
     }
+
+    // (6) Yellow Heart repairs 1 Hull; hidden treasure caches repair 2 Hull (capped at max)
+    pTank.armor = 1;
+    b.hull = 1;
+    engine.applyCookieEffect(pTank, CookieType.ArmorUp);
+    expect(pTank.armor).toBe(2);
+    expect(b.hull).toBe(2);
+    engine.applyCookieEffect(pTank, CookieType.MaxCaissonArmor);
+    expect(pTank.armor).toBe(Math.min(b.maxHull, 4));
+    expect(b.hull).toBe(pTank.armor);
+
+    // (7) Enemy drops roll a yellow Heart ~5% of the time (10% with Medic Beacon)
+    const countHearts = (pct: number) => {
+      const r = new DelphiRng(99);
+      let n = 0;
+      for (let i = 0; i < 4000; i++) if (rollRoguelikeDrop(r, pct) === CookieType.ArmorUp) n++;
+      return n / 4000;
+    };
+    expect(countHearts(5)).toBeGreaterThan(0.03);
+    expect(countHearts(5)).toBeLessThan(0.07);
+    expect(countHearts(10)).toBeGreaterThan(0.08);
+    expect(countHearts(10)).toBeLessThan(0.12);
 
     // (4) Stage-clear does not vacuum or auto-pay leftover coins: only picked-up scrap counts
     run.coins = [{ id: 1, owner: 1, x: 600, y: 40, value: 50, ageMs: 0, lifeMs: 14000 }];

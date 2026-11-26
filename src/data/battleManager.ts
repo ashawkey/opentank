@@ -2,14 +2,13 @@ import { DelphiRng } from '../engine/rng';
 import { StageData, generateRandomStage, isStageExcluded, parseStageDat } from './stageLoader';
 
 export const OFFICIAL_BATTLE_ID = 'official';
-export const MT_BATTLE_ID = 'mt-pack';
 export const RANDOM_BATTLE_ID = 'random';
 export const ROGUELIKE_BATTLE_ID = 'roguelike';
 export const STORAGE_CUSTOM_BATTLES = 'tank1d22_custom_battles_v1';
 
 /**
  * Extensible battle mode:
- * - 'campaign': Fixed sequence of stages from a Stage.dat pack (Official, MT Pack, MapEditor custom packs)
+ * - 'campaign': Fixed sequence of stages from a Stage.dat pack (Official, MapEditor custom packs)
  * - 'random': Endless procedurally generated stages
  * - 'roguelike': Reserved for future infinite roguelike mode with custom stage/reward generators
  */
@@ -21,9 +20,9 @@ export interface BattleDefinition {
   mode: BattleMode;
   source: BattleSource;
   name: string;
-  nameKey?: 'battleOfficialName' | 'battleMtName' | 'battleRandomName' | 'battleRoguelikeName';
+  nameKey?: 'battleOfficialName' | 'battleRandomName' | 'battleRoguelikeName';
   description?: string;
-  descriptionKey?: 'battleOfficialDesc' | 'battleMtDesc' | 'battleRandomDesc' | 'battleRoguelikeDesc';
+  descriptionKey?: 'battleOfficialDesc' | 'battleRandomDesc' | 'battleRoguelikeDesc';
   hasSplashRecord: boolean;
   stageCount: number;
   stages: StageData[];
@@ -247,20 +246,6 @@ export class BattleManager {
       dataUrl: './assets/data/Stage.dat',
     });
 
-    this.battles.set(MT_BATTLE_ID, {
-      id: MT_BATTLE_ID,
-      mode: 'campaign',
-      source: 'builtin',
-      name: 'MT Map Pack',
-      nameKey: 'battleMtName',
-      description: 'Challenging 5-level MT custom map pack.',
-      descriptionKey: 'battleMtDesc',
-      hasSplashRecord: false,
-      stageCount: 0,
-      stages: [],
-      dataUrl: './assets/data/MT_Stage.dat',
-    });
-
     this.battles.set(RANDOM_BATTLE_ID, {
       id: RANDOM_BATTLE_ID,
       mode: 'random',
@@ -289,7 +274,7 @@ export class BattleManager {
   }
 
   async loadBuiltInBattles(fetchFn: typeof fetch = fetch): Promise<void> {
-    const builtinIds = [OFFICIAL_BATTLE_ID, MT_BATTLE_ID];
+    const builtinIds = [OFFICIAL_BATTLE_ID];
     await Promise.all(
       builtinIds.map(async (id) => {
         const def = this.battles.get(id);

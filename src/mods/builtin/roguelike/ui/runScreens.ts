@@ -16,7 +16,7 @@ import { CoopFlow, DRAFT_SKIP_GOLD, getDepotRepairAmount, isHeldPhase } from '..
 import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
 import { canUpgradeWeapon, getMenu, getPlayerBuild, getWeaponLevel, runPlayerNums, totalGold } from '../state';
-import { describeOffer } from '../systems/lootSystem';
+import { describeOffer, getEventChoiceBlock } from '../systems/lootSystem';
 import { isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
 import type { ChassisId, RelicDef, RunState, WeaponSlot } from '../types';
 import {
@@ -818,6 +818,7 @@ export class RunScreens {
     if (!ev) return;
     const pn = this.shownPlayer();
     const m = getMenu(run, pn);
+    const eb = getPlayerBuild(run, pn);
     const interactive = this.interactive();
     const art = EVENT_ART[Math.max(0, Object.keys(FIELD_EVENT_MAP).indexOf(ev.id)) % EVENT_ART.length];
     const outcome = m.outcome ? (zh ? m.outcome.zh : m.outcome.en) : null;
@@ -825,15 +826,18 @@ export class RunScreens {
       ? `<div class="rl-outcome">★ ${run.playerCount === 2 ? `P${pn}：` : ''}${outcome}</div>
          ${interactive ? `<button class="rl-btn rl-btn-gold" id="rl-ev-continue" style="align-self:flex-end;">${zh ? '继续' : 'CONTINUE'} ▶</button>` : ''}`
       : `<div class="rl-choice-list">${ev.choices
-          .map(
-            (ch, i) => `<div class="rl-card t-silver${interactive ? '' : ' static-card'}" data-choice="${ch.id}">
+          .map((ch, i) => {
+            const block = getEventChoiceBlock(eb, ch);
+            const cls = block ? ' locked-readable' : interactive ? '' : ' static-card';
+            return `<div class="rl-card t-silver${cls}" data-choice="${ch.id}">
               <span class="rl-choice-key">${i + 1}</span>
               <div class="rl-card-head">
                 <span class="rl-card-title c-gold">${resolveLocalizedText(ch.label, lang)}</span>
                 <span class="rl-row-desc">${resolveLocalizedText(ch.hint, lang)}</span>
+                ${block ? `<span class="rl-row-desc" style="color:#f87171">✖ ${zh ? block.zh : block.en}</span>` : ''}
               </div>
-            </div>`
-          )
+            </div>`;
+          })
           .join('')}</div>`;
     const body = `
       <div class="rl-gold-frame" style="flex:1;">
@@ -863,6 +867,7 @@ export class RunScreens {
     if (interactive) {
       root.querySelectorAll<HTMLElement>('[data-choice]').forEach((el) =>
         el.addEventListener('click', () => {
+          if (el.classList.contains('locked-readable')) return;
           this.sfx('Reware');
           this.flow.dispatch({ t: 'event_choose', choiceId: el.dataset.choice! });
         })

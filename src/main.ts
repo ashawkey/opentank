@@ -3,6 +3,7 @@ import {
   BattleManager,
   OFFICIAL_BATTLE_ID,
   PersistedCustomBattle,
+  ROGUELIKE_BATTLE_ID,
   STORAGE_CUSTOM_BATTLES,
   createBattleProvider,
 } from './data/battleManager';
@@ -72,6 +73,14 @@ async function bootstrap(): Promise<void> {
   const loadingStatus = document.getElementById('loading-status') as HTMLElement;
   const loadingBar = document.getElementById('loading-bar') as HTMLElement;
 
+  // Menu screens are laid out on the native 640x480 grid and zoomed as a whole to match the canvas scale
+  const applyUiZoom = () => {
+    const z = Math.min(canvasFrame.clientWidth / 640, canvasFrame.clientHeight / 480);
+    if (z > 0) document.documentElement.style.setProperty('--ui-zoom', String(z));
+  };
+  new ResizeObserver(applyUiZoom).observe(canvasFrame);
+  applyUiZoom();
+
   let currentLang: Lang = detectDefaultLang();
   const tr = () => I18N[currentLang];
 
@@ -129,6 +138,42 @@ async function bootstrap(): Promise<void> {
   let activeManualSlotIdx: number | null = null;
   let inspectedBattleId: string = OFFICIAL_BATTLE_ID;
 
+  /** Iron Protocol battle already lost (defeat curtain, score or game-over screen): no save may be written anymore */
+  const isRoguelikeRunLost = (): boolean =>
+    engine.battleMode === 'roguelike' &&
+    (engine.state === 'game_over' ||
+      (engine.state === 'stage_out' && engine.stageOut?.won === false) ||
+      (engine.state === 'stage_score' && engine.stageScore?.won === false));
+
+  /** Deletes every save (auto, online auto, manual) that belongs to the Iron Protocol run that was just lost */
+  const purgeLostRoguelikeRunSaves = (): void => {
+    const runIdOf = (slot: SaveSlotData | null | undefined) =>
+      (slot?.modData?.[ROGUELIKE_MOD_ID] as { runId?: number } | undefined)?.runId;
+    const lostRunId = runIdOf({ modData: engine.modData } as SaveSlotData);
+    const isRoguelike = (slot: SaveSlotData | null) => slot?.battleId === ROGUELIKE_BATTLE_ID;
+    // Runs saved before runIds existed: drop the slots this session was writing to
+    const belongsToRun = (slot: SaveSlotData | null, isCurrentSlot: boolean) =>
+      isRoguelike(slot) && (lostRunId ? runIdOf(slot) === lostRunId : isCurrentSlot);
+
+    if (belongsToRun(autoSaveSlot, true)) {
+      autoSaveSlot = null;
+      saveJson(STORAGE_AUTOSAVE, null);
+    }
+    if (belongsToRun(onlineAutoSave, true)) {
+      onlineAutoSave = null;
+      saveJson(STORAGE_ONLINE_AUTOSAVE, null);
+    }
+    let manualChanged = false;
+    for (let i = 0; i < MANUAL_SLOT_COUNT; i++) {
+      if (belongsToRun(saveSlots[i], i === activeManualSlotIdx)) {
+        saveSlots[i] = null;
+        manualChanged = true;
+      }
+    }
+    if (manualChanged) saveJson(STORAGE_SAVES, saveSlots);
+    activeManualSlotIdx = null;
+  };
+
   const input = new InputManager();
   const renderer = new Renderer(canvas, assets);
   renderer.hideLegacyTitleText = true;
@@ -173,6 +218,8 @@ async function bootstrap(): Promise<void> {
       if (state === 'hiscore' && !isOnlinePlaying()) {
         saveJson(STORAGE_HISCORE, engine.highScores);
       }
+      // Iron Protocol is permadeath: once a battle is lost (results screen starts) the run's saves are gone
+      if (isRoguelikeRunLost()) purgeLostRoguelikeRunSaves();
       if (state === 'stage_intro' && engine.hasActiveRun) {
         const snap = engine.exportSaveSlot(getBattleNameById(engine.battleId));
         if (isOnlinePlaying()) {
@@ -1351,7 +1398,7 @@ async function bootstrap(): Promise<void> {
       const isUnlocked = unlocked.has(entry.recordIndex);
       const cell = document.createElement('div');
       cell.className = `stage-btn ${isCurrent ? 'stage-current' : isUnlocked ? 'stage-unlocked' : 'stage-locked'}`;
-      const statusIcon = isCurrent ? '▶' : isUnlocked ? '✓' : '🔒';
+      const statusIcon = isCurrent ? '▶' : isUnlocked ? '✓' : '✕';
       const cap = (entry.stage.caption || '-').replace(/\n/g, ' ');
       cell.innerHTML = `<span class="stage-num"><span>${t.stageMapNum(entry.displayNum)}</span><span>${statusIcon}</span></span><span class="stage-cap">${isUnlocked ? cap : t.stageLocked}</span>`;
       grid.append(cell);
@@ -1857,7 +1904,7 @@ async function bootstrap(): Promise<void> {
             engine.state === 'stage_out' ||
             engine.state === 'stage_score';
           if (wasPlaying) {
-            if (engine.hasActiveRun) {
+            if (engine.hasActiveRun && !isRoguelikeRunLost()) {
               onlineAutoSave = engine.exportSaveSlot(getBattleNameById(engine.battleId));
               saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
             }

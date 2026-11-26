@@ -10,7 +10,6 @@ import {
   COIN_ROWS,
   GOLD,
   SHIELD_PIP_EMPTY,
-  SHIELD_PIP_PALETTE,
   SHIELD_PIP_ROWS,
   box,
   ditherDisc,
@@ -38,6 +37,16 @@ function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
   ] as const) {
     rect(ctx, sx > 0 ? bx : bx - len + 1, by, len, 1, color);
     rect(ctx, bx, sy > 0 ? by : by - len + 1, 1, len, color);
+  }
+}
+
+/** Shield layers as concentric rotating blue rings around a tank (one ring per layer, read by counting) */
+function shieldRings(ctx: CanvasRenderingContext2D, cx: number, cy: number, layers: number, tick: number): void {
+  for (let i = 0; i < layers; i++) {
+    const r = 18 + i * 3;
+    const phase = (i & 1 ? -1 : 1) * (tick >> 1) + i * 4;
+    ring(ctx, cx, cy, r + 1, 'rgba(11,42,74,0.85)', { dash: 10, gap: 4, phase });
+    ring(ctx, cx, cy, r, i & 1 ? '#38bdf8' : '#7dd3fc', { dash: 10, gap: 4, phase });
   }
 }
 
@@ -122,17 +131,7 @@ export function renderRoguelikePlayfield(
       reloadPeak.delete(pt);
     }
 
-    if (b.shield > 0) {
-      // Rotating 4-arc bubble, one arc per 90° — brighter with more shields
-      const r = 19;
-      ring(ctx, cx, cy, r, 'rgba(14,116,144,0.9)', { dash: 9, gap: 6, phase: tick >> 1 });
-      ring(ctx, cx, cy, r - 1, '#7dd3fc', { dash: 6, gap: 9, phase: (tick >> 1) + 1 });
-      // Shield count pips beside the bubble (above the tank when near the bottom edge)
-      const py = cy + 30 > 480 ? cy - 31 : cy + 21;
-      for (let i = 0; i < b.maxShield; i++) {
-        pattern(ctx, SHIELD_PIP_ROWS, i < b.shield ? SHIELD_PIP_PALETTE : SHIELD_PIP_EMPTY, cx - b.maxShield * 3 + i * 6, py);
-      }
-    }
+    shieldRings(ctx, cx, cy, b.shield, tick);
 
     if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
       brackets(ctx, cx - 20, cy - 20, 41, 41, blink ? '#ffffff' : GOLD.pale);
@@ -181,6 +180,7 @@ export function renderRoguelikePlayfield(
     const sy = Math.round(tank.y + OY);
     const primary = ELITE_AFFIXES[em.affixes[0]];
     const pulse = blink ? 1 : 0;
+    if (em.shield) shieldRings(ctx, sx + 16, sy + 16, em.shield.layers, tick);
     brackets(ctx, sx - 2 - pulse, sy - 2 - pulse, 36 + pulse * 2, 36 + pulse * 2, primary.color, 6);
 
     if (em.affixes.includes('commander')) {
@@ -216,6 +216,7 @@ export function renderRoguelikePlayfield(
         const sx = Math.round(tank.x + OX);
         const sy = Math.round(tank.y + OY);
         const col = bm.enraged ? (blink ? '#ffffff' : '#ff4040') : bossSpec.accentColor;
+        if (bm.shield) shieldRings(ctx, sx + 16, sy + 16, bm.shield.layers, tick);
         const o = 4 + (((tick >> 3) & 1) as number);
         brackets(ctx, sx - o, sy - o, 32 + o * 2, 32 + o * 2, '#000', 8);
         brackets(ctx, sx - o + 1, sy - o + 1, 30 + o * 2, 30 + o * 2, col, 7);
