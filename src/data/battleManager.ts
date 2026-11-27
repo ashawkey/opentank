@@ -1,42 +1,32 @@
 import { DelphiRng } from '../engine/rng';
+import type { LocalizedText } from '../mods/modHost';
 import { StageData, generateRandomStage, isStageExcluded, parseStageDat } from './stageLoader';
 
 export const OFFICIAL_BATTLE_ID = 'official';
 export const RANDOM_BATTLE_ID = 'random';
 export const ROGUELIKE_BATTLE_ID = 'roguelike';
-export const STORAGE_CUSTOM_BATTLES = 'tank1d22_custom_battles_v1';
 
 /**
  * Extensible battle mode:
- * - 'campaign': Fixed sequence of stages from a Stage.dat pack (Official, MapEditor custom packs)
+ * - 'campaign': Fixed sequence of stages from a Stage.dat pack (Official; mods may register more via registerBattle)
  * - 'random': Endless procedurally generated stages
  * - 'roguelike': Reserved for future infinite roguelike mode with custom stage/reward generators
  */
 export type BattleMode = 'campaign' | 'random' | 'roguelike';
-export type BattleSource = 'builtin' | 'custom';
 
 export interface BattleDefinition {
   id: string;
   mode: BattleMode;
-  source: BattleSource;
-  name: string;
+  name: LocalizedText;
   nameKey?: 'battleOfficialName' | 'battleRandomName' | 'battleRoguelikeName';
-  description?: string;
+  description?: LocalizedText;
   descriptionKey?: 'battleOfficialDesc' | 'battleRandomDesc' | 'battleRoguelikeDesc';
   hasSplashRecord: boolean;
   stageCount: number;
   stages: StageData[];
   dataUrl?: string;
-  createdAt?: string;
-  rawBase64?: string;
-}
-
-export interface PersistedCustomBattle {
-  id: string;
-  name: string;
-  description?: string;
-  createdAt: string;
-  rawBase64: string;
+  /** Mod that registered this battle (removed when the mod is disabled; required by both online peers) */
+  ownerModId?: string;
 }
 
 export interface BattleStageResolution {
@@ -70,30 +60,6 @@ export interface BattleStageProvider {
 export function detectHasSplashRecord(stages: StageData[]): boolean {
   if (stages.length <= 1) return false;
   return stages[0].caption.trim().toLowerCase().startsWith('splash');
-}
-
-export function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  if (typeof btoa === 'function') return btoa(binary);
-  return Buffer.from(bytes).toString('base64');
-}
-
-export function base64ToArrayBuffer(base64: string): ArrayBuffer {
-  if (typeof atob === 'function') {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes.buffer;
-  }
-  const buf = Buffer.from(base64, 'base64');
-  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 }
 
 export class CampaignStageProvider implements BattleStageProvider {
@@ -235,7 +201,6 @@ export class BattleManager {
     this.battles.set(OFFICIAL_BATTLE_ID, {
       id: OFFICIAL_BATTLE_ID,
       mode: 'campaign',
-      source: 'builtin',
       name: 'Official Campaign',
       nameKey: 'battleOfficialName',
       description: 'Classic 51-level campaign from Battle Tank v1.2.2.',
@@ -249,7 +214,6 @@ export class BattleManager {
     this.battles.set(RANDOM_BATTLE_ID, {
       id: RANDOM_BATTLE_ID,
       mode: 'random',
-      source: 'builtin',
       name: 'Endless Random',
       nameKey: 'battleRandomName',
       description: 'Infinite procedurally generated battlefields.',
@@ -262,7 +226,6 @@ export class BattleManager {
     this.battles.set(ROGUELIKE_BATTLE_ID, {
       id: ROGUELIKE_BATTLE_ID,
       mode: 'roguelike',
-      source: 'builtin',
       name: 'Iron Protocol (Roguelike)',
       nameKey: 'battleRoguelikeName',
       description: '3-Act branching Roguelike campaign with chassis, weapon mods, relics, elites, and bosses.',
@@ -304,6 +267,12 @@ export class BattleManager {
     this.battles.set(battle.id, battle);
   }
 
+  unregisterByOwner(ownerModId: string): void {
+    for (const [id, def] of this.battles) {
+      if (def.ownerModId === ownerModId) this.battles.delete(id);
+    }
+  }
+
   getBattle(id: string): BattleDefinition | undefined {
     return this.battles.get(id);
   }
@@ -319,77 +288,5 @@ export class BattleManager {
   getOfficialSplashStage(): StageData | null {
     const official = this.battles.get(OFFICIAL_BATTLE_ID);
     return official && official.stages.length > 0 ? official.stages[0] : null;
-  }
-
-  importCustomBattle(name: string, buffer: ArrayBuffer, description?: string): BattleDefinition {
-    const stages = parseStageDat(buffer);
-    if (stages.length === 0) {
-      throw new Error('INVALID_STAGE_DAT');
-    }
-    const cleanName = name.trim() || 'Custom Battle';
-    const hasSplash = detectHasSplashRecord(stages);
-    const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const def: BattleDefinition = {
-      id,
-      mode: 'campaign',
-      source: 'custom',
-      name: cleanName,
-      description: description?.trim() || undefined,
-      hasSplashRecord: hasSplash,
-      stageCount: hasSplash ? Math.max(0, stages.length - 1) : stages.length,
-      stages,
-      createdAt: new Date().toLocaleDateString(),
-      rawBase64: arrayBufferToBase64(buffer),
-    };
-    this.battles.set(id, def);
-    return def;
-  }
-
-  deleteCustomBattle(id: string): boolean {
-    const def = this.battles.get(id);
-    if (!def || def.source !== 'custom') return false;
-    return this.battles.delete(id);
-  }
-
-  exportCustomBattlesForStorage(): PersistedCustomBattle[] {
-    const list: PersistedCustomBattle[] = [];
-    for (const def of this.battles.values()) {
-      if (def.source === 'custom' && def.rawBase64) {
-        list.push({
-          id: def.id,
-          name: def.name,
-          description: def.description,
-          createdAt: def.createdAt ?? '',
-          rawBase64: def.rawBase64,
-        });
-      }
-    }
-    return list;
-  }
-
-  loadCustomBattlesFromList(items: PersistedCustomBattle[]): void {
-    for (const item of items) {
-      if (!item || !item.id || !item.rawBase64) continue;
-      try {
-        const ab = base64ToArrayBuffer(item.rawBase64);
-        const stages = parseStageDat(ab);
-        if (stages.length === 0) continue;
-        const hasSplash = detectHasSplashRecord(stages);
-        this.battles.set(item.id, {
-          id: item.id,
-          mode: 'campaign',
-          source: 'custom',
-          name: item.name || 'Custom Battle',
-          description: item.description,
-          hasSplashRecord: hasSplash,
-          stageCount: hasSplash ? Math.max(0, stages.length - 1) : stages.length,
-          stages,
-          createdAt: item.createdAt,
-          rawBase64: item.rawBase64,
-        });
-      } catch {
-        // Ignore corrupted persisted custom battles
-      }
-    }
   }
 }

@@ -88,12 +88,9 @@ export interface Translations {
   battleRandomDesc: string;
   battleRoguelikeName: string;
   battleRoguelikeDesc: string;
-  battleSourceBuiltin: string;
-  battleSourceCustom: string;
   battleEndlessTag: string;
   battleRoguelikeTag: string;
   battleStageCount: (n: number) => string;
-  btnImportBattle: string;
   btnNewSlot: string;
   newGameTitle: string;
   newGameBattleLabel: string;
@@ -111,8 +108,6 @@ export interface Translations {
   stageCurrent: string;
   slotUnlocked: (unlocked: number, total: number) => string;
   battleMissing: string;
-  importBattlePrompt: string;
-  importBattleInvalid: string;
   onlineBattleLabel: string;
 
   // Help
@@ -238,11 +233,7 @@ export interface Translations {
   modsEmpty: string;
   modsSourceBuiltin: string;
   modsSourceCustom: string;
-  modsImportBtn: string;
   modsDisableAll: string;
-  modsImportSuccess: (name: string) => string;
-  modsImportError: (msg: string) => string;
-  modsRemoveBtn: string;
   modsMoveUp: string;
   modsMoveDown: string;
   modsDepsLabel: (deps: string) => string;
@@ -329,12 +320,9 @@ export const I18N: Record<Lang, Translations> = {
     battleRandomDesc: 'Infinite procedurally generated battlefields.',
     battleRoguelikeName: 'Iron Protocol (Roguelike)',
     battleRoguelikeDesc: '3-Act branching strategy Roguelike with tank chassis, swappable weapons, relics, elites, events & bosses.',
-    battleSourceBuiltin: 'Built-in',
-    battleSourceCustom: 'Custom',
     battleEndlessTag: 'Endless',
     battleRoguelikeTag: 'Roguelike',
     battleStageCount: (n) => `${n} Stages`,
-    btnImportBattle: 'Import .dat',
     btnNewSlot: 'New',
     newGameTitle: 'New Battle',
     newGameBattleLabel: 'Battle',
@@ -352,8 +340,6 @@ export const I18N: Record<Lang, Translations> = {
     stageCurrent: 'Current',
     slotUnlocked: (u, t) => `${u}/${t}`,
     battleMissing: 'Missing Battle',
-    importBattlePrompt: 'Enter a name for this custom battle:',
-    importBattleInvalid: 'Invalid Stage.dat file (no stages found).',
     onlineBattleLabel: 'Battle',
 
     helpTitle: 'Help',
@@ -411,7 +397,7 @@ export const I18N: Record<Lang, Translations> = {
     onlineStageMismatch: 'Warning: stage packs differ between peers. Use identical battles to avoid desync.',
     onlineModMismatch: 'Warning: active mods or load order differ between peers (may cause desync).',
     onlineRequiredModMismatch: (mod, mine, theirs) => `This battle needs the same "${mod}" on both sides (you: ${mine}, partner: ${theirs}).`,
-    onlineBattleMissingGuest: 'Warning: Host selected a custom battle you do not have installed.',
+    onlineBattleMissingGuest: 'Warning: Host selected a battle you do not have installed (missing mod?).',
     onlineWaitingPartner: 'Waiting for partner...',
     onlineReconnectingBanner: 'Network unstable — trying to reconnect...',
     onlinePausedBy: (n) => `Paused by P${n}`,
@@ -499,12 +485,8 @@ export const I18N: Record<Lang, Translations> = {
     modsActiveSummary: (active, total) => `${active}/${total} Active`,
     modsEmpty: 'No mods installed.',
     modsSourceBuiltin: 'Built-in',
-    modsSourceCustom: 'Custom',
-    modsImportBtn: 'Import .js',
+    modsSourceCustom: 'External',
     modsDisableAll: 'Disable All',
-    modsImportSuccess: (name) => `Imported mod: ${name}`,
-    modsImportError: (msg) => `Import failed: ${msg}`,
-    modsRemoveBtn: 'Del',
     modsMoveUp: 'Move Up',
     modsMoveDown: 'Move Down',
     modsDepsLabel: (deps) => `Requires: ${deps}`,
@@ -590,12 +572,9 @@ export const I18N: Record<Lang, Translations> = {
     battleRandomDesc: '无限程序化随机生成的战场。',
     battleRoguelikeName: '铁血轮回 (Roguelike)',
     battleRoguelikeDesc: '三幕分支策略肉鸽模式：坦克底盘、可换装主副武器、遗物构筑、精英词缀、奇遇事件与战区首领。',
-    battleSourceBuiltin: '内置',
-    battleSourceCustom: '自定义',
     battleEndlessTag: '无尽',
     battleRoguelikeTag: '肉鸽',
     battleStageCount: (n) => `${n} 关`,
-    btnImportBattle: '导入 .dat',
     btnNewSlot: '新建',
     newGameTitle: '创建新战役',
     newGameBattleLabel: '选择战役',
@@ -613,8 +592,6 @@ export const I18N: Record<Lang, Translations> = {
     stageCurrent: '当前',
     slotUnlocked: (u, t) => `${u}/${t}`,
     battleMissing: '战役已删除',
-    importBattlePrompt: '请输入自定义战役名称：',
-    importBattleInvalid: '无效的 Stage.dat 文件（未找到关卡数据）。',
     onlineBattleLabel: '联机战役',
 
     helpTitle: '游戏帮助',
@@ -672,7 +649,7 @@ export const I18N: Record<Lang, Translations> = {
     onlineStageMismatch: '注意：双方关卡包数据不一致，请切换为相同战役以防不同步。',
     onlineModMismatch: '注意：双方启用的模组或加载顺序不一致，开局可能导致不同步。',
     onlineRequiredModMismatch: (mod, mine, theirs) => `该战役要求双方安装相同版本的「${mod}」（你：${mine}，队友：${theirs}）。`,
-    onlineBattleMissingGuest: '注意：房主选择了你本地未安装的自定义战役，开局将会不同步。',
+    onlineBattleMissingGuest: '注意：房主选择了你本地没有的战役（可能缺少对应模组），开局将会不同步。',
     onlineWaitingPartner: '正在等待队友响应...',
     onlineReconnectingBanner: '网络波动，正在尝试自动恢复连接...',
     onlinePausedBy: (n) => `P${n} 暂停了游戏`,
@@ -759,13 +736,9 @@ export const I18N: Record<Lang, Translations> = {
     modsHint: '启用、禁用或调整模组加载顺序。排序靠前的模组 Hook 会优先执行。',
     modsActiveSummary: (active, total) => `已启用 ${active}/${total}`,
     modsEmpty: '暂无已安装的模组。',
-    modsSourceBuiltin: '内置示例',
-    modsSourceCustom: '自定义',
-    modsImportBtn: '导入 .js',
+    modsSourceBuiltin: '内置',
+    modsSourceCustom: '外部',
     modsDisableAll: '全部禁用',
-    modsImportSuccess: (name) => `已导入模组：${name}`,
-    modsImportError: (msg) => `导入失败：${msg}`,
-    modsRemoveBtn: '删除',
     modsMoveUp: '上移',
     modsMoveDown: '下移',
     modsDepsLabel: (deps) => `依赖：${deps}`,

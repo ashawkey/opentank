@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { BattleManager, OFFICIAL_BATTLE_ID, createBattleProvider } from '../../data/battleManager';
 import { FIXED_TICK_MS } from '../../data/constants';
 import { StageData } from '../../data/stageLoader';
 import { GameEngine, PlayerInputState } from '../../engine/gameEngine';
@@ -186,5 +189,48 @@ describe('ModHost lifecycle, load order, dependencies & persistence', () => {
     expect(host2.listMods().map((r) => r.manifest.id)).toEqual(['mod-b', 'mod-a']);
     expect(host2.getEnabledModIds()).toEqual(['mod-b']);
     expect(host2.getActiveModCount()).toBe(1);
+  });
+});
+
+describe('ModApi battle registration', () => {
+  it('registers namespaced campaign battles from Stage.dat and removes them when the mod is disabled', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 303);
+    const battles = new BattleManager();
+    const host = new ModHost(engine, { battles });
+    const dat = readFileSync(resolve(__dirname, '../../../public/assets/data/Stage.dat'));
+    const buffer = dat.buffer.slice(dat.byteOffset, dat.byteOffset + dat.byteLength);
+    let registeredId = '';
+
+    host.register({
+      manifest: { id: 'map-pack', name: 'Map Pack', version: '1.0.0' },
+      setup(api) {
+        const stages = api.parseStageDat(buffer).slice(1, 4); // 3 playable maps, no Splash record
+        registeredId = api.registerBattle({ id: 'classic', name: { en: 'Classic 3', zh: '经典 3' }, stages });
+      },
+    });
+    expect(battles.getBattle('map-pack:classic')).toBeUndefined();
+
+    host.setEnabled('map-pack', true);
+    expect(registeredId).toBe('map-pack:classic');
+    const battle = battles.getBattle(registeredId)!;
+    expect(battle).toMatchObject({ mode: 'campaign', ownerModId: 'map-pack', stageCount: 3, hasSplashRecord: false });
+    expect(createBattleProvider(battle).getPlayableStages().length).toBe(3);
+
+    host.setEnabled('map-pack', false);
+    expect(battles.getBattle(registeredId)).toBeUndefined();
+    expect(battles.getBattle(OFFICIAL_BATTLE_ID)).toBeDefined();
+  });
+
+  it('rejects invalid battle definitions as a mod setup error', () => {
+    const host = new ModHost(new GameEngine([makeMinimalStage()], {}, 304), { battles: new BattleManager() });
+    host.register({
+      manifest: { id: 'bad-pack', name: 'Bad Pack', version: '1.0.0' },
+      setup(api) {
+        api.registerBattle({ id: 'empty', name: 'Empty', stages: [] });
+      },
+    });
+    expect(host.setEnabled('bad-pack', false)).toBe(true);
+    expect(host.setEnabled('bad-pack', true)).toBe(false);
+    expect(host.get('bad-pack')?.error).toMatch(/stages/);
   });
 });

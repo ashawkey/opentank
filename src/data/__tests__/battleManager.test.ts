@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  BattleDefinition,
   BattleManager,
   OFFICIAL_BATTLE_ID,
   RANDOM_BATTLE_ID,
@@ -29,6 +30,20 @@ function makeCustomPackBuffer(): ArrayBuffer {
   return out.buffer;
 }
 
+/** Registers the 5-map pack the way a mod would (`registerBattle` + `setBattleStages`) */
+function registerPackBattle(bm: BattleManager): BattleDefinition {
+  bm.registerBattle({
+    id: 'test-pack',
+    mode: 'campaign',
+    name: 'Test Pack',
+    hasSplashRecord: false,
+    stageCount: 0,
+    stages: [],
+  });
+  bm.setBattleStages('test-pack', parseStageDat(makeCustomPackBuffer()));
+  return bm.getBattle('test-pack')!;
+}
+
 describe('BattleManager & Extensible Battle System', () => {
   it('registers only the Official (51 playable), Endless Random and Iron Protocol built-in battles', () => {
     const bm = new BattleManager();
@@ -52,36 +67,19 @@ describe('BattleManager & Extensible Battle System', () => {
     expect(res.stage.caption).toContain('Stage 3');
   });
 
-  it('imports, persists, reloads, and deletes custom .dat battles without touching built-ins', () => {
+  it('lets mods register extra campaign battles via registerBattle()', () => {
     const bm = new BattleManager();
-    const custom = bm.importCustomBattle('My MapEditor Pack', makeCustomPackBuffer(), 'Custom 5-level pack');
+    const pack = registerPackBattle(bm);
 
-    expect(custom.source).toBe('custom');
-    expect(custom.name).toBe('My MapEditor Pack');
-    expect(custom.stageCount).toBe(5);
-    expect(bm.getBattle(custom.id)).toBeDefined();
-
-    // Persist and reload into a fresh BattleManager
-    const serialized = bm.exportCustomBattlesForStorage();
-    expect(serialized.length).toBe(1);
-
-    const bm2 = new BattleManager();
-    bm2.loadCustomBattlesFromList(serialized);
-    const reloaded = bm2.getBattle(custom.id);
-    expect(reloaded).toBeDefined();
-    expect(reloaded!.name).toBe('My MapEditor Pack');
-    expect(reloaded!.stages.length).toBe(5);
-
-    // Built-in battles cannot be deleted; custom battles can
-    expect(bm2.deleteCustomBattle(OFFICIAL_BATTLE_ID)).toBe(false);
-    expect(bm2.deleteCustomBattle(RANDOM_BATTLE_ID)).toBe(false);
-    expect(bm2.deleteCustomBattle(custom.id)).toBe(true);
-    expect(bm2.getBattle(custom.id)).toBeUndefined();
+    expect(bm.getBattle(pack.id)).toBe(pack);
+    expect(bm.getAllBattles().map((b) => b.id)).toContain(pack.id);
+    expect(createBattleProvider(pack).getPlayableStages().length).toBe(5);
+    expect(bm.getDefaultBattle().id).toBe(OFFICIAL_BATTLE_ID);
   });
 
   it('unlocks levels one-by-one in game and persists battleId + unlockedStages in SaveSlotData', () => {
     const bm = new BattleManager();
-    const packBattle = bm.importCustomBattle('Custom Pack', makeCustomPackBuffer());
+    const packBattle = registerPackBattle(bm);
     const packId = packBattle.id;
 
     const engine = new GameEngine(packBattle.stages, {}, 77);

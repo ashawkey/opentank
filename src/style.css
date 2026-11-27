@@ -790,8 +790,7 @@ textarea {
   flex-shrink: 0;
 }
 
-.slot-battle-tag,
-.battle-badge {
+.slot-battle-tag {
   display: inline-block;
   flex-shrink: 0;
   padding: 0 4px;
@@ -807,10 +806,6 @@ textarea {
 
 .slot-battle-missing {
   background: #f87171;
-}
-
-.battle-badge-custom {
-  background: #7dd3fc;
 }
 
 /* =========================================================
@@ -868,26 +863,6 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.battle-card-del {
-  flex-shrink: 0;
-  height: 16px;
-  padding: 0 4px;
-  border: 3px solid transparent;
-  border-image: url('/assets/sprites/rl/btn_red.png') 4 fill / 4px repeat;
-  background: none;
-  color: #fee2e2;
-  font: inherit;
-  font-size: 9px;
-  font-weight: 800;
-  line-height: 1;
-  text-shadow: 1px 1px 0 #000;
-  cursor: pointer;
-}
-
-.battle-card-del:hover {
-  filter: brightness(1.25);
 }
 
 .battle-card-meta {
@@ -1276,6 +1251,7 @@ textarea {
   color: var(--gold-bright);
   background: var(--kit) repeat, #4a4026;
   box-shadow: inset 0 0 0 1px #9a7827;
+  white-space: pre-line;
 }
 
 .mods-status-msg.error {

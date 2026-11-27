@@ -35,7 +35,6 @@ export {
 export {
   ModHost,
   STORAGE_MOD_STATE,
-  STORAGE_CUSTOM_MODS,
   resolveLocalizedText,
   type LocalizedText,
   type ModSource,
@@ -46,9 +45,15 @@ export {
   type ModPlugin,
   type ModRecord,
   type PersistedModState,
-  type PersistedCustomModScript,
   type ModHostOptions,
 } from './modHost';
+
+export {
+  loadExternalMods,
+  parseExternalManifest,
+  type ExternalModManifest,
+  type ExternalModScanResult,
+} from './externalMods';
 
 export {
   ironProtocolMod,

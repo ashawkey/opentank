@@ -1,8 +1,11 @@
+import type { BattleManager } from '../data/battleManager';
+import { type StageData, parseStageDat } from '../data/stageLoader';
 import type { GameEngine } from '../engine/gameEngine';
 import type { Lang } from '../i18n';
 import type { HookHandler, HookName } from './hooks';
 
 export type LocalizedText = string | { en: string; zh: string };
+/** `custom` = external mod loaded from the desktop `mods/` folder */
 export type ModSource = 'builtin' | 'custom';
 
 export interface ModManifest {
@@ -35,6 +38,15 @@ export interface ModUiApi {
   closeAllOverlays(): void;
 }
 
+export interface ModBattleDefinition {
+  /** Local id; the registered battle id is `<modId>:<id>` (stable across launches for save slots) */
+  id: string;
+  name: LocalizedText;
+  description?: LocalizedText;
+  /** Fixed stage sequence, e.g. from `api.parseStageDat(buffer)`. A leading "Splash" record is used as the demo. */
+  stages: StageData[];
+}
+
 export interface ModApi {
   readonly modId: string;
   readonly engine: GameEngine;
@@ -46,6 +58,10 @@ export interface ModApi {
   setData<T extends Record<string, unknown>>(data: T): void;
   clearData(): void;
   getLang(): Lang;
+  /** Add a campaign battle to the battle lists; removed automatically when this mod is disabled. Returns its id. */
+  registerBattle(def: ModBattleDefinition): string;
+  /** Parse an original-format Stage.dat / MapEditor pack */
+  parseStageDat(buffer: ArrayBuffer): StageData[];
 }
 
 export interface ModPlugin {
@@ -71,19 +87,14 @@ export interface PersistedModState {
 
 export interface ModHostOptions {
   overlayContainer?: HTMLElement | null;
+  /** Target for `api.registerBattle()` */
+  battles?: BattleManager | null;
   getLang?: () => Lang;
   /** Called after a mod UI overlay opens or closes (lets the app re-sync its own menus) */
   onOverlayChange?: () => void;
 }
 
 export const STORAGE_MOD_STATE = 'tank1d22_mods_v1';
-export const STORAGE_CUSTOM_MODS = 'tank1d22_custom_mods_v1';
-
-export interface PersistedCustomModScript {
-  id: string;
-  filename: string;
-  code: string;
-}
 
 export function resolveLocalizedText(text: LocalizedText | undefined, lang: Lang): string {
   if (!text) return '';
@@ -108,7 +119,7 @@ interface ActiveOverlayEntry {
 
 /**
  * Central Mod lifecycle manager:
- * - Registers built-in and dynamically imported custom ModPlugins
+ * - Registers built-in ModPlugins and (desktop only) external mods from the `mods/` folder
  * - Manages enable/disable, dependency checks, deterministic load order, and error isolation
  * - Provides each mod a scoped ModApi (hooks tagged by owner, modData namespace, DOM UI overlays)
  */
@@ -118,6 +129,7 @@ export class ModHost {
   private loadOrder: string[] = [];
   private readonly changeListeners = new Set<() => void>();
   private readonly overlayContainer: HTMLElement | null;
+  private readonly battles: BattleManager | null;
   private readonly onOverlayChange: (() => void) | null;
   private readonly getLangFn: () => Lang;
   private readonly activeOverlays = new Map<string, ActiveOverlayEntry>();
@@ -126,6 +138,7 @@ export class ModHost {
   constructor(engine: GameEngine, options: ModHostOptions = {}) {
     this.engine = engine;
     this.overlayContainer = options.overlayContainer ?? null;
+    this.battles = options.battles ?? null;
     this.getLangFn = options.getLang ?? (() => 'en');
     this.onOverlayChange = options.onOverlayChange ?? null;
   }
@@ -368,52 +381,6 @@ export class ModHost {
     this.reloadActiveMods();
   }
 
-  /**
-   * Dynamically load an ES module mod script from source text (e.g. user-imported .js/.mjs file).
-   * Expects `export default { manifest: { id, name, version }, setup(api) { ... } }`.
-   */
-  async importModFromSource(
-    sourceCode: string,
-    filename = 'custom-mod.js'
-  ): Promise<ModPlugin> {
-    const blob = new Blob([sourceCode], { type: 'text/javascript' });
-    const url = URL.createObjectURL(blob);
-    try {
-      const mod = (await import(/* @vite-ignore */ url)) as { default?: unknown };
-      const plugin = mod?.default as Partial<ModPlugin> | undefined;
-      if (
-        !plugin ||
-        typeof plugin !== 'object' ||
-        !plugin.manifest ||
-        typeof plugin.manifest.id !== 'string' ||
-        !plugin.manifest.id.trim() ||
-        typeof plugin.setup !== 'function'
-      ) {
-        throw new Error(
-          `Invalid mod module (${filename}): must export default { manifest: { id, name, version }, setup(api) }`
-        );
-      }
-
-      const normalized: ModPlugin = {
-        manifest: {
-          id: plugin.manifest.id.trim(),
-          name: plugin.manifest.name ?? plugin.manifest.id.trim(),
-          version: plugin.manifest.version ?? '1.0.0',
-          author: plugin.manifest.author,
-          description: plugin.manifest.description,
-          dependencies: plugin.manifest.dependencies,
-          source: 'custom',
-        },
-        setup: plugin.setup,
-        teardown: plugin.teardown,
-      };
-      this.register(normalized);
-      return normalized;
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
   private getMissingDependencies(manifest: ModManifest): string[] {
     if (!manifest.dependencies || manifest.dependencies.length === 0) return [];
     const missing: string[] = [];
@@ -436,6 +403,7 @@ export class ModHost {
     } catch (err) {
       this.engine.hooks.unregisterByOwner(modId);
       this.closeOverlaysByOwner(modId);
+      this.battles?.unregisterByOwner(modId);
       entry.active = false;
       entry.enabled = false;
       entry.cleanup = null;
@@ -452,6 +420,7 @@ export class ModHost {
     }
     this.engine.hooks.unregisterByOwner(modId);
     this.closeOverlaysByOwner(modId);
+    this.battles?.unregisterByOwner(modId);
     entry.cleanup = null;
     entry.active = false;
   }
@@ -474,7 +443,37 @@ export class ModHost {
       setData: (data) => this.engine.setModData(modId, data),
       clearData: () => this.engine.clearModData(modId),
       getLang: () => this.getLangFn(),
+      registerBattle: (def) => this.registerModBattle(modId, def),
+      parseStageDat,
     };
+  }
+
+  private registerModBattle(modId: string, def: ModBattleDefinition): string {
+    const battles = this.battles;
+    if (!battles) throw new Error('registerBattle is unavailable (no BattleManager)');
+    // Late async calls (e.g. after a fetch) must not resurrect battles of a mod disabled meanwhile
+    if (!this.entries.get(modId)?.enabled) throw new Error(`registerBattle: mod "${modId}" is disabled`);
+    const localId = typeof def?.id === 'string' ? def.id.trim() : '';
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(localId)) {
+      throw new Error('registerBattle: "id" must be letters, digits, ".", "_" or "-"');
+    }
+    if (!Array.isArray(def.stages) || def.stages.length === 0) {
+      throw new Error(`registerBattle(${localId}): "stages" must be a non-empty array`);
+    }
+    const id = `${modId}:${localId}`;
+    battles.registerBattle({
+      id,
+      mode: 'campaign',
+      name: def.name ?? localId,
+      description: def.description,
+      hasSplashRecord: false,
+      stageCount: 0,
+      stages: [],
+      ownerModId: modId,
+    });
+    battles.setBattleStages(id, def.stages);
+    this.notifyChange();
+    return id;
   }
 
   private openOverlay(

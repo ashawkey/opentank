@@ -2,9 +2,7 @@ import {
   BattleDefinition,
   BattleManager,
   OFFICIAL_BATTLE_ID,
-  PersistedCustomBattle,
   ROGUELIKE_BATTLE_ID,
-  STORAGE_CUSTOM_BATTLES,
   createBattleProvider,
 } from './data/battleManager';
 import {
@@ -26,12 +24,11 @@ import { Renderer } from './render/renderer';
 import { I18N, Lang } from './i18n';
 import {
   ModHost,
-  PersistedCustomModScript,
   PersistedModState,
   ROGUELIKE_MOD_ID,
-  STORAGE_CUSTOM_MODS,
   STORAGE_MOD_STATE,
   ironProtocolMod,
+  loadExternalMods,
   resolveLocalizedText,
 } from './mods';
 
@@ -101,13 +98,10 @@ async function bootstrap(): Promise<void> {
   setProgress(92, tr().loadingText);
   const battleManager = new BattleManager();
   await battleManager.loadBuiltInBattles();
-  battleManager.loadCustomBattlesFromList(
-    loadJson<PersistedCustomBattle[]>(STORAGE_CUSTOM_BATTLES, [])
-  );
 
   const getBattleName = (battle: BattleDefinition): string => {
     const t = tr();
-    return battle.nameKey ? t[battle.nameKey] : battle.name;
+    return battle.nameKey ? t[battle.nameKey] : resolveLocalizedText(battle.name, currentLang);
   };
 
   const getBattleNameById = (battleId?: string, fallback?: string): string => {
@@ -120,7 +114,7 @@ async function bootstrap(): Promise<void> {
   const getBattleDesc = (battle: BattleDefinition): string => {
     const t = tr();
     if (battle.descriptionKey) return t[battle.descriptionKey];
-    if (battle.description) return battle.description;
+    if (battle.description) return resolveLocalizedText(battle.description, currentLang);
     return battle.mode === 'random' || battle.mode === 'roguelike'
       ? t.stageEndlessHint
       : t.battleStageCount(battle.stageCount);
@@ -250,19 +244,14 @@ async function bootstrap(): Promise<void> {
   // ---------- ModHost Setup & Persistence ----------
   const modHost = new ModHost(engine, {
     overlayContainer: modOverlayRoot,
+    battles: battleManager,
     getLang: () => currentLang,
     // A mod overlay closing on Title (e.g. leaving an Iron Protocol run) must bring the Start Menu back
     onOverlayChange: () => syncOverlaysWithEngineState(),
   });
   modHost.register(ironProtocolMod);
-  const persistedCustomMods = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []);
-  for (const script of persistedCustomMods) {
-    try {
-      await modHost.importModFromSource(script.code, script.filename);
-    } catch {
-      // Ignore broken persisted custom mod scripts on startup
-    }
-  }
+  // Desktop build: external mods from `mods/<folder>/manifest.json` next to the executable (no-op on web)
+  const externalModScan = await loadExternalMods(modHost);
   modHost.applyPersistedState(loadJson<PersistedModState | null>(STORAGE_MOD_STATE, null));
   // Linked Roguelike battle mode starts inactive until a Roguelike battle is launched or loaded
   if (engine.battleMode !== 'roguelike' && modHost.get(ROGUELIKE_MOD_ID)?.enabled) {
@@ -272,11 +261,14 @@ async function bootstrap(): Promise<void> {
     saveJson(STORAGE_MOD_STATE, modHost.exportPersistedState());
     refreshStartMenuContent();
     if (!modalMods.classList.contains('hidden')) renderModsModal();
+    // Mods may add/remove battles (api.registerBattle)
+    if (!modalNewGame.classList.contains('hidden')) populateNewGameModal();
+    if (!modalStage.classList.contains('hidden')) renderBattlesModal();
   });
 
   /** Mod a battle cannot run without (both online peers must have the same version installed) */
   const requiredModForBattle = (battle: BattleDefinition | undefined): string | null =>
-    battle?.mode === 'roguelike' ? ROGUELIKE_MOD_ID : null;
+    battle?.ownerModId ?? (battle?.mode === 'roguelike' ? ROGUELIKE_MOD_ID : null);
   const modDisplayName = (modId: string): string => {
     const rec = modHost.get(modId);
     return rec ? resolveLocalizedText(rec.manifest.name, currentLang) : modId;
@@ -570,7 +562,6 @@ async function bootstrap(): Promise<void> {
         openModal(modalStage);
         break;
       case 'open-mods':
-        clearModsStatus();
         renderModsModal();
         openModal(modalMods);
         break;
@@ -612,21 +603,12 @@ async function bootstrap(): Promise<void> {
   const modsListEl = document.getElementById('mods-list') as HTMLElement;
   const modsCountSub = document.getElementById('mods-count-sub') as HTMLElement;
   const modsStatusMsg = document.getElementById('mods-status-msg') as HTMLElement;
-  const btnImportMod = document.getElementById('btn-import-mod') as HTMLButtonElement;
-  const modFileInput = document.getElementById('mod-file-input') as HTMLInputElement;
   const btnModsDisableAll = document.getElementById('btn-mods-disable-all') as HTMLButtonElement;
 
-  function showModsStatus(msg: string, isError = false): void {
-    modsStatusMsg.textContent = msg;
-    modsStatusMsg.classList.toggle('error', isError);
-    modsStatusMsg.classList.remove('hidden');
-  }
-
-  function clearModsStatus(): void {
-    modsStatusMsg.textContent = '';
-    modsStatusMsg.classList.remove('error');
-    modsStatusMsg.classList.add('hidden');
-  }
+  // External mods that failed to load stay listed until the next launch
+  modsStatusMsg.textContent = externalModScan.errors.join('\n');
+  modsStatusMsg.classList.add('error');
+  modsStatusMsg.classList.toggle('hidden', externalModScan.errors.length === 0);
 
   function renderModsModal(): void {
     const t = tr();
@@ -655,7 +637,6 @@ async function bootstrap(): Promise<void> {
       checkbox.checked = rec.enabled;
       checkbox.addEventListener('change', () => {
         sound.play('Select');
-        clearModsStatus();
         modHost.setEnabled(rec.manifest.id, checkbox.checked);
       });
       toggleWrap.appendChild(checkbox);
@@ -740,22 +721,6 @@ async function bootstrap(): Promise<void> {
       });
       actions.appendChild(downBtn);
 
-      if (rec.manifest.source === 'custom') {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'game-btn game-btn-danger mod-order-btn';
-        delBtn.textContent = t.modsRemoveBtn;
-        delBtn.addEventListener('click', () => {
-          sound.play('Select');
-          modHost.unregister(rec.manifest.id);
-          const remaining = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []).filter(
-            (s) => s.id !== rec.manifest.id
-          );
-          saveJson(STORAGE_CUSTOM_MODS, remaining);
-        });
-        actions.appendChild(delBtn);
-      }
-
       card.appendChild(toggleWrap);
       card.appendChild(info);
       card.appendChild(actions);
@@ -763,38 +728,8 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  btnImportMod.addEventListener('click', () => {
-    sound.play('Select');
-    modFileInput.value = '';
-    modFileInput.click();
-  });
-
-  modFileInput.addEventListener('change', async () => {
-    const file = modFileInput.files?.[0];
-    if (!file) return;
-    const t = tr();
-    try {
-      const code = await file.text();
-      const plugin = await modHost.importModFromSource(code, file.name);
-      const list = loadJson<PersistedCustomModScript[]>(STORAGE_CUSTOM_MODS, []).filter(
-        (s) => s.id !== plugin.manifest.id
-      );
-      list.push({ id: plugin.manifest.id, filename: file.name, code });
-      saveJson(STORAGE_CUSTOM_MODS, list);
-      modHost.setEnabled(plugin.manifest.id, true);
-      showModsStatus(
-        t.modsImportSuccess(resolveLocalizedText(plugin.manifest.name, currentLang) || plugin.manifest.id),
-        false
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showModsStatus(t.modsImportError(msg), true);
-    }
-  });
-
   btnModsDisableAll.addEventListener('click', () => {
     sound.play('Select');
-    clearModsStatus();
     modHost.disableAll();
   });
 
@@ -1258,10 +1193,6 @@ async function bootstrap(): Promise<void> {
 
   newGameBattleSel.addEventListener('change', updateNewGameBattleDesc);
 
-  document.getElementById('btn-new-game-import')!.addEventListener('click', () => {
-    fileInput.click();
-  });
-
   document.getElementById('btn-new-game-start')!.addEventListener('click', () => {
     void sound.unlock();
     sound.play('Select');
@@ -1342,29 +1273,8 @@ async function bootstrap(): Promise<void> {
       nameEl.textContent = getBattleName(b);
       head.append(nameEl);
 
-      if (b.source === 'custom') {
-        const delBtn = document.createElement('button');
-        delBtn.className = 'battle-card-del';
-        delBtn.textContent = t.btnDelete;
-        delBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          sound.play('Select');
-          battleManager.deleteCustomBattle(b.id);
-          saveJson(STORAGE_CUSTOM_BATTLES, battleManager.exportCustomBattlesForStorage());
-          if (inspectedBattleId === b.id) inspectedBattleId = OFFICIAL_BATTLE_ID;
-          renderBattlesModal();
-          if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
-        });
-        head.append(delBtn);
-      }
-
       const meta = document.createElement('div');
       meta.className = 'battle-card-meta';
-
-      const badge = document.createElement('span');
-      badge.className = `battle-badge${b.source === 'custom' ? ' battle-badge-custom' : ''}`;
-      badge.textContent = b.source === 'custom' ? t.battleSourceCustom : t.battleSourceBuiltin;
-      meta.append(badge);
 
       const countSpan = document.createElement('span');
       countSpan.textContent =
@@ -1404,31 +1314,6 @@ async function bootstrap(): Promise<void> {
       grid.append(cell);
     }
   };
-
-  const fileInput = document.getElementById('file-stage-dat') as HTMLInputElement;
-  document.getElementById('btn-load-dat')!.addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    try {
-      const ab = await file.arrayBuffer();
-      const defaultName = file.name.replace(/\.dat$/i, '') || 'Custom Battle';
-      const entered = window.prompt(tr().importBattlePrompt, defaultName);
-      if (entered === null) {
-        fileInput.value = '';
-        return;
-      }
-      const created = battleManager.importCustomBattle(entered.trim() || defaultName, ab);
-      saveJson(STORAGE_CUSTOM_BATTLES, battleManager.exportCustomBattlesForStorage());
-      inspectedBattleId = created.id;
-      sound.play('Select');
-      if (!modalStage.classList.contains('hidden')) renderBattlesModal();
-      if (!modalNewGame.classList.contains('hidden')) populateNewGameModal(created.id);
-    } catch {
-      window.alert(tr().importBattleInvalid);
-    }
-    fileInput.value = '';
-  });
 
   // ---------- Online Co-op Modal & Lockstep Wiring ----------
   const onlineViewMode = document.getElementById('online-view-mode') as HTMLElement;

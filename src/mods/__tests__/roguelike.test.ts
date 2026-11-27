@@ -64,7 +64,6 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const rogue = bm.getBattle(ROGUELIKE_BATTLE_ID);
     expect(rogue).toBeDefined();
     expect(rogue?.mode).toBe('roguelike');
-    expect(rogue?.source).toBe('builtin');
   });
 
   it('generates deterministic, non-crossing 12-floor DAG Sector Maps with Slay-the-Spire spacing rules', () => {

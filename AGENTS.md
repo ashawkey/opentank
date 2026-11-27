@@ -43,7 +43,7 @@ web-remake/
     │   ├── stageLoader.ts       # Binary Stage.dat parser, difficulty scaling, random stage entrypoint
     │   ├── randomMapGenerator.ts# Procedural stage entrypoint: biome/template selection, Flag fortress, enemy squad director
     │   ├── mapgen/              # 40x30 material canvas + ~34 templates in 10 families modeled on Stage.dat (rampart, maze, grid, keeps, rivers, funnel, stamps, gradient, sparse, glyph), base modules, overlays, connectivity repair & anti-AP bulwark
-    │   ├── battleManager.ts     # Battle packs (Official, Random, Roguelike, custom .dat imports) & BattleStageProvider abstraction
+    │   ├── battleManager.ts     # Battle packs (Official, Random, Roguelike; mods add more via api.registerBattle) & BattleStageProvider abstraction
     │   └── __tests__/           # battleManager.test.ts, randomMapGenerator.test.ts (validity matrix + variety vs. Stage.dat)
     ├── engine/
     │   ├── gameEngine.ts        # Core 50Hz deterministic simulation, state machine, combat, AI, spawner, cookies, save/load, sync hash
@@ -53,6 +53,8 @@ web-remake/
     │   └── __tests__/           # engine.test.ts, fidelity.test.ts (1:1 Tank.exe verification), determinism.test.ts (lockstep sync)
     ├── mods/
     │   ├── hooks.ts             # HookRegistry & 19 typed EngineHookMap contexts (stage, tick, stats, combat, drops, save/load, render)
+    │   ├── modHost.ts           # ModHost lifecycle (enable/disable, deps, load order, UI overlays)
+    │   ├── externalMods.ts      # Desktop-only loader for mods/<folder>/manifest.json
     │   ├── builtin/             # Built-in mods (roguelike / Iron Protocol: content/{bosses,events,relics}/, vaults.ts, chassis.ts registries; append-only lists)
     │   ├── index.ts             # Public exports for Mod/Hook API
     │   └── __tests__/           # hooks.test.ts
@@ -93,4 +95,5 @@ web-remake/
 5. **Mod / Hook System (`src/mods/`)**
    - `engine.hooks` (`HookRegistry`) provides 19 synchronous, priority-ordered hook points with a zero-allocation `has(name)` fast path when unused.
    - Mod-owned persistent state lives in `engine.modData` (`getModData` / `setModData` / `clearModData`), which automatically integrates with `SaveSlotData`, `restartCurrentStage()` snapshots, and `computeSyncHash()`.
-   - See `docs/mod-system.md` for the complete Hook reference and usage examples.
+   - Web build ships built-in mods only (`src/mods/builtin/`); the desktop (Tauri) build also auto-loads `mods/<folder>/manifest.json` next to the executable via `src/mods/externalMods.ts` + `list_mods` / `tankmod://` in `src-tauri/src/lib.rs`.
+   - See `docs/mod-system.md` for the complete Hook reference, external mod format, and usage examples.

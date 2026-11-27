@@ -21,6 +21,9 @@
 | :--- | :--- |
 | `src/mods/hooks.ts` | `HookRegistry` 实现与 19 个 Hook 上下文类型定义（`EngineHookMap`） |
 | `src/mods/index.ts` | Mod 模块统一导出入口 |
+| `src/mods/modHost.ts` | `ModHost`：Mod 注册、启用/禁用、依赖、加载顺序、UI Overlay 与战役注册（`api.registerBattle`） |
+| `src/mods/externalMods.ts` | 桌面版外部 Mod 加载：扫描 `mods/`、校验 `manifest.json`、导入入口模块 |
+| `src-tauri/src/lib.rs` | 桌面版 `list_mods` 命令与 `tankmod://` 文件协议 |
 | `src/engine/gameEngine.ts` | 挂载 `engine.hooks`、`engine.modData`，在仿真各生命周期触发 Hook |
 | `src/render/renderer.ts` | 在 Canvas 渲染管线触发 `afterRenderPlayfield` 与 `afterRenderHud` |
 | `src/mods/__tests__/hooks.test.ts` | Hook 系统与 Roguelike 场景的单元测试 |
@@ -243,7 +246,91 @@ export function attachRoguelikeMod(
 
 ---
 
-## 7. 确定性与联机开发规范
+## 7. Mod 分发与加载
+
+| 版本 | 可用 Mod |
+| :--- | :--- |
+| Web 版 | 仅内置 Mod（`src/mods/builtin/`，随构建打包，在 `main.ts` 中 `modHost.register()`） |
+| 桌面版（Tauri） | 内置 Mod + 可执行文件同目录下 `mods/` 文件夹中的外部 Mod（启动时自动扫描） |
+
+### 7.1 外部 Mod 目录格式（桌面版）
+
+```text
+Tank.exe
+mods/
+└── my-mod/                 # 任意文件夹名；按文件夹名排序作为初始加载顺序
+    ├── manifest.json       # 必需
+    ├── index.js            # 入口 ES Module（可通过 manifest.main 修改）
+    └── lib/util.js         # 可选：入口通过相对路径 import './lib/util.js'
+```
+
+`manifest.json`：
+
+```json
+{
+  "id": "my-mod",
+  "name": { "en": "My Mod", "zh": "我的模组" },
+  "version": "1.0.0",
+  "author": "you",
+  "description": "Optional, string or { \"en\", \"zh\" }",
+  "dependencies": [],
+  "main": "index.js"
+}
+```
+
+* `id`（必需）：字母、数字、`.`、`_`、`-`，不可与其他 Mod 重复。
+* `name`、`version`（必需）；`author`、`description`、`dependencies`（可选）。
+* `main`（可选，默认 `index.js`）：Mod 文件夹内的 `.js` / `.mjs` 相对路径，不允许 `..`。
+
+入口模块默认导出 `setup`（也可直接导出函数），manifest 以 `manifest.json` 为准：
+
+```js
+export default {
+  setup(api) {
+    api.on('onTankKilled', (ctx) => { /* ... */ });
+    return () => { /* 可选：禁用时清理 */ };
+  },
+};
+```
+
+外部 Mod 是浏览器原生 ES Module（不经过 Vite/TypeScript 编译），只能通过 `api` / `api.engine` 访问游戏，不能 `import` 游戏源码；多文件之间用相对路径互相 `import`，图片等资源可用 `new URL('./icon.png', import.meta.url)` 引用。
+文件通过 `tankmod://` 协议（Windows 为 `http://tankmod.localhost/`）只读提供，范围限定在 `mods/` 内。
+`manifest.json` 无效、入口加载失败或 `id` 重复的 Mod 会被跳过，错误显示在 Mod 管理界面顶部。新增/修改 Mod 后需重启游戏。
+
+### 7.2 地图包 Mod（替代旧版「导入 .dat」）
+
+游戏不再直接导入 `.dat` 文件。原版 `Stage.dat` / MapEditor 地图包请做成 Mod：
+
+```text
+mods/my-maps/
+├── manifest.json     # { "id": "my-maps", "name": "My Maps", "version": "1.0.0" }
+├── index.js
+└── MyPack.dat
+```
+
+```js
+// 顶层 await：模块加载完成时数据已就绪，setup 保持同步（setup 不支持 async）
+const buffer = await (await fetch(new URL('./MyPack.dat', import.meta.url))).arrayBuffer();
+
+export default {
+  setup(api) {
+    api.registerBattle({
+      id: 'pack',                                  // 实际战役 id 为 "my-maps:pack"
+      name: { en: 'My Pack', zh: '我的地图包' },
+      description: 'Optional',
+      stages: api.parseStageDat(buffer),           // 首条记录标题以 "Splash" 开头时作为演示关
+    });
+  },
+};
+```
+
+* `api.parseStageDat(buffer)`：解析原版格式关卡文件，返回 `StageData[]`（也可自行构造 `StageData` 实现程序化地图包）。
+* `api.registerBattle(def)`：注册一个 `campaign` 战役，出现在「新游戏」「战役」「联机」的战役列表中；返回 `"<modId>:<id>"`，存档按此 id 关联。禁用 Mod 时自动移除。
+* 联机时，该战役要求双方安装同版本的此 Mod（与内置 Roguelike 相同的校验）。
+
+---
+
+## 8. 确定性与联机开发规范
 
 如果你的 Mod 需要兼容双人联机（`LockstepSession`），请务必遵守：
 
@@ -253,14 +340,14 @@ export function attachRoguelikeMod(
 
 ---
 
-## 8. 当前状态与后续演进路线
+## 9. 当前状态与后续演进路线
 
 * **已完成（Phase 1 - Hook 基础层）**
   * `HookRegistry` 确定性事件与管线钩子
   * 19 个覆盖关卡、仿真、数值、战斗、掉落、存档与渲染的 Hook 点
   * `engine.modData` 持久化、重开关卡回滚与帧同步哈希集成
+  * `ModHost` 启用/禁用/依赖/加载顺序管理，桌面版 `mods/` + `manifest.json` 外部 Mod 加载
 * **规划中（后续阶段）**
-  * **ModHost & Manifest**：标准 `manifest.json` 规范、Mod 启用/禁用/依赖排序管理
   * **数据注册表（Registries）**：将武器、敌人原型、战役模式、资源与多语言文案数据化可注册
   * **UI Overlay 扩展槽**：为商店/天赋树等 DOM 界面提供统一的 Shadow DOM 挂载与暂停焦点管理
-  * **联机 Mod Actions & 社区分发**：自定义动作进入帧同步包、本地 `.zip` 导入与社区工坊列表
+  * **联机 Mod Actions & 社区分发**：自定义动作进入帧同步包、社区工坊列表
