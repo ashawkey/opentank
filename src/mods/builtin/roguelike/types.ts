@@ -359,8 +359,8 @@ export interface RunState extends Record<string, unknown> {
   recentMapTemplates?: string[];
 }
 
-/** Special vault treasure crates (spawned as cookies, told apart by their overlay badge) */
-export type VaultCrateKind = 'gold' | 'repair' | 'ammo' | 'weapon' | 'relic' | 'cursed';
+/** Special vault treasure crates (spawned as cookies with custom-drawn per-kind icons) */
+export type VaultCrateKind = 'relic' | 'repair' | 'gold';
 
 export interface VaultRuntimeState {
   /** Crate cookies on the field: engine cookie id -> crate kind */

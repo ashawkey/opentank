@@ -127,7 +127,7 @@ export const HIVE_CARRIER: BossBehavior = {
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);
     steerBoss(engine, bm, tank, target, false, 55);
-    bossCannon(engine, tank, 25);
+    bossCannon(engine, tank, 12);
 
     bm.skillCdMs -= 40;
     if (bm.skillCdMs <= 0 && target) {
@@ -225,7 +225,7 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);
     steerBoss(engine, bm, tank, target, false, 60);
-    bossCannon(engine, tank, 25);
+    bossCannon(engine, tank, 12);
 
     bm.skillCdMs -= 40;
     if (bm.skillCdMs <= 0 && target) {

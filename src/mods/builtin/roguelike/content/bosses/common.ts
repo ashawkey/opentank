@@ -160,10 +160,15 @@ export function steerBoss(engine: GameEngine, bm: BossRuntimeMeta, tank: TankEnt
   engine.commandTank(tank, hold ? 4 : (bm.desiredDir as Direction));
 }
 
-/** 30% chance per control tick to fire the regular cannon when reloaded */
-export function bossCannon(engine: GameEngine, tank: TankEntity, pct = 30): void {
+/** Minimum cooldown (ms) between boss regular-cannon shots so bosses don't spam a continuous bullet stream */
+export const BOSS_CANNON_COOLDOWN_MS = 900;
+
+/** Fires the boss's regular cannon on a measured cadence when reloaded */
+export function bossCannon(engine: GameEngine, tank: TankEntity, pct = 15, cooldownMs = BOSS_CANNON_COOLDOWN_MS): void {
   if (tank.fireCooldownMs <= 0 && engine.rng.random(100) < pct) {
-    engine.tryFireWeapon(tank, WeaponType.Normal);
+    if (engine.tryFireWeapon(tank, WeaponType.Normal)) {
+      tank.fireCooldownMs = Math.max(tank.fireCooldownMs, cooldownMs);
+    }
   }
 }
 

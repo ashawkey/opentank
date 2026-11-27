@@ -6,8 +6,8 @@ import type { DelphiRng } from '../../../../engine/rng';
 import type { LocalizedText } from '../../../modHost';
 import { gauge, line, pattern, ring } from '../render/pixelDraw';
 import { promoteTankToElite } from '../systems/combatSystem';
-import type { RunState } from '../types';
-import { CRATE_STYLE, VaultLoot, placeVaultLoot, pruneVaultCrates, resetVaultState, rollVaultLoot } from './vaultCrates';
+import type { RunState, VaultCrateKind } from '../types';
+import { CRATE_STYLE, placeVaultLoot, pruneVaultCrates, resetVaultState, rollVaultRewards } from './vaultCrates';
 
 /**
  * Treasure Vault node variants. The variant is drawn with the sector map (stored in SectorNode.envTag)
@@ -73,17 +73,14 @@ export const CENTRAL_VAULT: VaultVariantDef = {
   },
   populate(engine, run) {
     resetVaultState(run);
-    // Gold caches inside the central vault (treasure caches also repair 2 Hull)
-    const coords: [number, number][] = [[18, 13], [22, 13], [20, 15], [18, 16], [22, 16]];
-    const cookies: CookieType[] = [
-      CookieType.Score2000,
-      CookieType.Score1000,
-      CookieType.MaxSpeedPower,
-      CookieType.Score1000,
-      CookieType.Score2000,
-    ];
-    coords.forEach(([tx, ty], i) => placeTreasure(engine, tx, ty, cookies[i]));
+    // 1 typed treasure crate in the center, surrounded by score cookies
+    const spots: readonly Spot[] = [[17, 12], [21, 12], [19, 14], [17, 15], [21, 15]];
+    placeLoot(engine, run, spots, [['relic', 34], ['repair', 33], ['gold', 33]], 45000, 2);
   },
+  tick(engine, run) {
+    pruneSometimes(engine, run);
+  },
+  renderOverlay: renderVaultCrates,
 };
 
 // ---------------------------------------------------------------- shared helpers
@@ -104,9 +101,16 @@ function boxEdge(x0: number, y0: number, x1: number, y1: number): Spot[] {
   return out;
 }
 
-/** Places loot rolled from `table` on `spots` (2x2 playable coords) */
-function placeLoot(engine: GameEngine, run: RunState, spots: readonly Spot[], table: readonly (readonly [VaultLoot, number])[], lifeMs = 45000): void {
-  const loot = rollVaultLoot(engine.rng, table, spots.length);
+/** Places at most 1 typed treasure crate (rolled from `crateTable`) and score cookies on the remaining spots */
+function placeLoot(
+  engine: GameEngine,
+  run: RunState,
+  spots: readonly Spot[],
+  crateTable: readonly (readonly [VaultCrateKind, number])[],
+  lifeMs = 45000,
+  treasureIndex?: number
+): void {
+  const loot = rollVaultRewards(engine.rng, spots.length, crateTable, undefined, treasureIndex);
   spots.forEach(([x, y], i) => placeVaultLoot(engine, run, x, y, loot[i], lifeMs));
 }
 
@@ -118,9 +122,7 @@ function pruneSometimes(engine: GameEngine, run: RunState): void {
   if (engine.tickCount % 25 === 0) pruneVaultCrates(engine, run);
 }
 
-const BADGE_DARK = '#111111';
-
-/** Badge + ring over every special crate so the player can tell crates apart */
+/** Custom-drawn 32x32 crate icon + rotating ring for each vault treasure crate */
 export function renderVaultCrates(ctx: CanvasRenderingContext2D, engine: GameEngine, run: RunState, ox: number, oy: number, tick: number): void {
   const crates = run.vault?.crates;
   if (!crates) return;
@@ -128,11 +130,15 @@ export function renderVaultCrates(ctx: CanvasRenderingContext2D, engine: GameEng
     const kind = c.dead ? undefined : crates[String(c.id)];
     if (!kind) continue;
     const style = CRATE_STYLE[kind];
-    const cx = c.x + 16 + ox;
-    const cy = c.y + 16 + oy;
-    ring(ctx, cx, cy, 17, style.color, { dash: 5, gap: 3, phase: tick >> 1 });
-    const bob = (tick >> 3) & 1;
-    pattern(ctx, style.rows, { X: BADGE_DARK, C: style.color, W: '#ffffff' }, cx - 3, c.y + oy - 9 - bob);
+    if (!style) continue;
+    c.hideSprite = true;
+    const sx = c.x + ox;
+    const sy = c.y + oy;
+    ctx.save();
+    ctx.globalAlpha = c.alpha;
+    pattern(ctx, style.rows, style.palette, sx, sy, 2);
+    ring(ctx, sx + 16, sy + 16, 18, style.color, { dash: 5, gap: 3, phase: tick >> 1 });
+    ctx.restore();
   }
 }
 
@@ -163,13 +169,7 @@ export const SCATTERED_CACHES: VaultVariantDef = {
     const spots = SCATTER_SPOTS.slice();
     const keep = 6 + engine.rng.random(3);
     while (spots.length > keep) spots.splice(engine.rng.random(spots.length), 1);
-    placeLoot(
-      engine,
-      run,
-      spots,
-      [[CookieType.Score1000, 18], [CookieType.Score2000, 12], ['gold', 14], ['repair', 12], ['ammo', 12], ['weapon', 6], ['relic', 8], [CookieType.ArmorUp, 8]],
-      SCATTER_LIFE_MS
-    );
+    placeLoot(engine, run, spots, [['gold', 38], ['repair', 34], ['relic', 28]], SCATTER_LIFE_MS);
     vaultFloat(engine, 17, 13, 'GRAB THE CACHES - HUNTERS INBOUND!', '快抢补给——敌军正在追猎！');
   },
   tick(engine, run) {
@@ -221,7 +221,7 @@ export const SEALED_VAULT: VaultVariantDef = {
       }
       return { tx: ax + 1, ty: ay + 1, hp: 8, maxHp: 8, alive: true };
     });
-    placeLoot(engine, run, SEAL_LOOT, [['gold', 20], ['repair', 14], ['weapon', 12], ['relic', 16], ['cursed', 6], [CookieType.Score2000, 10], ['ammo', 8]], 90000);
+    placeLoot(engine, run, SEAL_LOOT, [['relic', 40], ['repair', 30], ['gold', 30]], 90000);
     vaultFloat(engine, 15, 18, 'SHOOT THE 3 LOCK PYLONS!', '击毁 3 座锁定塔！');
   },
   tick(engine, run) {
@@ -289,8 +289,8 @@ export const GUARDED_VAULT: VaultVariantDef = {
   id: 'guarded_vault',
   name: { en: 'Guarded Vault', zh: '守卫宝库' },
   desc: {
-    en: 'A rich east-side vault held by an elite Vault Guardian that drops a relic crate.',
-    zh: '东侧宝库藏有丰厚战利品，由一台精英「宝库守卫」把守，击毁它会掉落遗物箱。',
+    en: 'A rich east-side vault held by an elite Vault Guardian.',
+    zh: '东侧宝库藏有战利品，由一台精英「宝库守卫」把守。',
   },
   weight: 6,
   // Vault box plus a 2-tile margin; the west wall has a 2-tile opening onto the entrance anchor
@@ -309,7 +309,7 @@ export const GUARDED_VAULT: VaultVariantDef = {
     promoteTankToElite(engine, run, tank);
     engine.tanks.push(tank);
     vault.vars.guardian = tank.id;
-    placeLoot(engine, run, GUARD_LOOT, [['gold', 18], ['repair', 14], ['weapon', 14], ['relic', 16], ['cursed', 8], [CookieType.Score2000, 10]], 90000);
+    placeLoot(engine, run, GUARD_LOOT, [['relic', 40], ['repair', 30], ['gold', 30]], 90000);
   },
   tick(engine, run) {
     const vault = run.vault;
@@ -320,8 +320,7 @@ export const GUARDED_VAULT: VaultVariantDef = {
     const alive = engine.tanks.some((t) => t.id === id && !t.dead) || engine.flyingTanks.some((f) => f.tank.id === id && !f.dead);
     if (alive) return;
     vault.vars.guardian = 0;
-    placeVaultLoot(engine, run, GUARD_ENTRANCE[0], GUARD_ENTRANCE[1], 'relic', 60000);
-    vaultFloat(engine, GUARD_ENTRANCE[0] - 2, GUARD_ENTRANCE[1] - 2, 'GUARDIAN DOWN! RELIC CRATE', '守卫已击毁！掉落遗物箱');
+    vaultFloat(engine, GUARD_ENTRANCE[0] - 2, GUARD_ENTRANCE[1] - 2, 'GUARDIAN DOWN!', '守卫已击毁！');
   },
   renderOverlay(ctx, engine, run, ox, oy, tick) {
     renderVaultCrates(ctx, engine, run, ox, oy, tick);
@@ -496,7 +495,7 @@ export const MINEFIELD_VAULT: VaultVariantDef = {
       });
     }
 
-    placeLoot(engine, run, lootSpots, [['gold', 20], ['repair', 16], ['ammo', 10], ['weapon', 10], ['relic', 12], ['cursed', 8], [CookieType.Score2000, 14]], 90000);
+    placeLoot(engine, run, lootSpots, [['relic', 34], ['repair', 34], ['gold', 32]], 90000);
     vaultFloat(engine, 15, 13, 'MINEFIELD! WATCH YOUR STEP!', '雷区寻宝！小心隐形地雷！');
   },
   tick(engine, run) {
@@ -541,7 +540,7 @@ export const SUNKEN_VAULT: VaultVariantDef = {
   },
   populate(engine, run) {
     resetVaultState(run);
-    placeLoot(engine, run, SUNKEN_LOOT, [['gold', 18], ['repair', 14], ['weapon', 12], ['relic', 16], ['cursed', 10], [CookieType.Score2000, 10], ['ammo', 8]], 90000);
+    placeLoot(engine, run, SUNKEN_LOOT, [['relic', 40], ['repair', 30], ['gold', 30]], 90000);
   },
   tick(engine, run) {
     pruneSometimes(engine, run);

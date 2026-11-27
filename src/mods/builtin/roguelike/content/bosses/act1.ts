@@ -111,7 +111,7 @@ export const MINEFIELD_QUEEN: BossBehavior = {
     const target = getNearestPlayer(engine, tank.x, tank.y);
     // She keeps her distance and lets the mines do the work
     steerBoss(engine, bm, tank, target, false, 40);
-    bossCannon(engine, tank, 25);
+    bossCannon(engine, tank, 12);
 
     // Telegraphed pattern lands
     if (v.patKind >= 0) {
@@ -282,7 +282,7 @@ export const SIEGE_CRUSHER: BossBehavior = {
     switch (v.mode) {
       case CRUSH_ROAM: {
         steerBoss(engine, bm, tank, target, false, 70);
-        bossCannon(engine, tank, 25);
+        bossCannon(engine, tank, 12);
         bm.skillCdMs -= 40;
         if (bm.skillCdMs <= 0 && target) {
           v.mode = CRUSH_ALIGN;

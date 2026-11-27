@@ -77,10 +77,10 @@ export const BASE_RELICS: readonly RelicDef[] = [
     id: 'ammo_scavenger',
     rarity: 'common',
     name: { en: 'Ammo Scavenger', zh: '弹药拾荒者' },
-    description: { en: 'Kills restore +2 sub-weapon ammo.', zh: '每次击杀额外回复 2 发副武器弹药。' },
+    description: { en: 'Kills restore +1 sub-weapon ammo.', zh: '每次击杀额外回复 1 发副武器弹药。' },
     visualKey: 'relic_scavenger',
     tags: ['ammo'],
-    modifiers: { ammoRegenFlat: 2 },
+    modifiers: { ammoRegenFlat: 1 },
 
     maxStacks: 3,  },
   {

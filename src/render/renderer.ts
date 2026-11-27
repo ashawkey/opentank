@@ -780,7 +780,7 @@ export class Renderer {
 
     // 15. Cookies
     for (const c of engine.cookies) {
-      if (c.dead) continue;
+      if (c.dead || c.hideSprite) continue;
       ctx.save();
       ctx.globalAlpha = c.alpha;
       this.assets.drawSprite(ctx, 'Cookie', c.cookieType, c.x + OX, c.y + OY);

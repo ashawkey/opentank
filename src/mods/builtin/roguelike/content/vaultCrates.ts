@@ -3,33 +3,125 @@ import { getTankHitbox, rectsOverlap, TankEntity } from '../../../../engine/enti
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { DelphiRng } from '../../../../engine/rng';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
-import { addGold, canGainRelic, canUpgradeWeapon, getPlayerBuild, getWeaponLevel, grantRelicToBuild, maxAmmoFor, repairHull, upgradeWeapon } from '../state';
-import type { RunState, VaultCrateKind, VaultRuntimeState, WeaponSlot } from '../types';
-import { RELICS } from './relics';
+import { addGold, getPlayerBuild, repairHull } from '../state';
+import type { RunState, VaultCrateKind, VaultRuntimeState } from '../types';
 
 /**
- * Vault treasure crates. Every crate is a MaxCaissonArmor cookie (enemies almost never pick it up)
- * whose engine cookie id is recorded in `run.vault.crates`; the overlay draws a per-kind badge and
- * `openVaultCrate` (called from the Roguelike cookie pickup handler) applies the crate's reward.
+ * Vault treasure crates. Every crate is backed by a MaxCaissonArmor cookie (enemies almost never
+ * pick it up) with `hideSprite = true` so the vanilla hidden-treasure icon is hidden and the
+ * overlay draws a distinct 32x32 custom pixel-art crate icon per kind.
  */
 export const CRATE_COOKIE = CookieType.MaxCaissonArmor;
 
-/** A vault loot entry: a plain Roguelike cookie or a special crate */
+/** A vault loot entry: a plain Roguelike score cookie or a special crate */
 export type VaultLoot = CookieType | VaultCrateKind;
 
 export const CRATE_GOLD = 60;
-export const CRATE_REPAIR = 2;
-export const CURSED_CRATE_GOLD = 150;
-/** Cap per crate kind in one vault (extra rolls become gold crates) */
-const CRATE_CAPS: Partial<Record<VaultCrateKind, number>> = { relic: 2, cursed: 1, weapon: 2 };
+export const CRATE_REPAIR = 4;
 
-export const CRATE_STYLE: Readonly<Record<VaultCrateKind, { color: string; rows: readonly string[] }>> = {
-  gold: { color: '#facc15', rows: ['..XXX..', '.XCCCX.', 'XCWCCCX', 'XCCXCCX', 'XCCCCCX', '.XCCCX.', '..XXX..'] },
-  repair: { color: '#4ade80', rows: ['..XXX..', '..XCX..', 'XXXCXXX', 'XCCCCCX', 'XXXCXXX', '..XCX..', '..XXX..'] },
-  ammo: { color: '#fb923c', rows: ['...X...', '..XCX..', '..XCX..', '..XCX..', '..XCX..', '.XWWWX.', '.XXXXX.'] },
-  weapon: { color: '#38bdf8', rows: ['...X...', '..XCX..', '.XCCCX.', 'XCCCCCX', 'XXXCXXX', '..XCX..', '..XXX..'] },
-  relic: { color: '#c084fc', rows: ['...X...', '..XWX..', '.XWCCX.', 'XCCCCCX', '.XCCCX.', '..XCX..', '...X...'] },
-  cursed: { color: '#ef4444', rows: ['.XXXXX.', 'XCCCCCX', 'XCXCXCX', 'XCCCCCX', '.XCCCX.', '.XCXCX.', '..XXX..'] },
+/** Score cookies filling non-treasure spots in a vault */
+export const VAULT_SCORE_TABLE: readonly (readonly [CookieType, number])[] = [
+  [CookieType.Score500, 30],
+  [CookieType.Score1000, 45],
+  [CookieType.Score2000, 25],
+];
+
+export interface CrateVisualDef {
+  color: string;
+  palette: Readonly<Record<string, string>>;
+  /** 16x16 pixel-art crate drawn at scale 2 (32x32 px) in place of the vanilla Cookie sprite */
+  rows: readonly string[];
+}
+
+export const CRATE_STYLE: Readonly<Record<VaultCrateKind, CrateVisualDef>> = {
+  relic: {
+    color: '#c084fc',
+    palette: {
+      K: '#1a0b2e',
+      D: '#3b0764',
+      B: '#7c3aed',
+      L: '#c084fc',
+      G: '#facc15',
+      C: '#e9d5ff',
+      W: '#ffffff',
+    },
+    rows: [
+      '..KKKKKKKKKKKK..',
+      '.KGGGGGGGGGGGGK.',
+      'KGBBBBBBBBBBBBGK',
+      'KGBDDDDDDDDDDBGK',
+      'KGBD...KK...DBGK',
+      'KGBD..KWWK..DBGK',
+      'KGBD.KWCCWK.DBGK',
+      'KGBDKWCCCCWKDBGK',
+      'KGBDKWCCCCWKDBGK',
+      'KGBD.KCLCCK.DBGK',
+      'KGBD..KLLK..DBGK',
+      'KGBD...KK...DBGK',
+      'KGBDDDDDDDDDDBGK',
+      'KGBBBBBBBBBBBBGK',
+      '.KGGGGGGGGGGGGK.',
+      '..KKKKKKKKKKKK..',
+    ],
+  },
+  repair: {
+    color: '#4ade80',
+    palette: {
+      K: '#052e16',
+      D: '#14532d',
+      B: '#16a34a',
+      L: '#4ade80',
+      C: '#bbf7d0',
+      W: '#ffffff',
+    },
+    rows: [
+      '..KKKKKKKKKKKK..',
+      '.KLLLLLLLLLLLLK.',
+      'KLBBBBBBBBBBBBLK',
+      'KLBDDDDDDDDDDBLK',
+      'KLBD..KKKK..DBLK',
+      'KLBD..KWWK..DBLK',
+      'KLBKKKKWWKKKKBLK',
+      'KLBKWWWWWWWWKBLK',
+      'KLBKWWWCCWWWKBLK',
+      'KLBKKKKCCKKKKBLK',
+      'KLBD..KCCK..DBLK',
+      'KLBD..KKKK..DBLK',
+      'KLBDDDDDDDDDDBLK',
+      'KLBBBBBBBBBBBBLK',
+      '.KLLLLLLLLLLLLK.',
+      '..KKKKKKKKKKKK..',
+    ],
+  },
+  gold: {
+    color: '#facc15',
+    palette: {
+      K: '#382008',
+      D: '#78350f',
+      B: '#b45309',
+      L: '#facc15',
+      C: '#eab308',
+      W: '#fef9c3',
+    },
+    rows: [
+      '..KKKKKKKKKKKK..',
+      '.KLLLLLLLLLLLLK.',
+      'KLBBBBBBBBBBBBLK',
+      'KLBDDDDDDDDDDBLK',
+      'KLBD..KKKK..DBLK',
+      'KLBD.KWWWWK.DBLK',
+      'KLBDKWLLLLWKDBLK',
+      'KLBDKWLCCLWKDBLK',
+      'KLBDKWLCCLWKDBLK',
+      'KLBDKWLLLLWKDBLK',
+      'KLBD.KCCCCK.DBLK',
+      'KLBD..KKKK..DBLK',
+      'KLBDDDDDDDDDDBLK',
+      'KLBBBBBBBBBBBBLK',
+      '.KLLLLLLLLLLLLK.',
+      '..KKKKKKKKKKKK..',
+    ],
+  },
 };
 
 /** Fresh per-battle vault state (every variant's populate starts with this) */
@@ -38,24 +130,47 @@ export function resetVaultState(run: RunState): VaultRuntimeState {
   return run.vault;
 }
 
-/** Draws `n` loot entries from a weighted table (crate kinds capped per vault) */
-export function rollVaultLoot(rng: DelphiRng, table: readonly (readonly [VaultLoot, number])[], n: number): VaultLoot[] {
-  const out: VaultLoot[] = [];
+function pickWeightedEntry<T>(rng: DelphiRng, table: readonly (readonly [T, number])[]): T {
   let total = 0;
   for (const [, w] of table) total += w;
+  let roll = rng.random(total);
+  for (const [entry, w] of table) {
+    roll -= w;
+    if (roll < 0) return entry;
+  }
+  return table[table.length - 1][0];
+}
+
+/**
+ * Draws `n` vault rewards: at most one typed treasure crate (`VaultCrateKind`) and score cookies
+ * on every other spot.
+ */
+export function rollVaultRewards(
+  rng: DelphiRng,
+  n: number,
+  crateTable: readonly (readonly [VaultCrateKind, number])[],
+  scoreTable: readonly (readonly [CookieType, number])[] = VAULT_SCORE_TABLE,
+  treasureIndex?: number
+): VaultLoot[] {
+  if (n <= 0) return [];
+  const out: VaultLoot[] = [];
+  for (let i = 0; i < n; i++) out.push(pickWeightedEntry(rng, scoreTable));
+  if (crateTable.length > 0) {
+    const idx = treasureIndex !== undefined ? Math.max(0, Math.min(n - 1, treasureIndex)) : rng.random(n);
+    out[idx] = pickWeightedEntry(rng, crateTable);
+  }
+  return out;
+}
+
+/** Draws `n` loot entries from a weighted table (at most 1 treasure crate; extras become score cookies) */
+export function rollVaultLoot(rng: DelphiRng, table: readonly (readonly [VaultLoot, number])[], n: number): VaultLoot[] {
+  const out: VaultLoot[] = [];
+  let hasCrate = false;
   for (let i = 0; i < n; i++) {
-    let roll = rng.random(total);
-    let pick: VaultLoot = table[table.length - 1][0];
-    for (const [loot, w] of table) {
-      roll -= w;
-      if (roll < 0) {
-        pick = loot;
-        break;
-      }
-    }
+    let pick = pickWeightedEntry(rng, table);
     if (typeof pick === 'string') {
-      const cap = CRATE_CAPS[pick];
-      if (cap !== undefined && out.filter((l) => l === pick).length >= cap) pick = 'gold';
+      if (hasCrate) pick = pickWeightedEntry(rng, VAULT_SCORE_TABLE);
+      else hasCrate = true;
     }
     out.push(pick);
   }
@@ -82,7 +197,11 @@ export function placeVaultLoot(engine: GameEngine, run: RunState, px: number, py
     return;
   }
   const id = placeVaultCookie(engine, px, py, CRATE_COOKIE, lifeMs);
-  if (id >= 0 && run.vault) run.vault.crates[String(id)] = loot;
+  if (id >= 0) {
+    const last = engine.cookies[engine.cookies.length - 1];
+    if (last && last.id === id) last.hideSprite = true;
+    if (run.vault) run.vault.crates[String(id)] = loot;
+  }
 }
 
 /** Drops crate entries whose cookie is gone (collected by an enemy or expired) */
@@ -120,13 +239,6 @@ export function openVaultCrate(engine: GameEngine, run: RunState, tank: TankEnti
     addGold(run, build.playerNum, gained);
     return gained;
   };
-  /** Keeps the live tank in sync after a build change (relics may move Max Hull / Shield) */
-  const syncTank = () => {
-    tank.maxArmor = build.maxHull;
-    tank.armor = Math.max(1, Math.min(build.maxHull, build.hull));
-    build.hull = tank.armor;
-    tank.specialAmmo = Math.min(tank.specialAmmo, maxAmmoFor(build.subWeapon, build));
-  };
   build.hull = tank.armor;
 
   switch (kind) {
@@ -137,31 +249,13 @@ export function openVaultCrate(engine: GameEngine, run: RunState, tank: TankEnti
     }
     case 'repair': {
       const healed = repairHull(build, CRATE_REPAIR);
-      syncTank();
+      tank.maxArmor = build.maxHull;
+      tank.armor = Math.max(1, Math.min(build.maxHull, build.hull));
+      build.hull = tank.armor;
       if (healed > 0) crateFloat(engine, tank, `REPAIR CRATE +${healed} HULL`, `维修箱 +${healed} 车体`);
       else {
-        const g = giveGold(25);
+        const g = giveGold(40);
         crateFloat(engine, tank, `REPAIR CRATE +${g}G`, `维修箱 +${g}G`);
-      }
-      break;
-    }
-    case 'ammo': {
-      tank.specialAmmo = maxAmmoFor(build.subWeapon, build);
-      build.specialAmmo = tank.specialAmmo;
-      const g = giveGold(15);
-      crateFloat(engine, tank, `AMMO CRATE FULL +${g}G`, `弹药箱 补满 +${g}G`);
-      break;
-    }
-    case 'weapon': {
-      const slots = (['main', 'sub'] as const).filter((s) => canUpgradeWeapon(build, s));
-      const slot: WeaponSlot | null = slots.length === 0 ? null : slots.reduce((a, s) => (getWeaponLevel(build, s) < getWeaponLevel(build, a) ? s : a));
-      if (slot && upgradeWeapon(build, slot)) {
-        const lv = getWeaponLevel(build, slot);
-        if (slot === 'sub') tank.powerLvl = build.subLevel;
-        crateFloat(engine, tank, `${slot === 'main' ? 'MAIN' : 'SUB'} UPGRADE Lv${lv}!`, `${slot === 'main' ? '主炮' : '副武器'}升级 Lv${lv}！`);
-      } else {
-        const g = giveGold(CRATE_GOLD);
-        crateFloat(engine, tank, `WEAPON CRATE +${g}G`, `武器箱 +${g}G`);
       }
       break;
     }
@@ -169,21 +263,6 @@ export function openVaultCrate(engine: GameEngine, run: RunState, tank: TankEnti
       run.bonusDrafts = (run.bonusDrafts ?? 0) + 1;
       crateFloat(engine, tank, 'RELIC CRATE! +1 DRAFT', '遗物箱！战后 +1 次遗物挑选');
       break;
-    case 'cursed': {
-      const g = giveGold(CURSED_CRATE_GOLD);
-      const pool = RELICS.filter((r) => r.rarity === 'cursed' && canGainRelic(build, r.id));
-      if (pool.length > 0) {
-        const r = pool[engine.rng.random(pool.length)];
-        grantRelicToBuild(build, r.id, true, run);
-        syncTank();
-        const name = typeof r.name === 'string' ? { en: r.name, zh: r.name } : r.name;
-        crateFloat(engine, tank, `CURSED +${g}G ${name.en}`, `诅咒箱 +${g}G ${name.zh}`);
-      } else {
-        const extra = giveGold(50);
-        crateFloat(engine, tank, `CURSED CRATE +${g + extra}G`, `诅咒箱 +${g + extra}G`);
-      }
-      break;
-    }
   }
   engine.playSfx('GetCookie');
   return true;

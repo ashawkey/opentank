@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIXED_TICK_MS, MAP_COLS, MAP_ROWS, PLAY_COLS, PLAY_ROWS, TILE_SIZE } from '../../data/constants';
+import { CookieType, FIXED_TICK_MS, MAP_COLS, MAP_ROWS, PLAY_COLS, PLAY_ROWS, TILE_SIZE } from '../../data/constants';
 import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
 import { MAP_TEMPLATES, generateEnhancedRandomStage } from '../../data/randomMapGenerator';
 import type { BiomeId } from '../../data/mapgen/types';
@@ -11,8 +11,10 @@ import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
 import { CHAIN_FLAGS, chainKey } from '../builtin/roguelike/content/events/chains';
 import { FIELD_EVENTS, drawFieldEvent } from '../builtin/roguelike/content/events';
 import { NOTHING_TO_TRADE } from '../builtin/roguelike/content/events/helpers';
-import { placeVaultLoot } from '../builtin/roguelike/content/vaultCrates';
+import { CRATE_REPAIR, placeVaultLoot } from '../builtin/roguelike/content/vaultCrates';
 import { VAULT_VARIANTS, drawVaultVariant } from '../builtin/roguelike/content/vaults';
+import { getRelicDef } from '../builtin/roguelike/content/relics';
+import { BOSS_CANNON_COOLDOWN_MS, bossCannon } from '../builtin/roguelike/content/bosses/common';
 import { createFreshRunState, getRunState, grantRelicToBuild, MAX_SHIELD_LAYERS, syncBuildCapacities } from '../builtin/roguelike/state';
 import { getEventChoiceBlock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
@@ -190,6 +192,20 @@ describe('Iron Protocol treasure vault variants', () => {
         expect(run.vault).toBeDefined();
         const treasure = engine.cookies.filter((c) => !c.dead);
         expect(treasure.length, v.id).toBeGreaterThanOrEqual(5);
+        // Balance rule: every vault has at most 1 typed treasure crate (relic / repair / gold, custom-drawn); all other cookies are score cookies
+        const crateIds = new Set(Object.keys(run.vault!.crates));
+        expect(crateIds.size, `${v.id} act ${act} crate count`).toBeLessThanOrEqual(1);
+        const allowedKinds = new Set(['relic', 'repair', 'gold']);
+        const scoreTypes = new Set([CookieType.Score200, CookieType.Score500, CookieType.Score1000, CookieType.Score2000]);
+        for (const c of treasure) {
+          const kind = run.vault!.crates[String(c.id)];
+          if (kind) {
+            expect(allowedKinds.has(kind), `${v.id} act ${act} crate kind ${kind}`).toBe(true);
+            expect(c.hideSprite, `${v.id} act ${act} crate hideSprite`).toBe(true);
+          } else {
+            expect(scoreTypes.has(c.cookieType), `${v.id} act ${act} non-crate cookie ${c.cookieType}`).toBe(true);
+          }
+        }
 
         if (v.id === 'sealed_vault') {
           // Sealed: the iron shell holds until the lock pylons fall, then the treasure opens up
@@ -232,17 +248,19 @@ describe('Iron Protocol treasure vault variants', () => {
     }
   });
 
-  it('guardian kill drops a relic crate and picking up a relic crate grants a bonus draft', () => {
+  it('guardian kill drops no extra vault crate (elites keep normal battlefield drops), relic crate grants draft, repair crate heals 4 hull', () => {
     const engine = bootRoguelike(4545);
     const run = startVault(engine, 'guarded_vault', 1);
     const guardian = engine.tanks.find((t) => t.id === run.vault!.vars.guardian)!;
+    const cratesBefore = { ...run.vault!.crates };
     guardian.invulnMs = 0;
     engine.damageTank(guardian, guardian.armor + 10, 1, engine.tanks.find((t) => t.isPlayer)!.id, true);
     step(engine, 200);
     expect(run.vault!.vars.guardian).toBe(0);
-    expect(Object.values(run.vault!.crates)).toContain('relic');
+    // No extra vault crate is spawned on guardian death
+    expect(Object.keys(run.vault!.crates).length).toBeLessThanOrEqual(Object.keys(cratesBefore).length);
 
-    // Fresh crate under the player's tank: collected after the 1.5s cookie grace
+    // Fresh relic crate under the player's tank: collected after the 1.5s cookie grace
     const p = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
     const before = run.bonusDrafts ?? 0;
     const crateIds = new Set(Object.keys(run.vault!.crates));
@@ -257,6 +275,49 @@ describe('Iron Protocol treasure vault variants', () => {
     }
     expect(run.vault!.crates[newId]).toBeUndefined();
     expect(run.bonusDrafts).toBe(before + 1);
+
+    // Repair crate heals 4 Hull
+    expect(CRATE_REPAIR).toBe(4);
+    p.maxArmor = 10;
+    run.players['1'].maxHull = 10;
+    run.players['1'].hullMaxBonus += 10 - run.players['1'].maxHull;
+    p.armor = 2;
+    run.players['1'].hull = 2;
+    const ids2 = new Set(Object.keys(run.vault!.crates));
+    placeVaultLoot(engine, run, Math.round(p.x / TILE_SIZE) - 1, Math.round(p.y / TILE_SIZE) - 1, 'repair');
+    const repairId = Object.keys(run.vault!.crates).find((id) => !ids2.has(id))!;
+    for (let i = 0; i < 120 && run.vault!.crates[repairId]; i++) {
+      p.x = engine.cookies.find((c) => String(c.id) === repairId)?.targetX ?? p.x;
+      p.y = engine.cookies.find((c) => String(c.id) === repairId)?.targetY ?? p.y;
+      p.speed = 0;
+      step(engine, 1);
+    }
+    expect(run.vault!.crates[repairId]).toBeUndefined();
+    expect(p.armor).toBe(6);
+
+    // Ammo Scavenger nerfed to +1 ammo per kill; bossCannon enforces minimum cooldown
+    expect(getRelicDef('ammo_scavenger')?.modifiers?.ammoRegenFlat).toBe(1);
+    const enemy = engine.tanks.find((t) => !t.isPlayer && !t.dead);
+    if (enemy) {
+      enemy.fireCooldownMs = 0;
+      bossCannon(engine, enemy, 100);
+      expect(enemy.fireCooldownMs).toBeGreaterThanOrEqual(BOSS_CANNON_COOLDOWN_MS);
+    }
+
+    // Elite Ambush node: killing an elite still drops a normal battlefield cookie
+    const node = run.sectorMap!.nodes[0];
+    node.type = 'elite';
+    run.battleNodeType = 'elite';
+    engine.beginStage(true);
+    step(engine, 140);
+    engine.cookies = [];
+    const eliteMeta = run.elites[0];
+    expect(eliteMeta).toBeDefined();
+    const eliteTank = engine.tanks.find((t) => t.id === eliteMeta.tankId)!;
+    const player = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+    eliteTank.invulnMs = 0;
+    engine.damageTank(eliteTank, eliteTank.armor + 10, 1, player.id, true);
+    expect(engine.cookies.length).toBeGreaterThanOrEqual(1);
   });
 
   it('clears player mine-slow after a level-scaled duration (L1=10s, L2=15s, L3=20s) and avoids Reware SFX on vault crate pickup', () => {

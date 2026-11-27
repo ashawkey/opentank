@@ -698,6 +698,8 @@ export interface CookieEntity {
   lifeMs: number;     // active lifetime after becoming collectible (30000ms normal, 60000ms treasure, 5000ms drop)
   alpha: number;
   dead: boolean;
+  /** Render-only hint: skip drawing the vanilla Cookie sprite (used when a mod draws a custom icon) */
+  hideSprite?: boolean;
 }
 
 export interface FxSpriteEntity {
