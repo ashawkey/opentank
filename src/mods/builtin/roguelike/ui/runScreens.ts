@@ -19,7 +19,7 @@ import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
 import { canUpgradeWeapon, getMenu, getPlayerBuild, getWeaponLevel, runPlayerNums, totalGold } from '../state';
 import { describeOffer, getEventChoiceBlock } from '../systems/lootSystem';
-import { isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
+import { formatUnlockLabel, isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
 import type { ChassisId, RelicDef, RunState, WeaponSlot } from '../types';
 import {
   MAP_PAD_BOT,
@@ -964,7 +964,7 @@ export class RunScreens {
           </div>
           <div class="rl-orange-bar"></div>
           ${runPlayerNums(run).map(playerBlock).join('<div class="rl-orange-bar"></div>')}
-          ${unlocks.length > 0 ? `<div class="rl-outcome" style="margin-top:6px;color:#fde047;border-left-color:#fde047;">★ ${zh ? '新解锁：' : 'UNLOCKED: '}${unlocks.join(', ')}</div>` : ''}
+          ${unlocks.length > 0 ? `<div class="rl-outcome" style="margin-top:6px;color:#fde047;border-left-color:#fde047;">★ ${zh ? '新解锁：' : 'UNLOCKED: '}${unlocks.map((u) => formatUnlockLabel(u, lang)).join(', ')}</div>` : ''}
           ${!canDecide && this.flow.online ? `<div class="rl-wait-banner">${zh ? '等待 P1 决定…' : 'Waiting for P1…'}</div>` : ''}
         </div>
       </div>`;

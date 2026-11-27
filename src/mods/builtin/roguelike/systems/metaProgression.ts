@@ -1,3 +1,5 @@
+import type { Lang } from '../../../../i18n';
+import { CHASSIS_LIST } from '../content/chassis';
 import {
   ChassisId,
   RoguelikeMetaProfile,
@@ -54,6 +56,19 @@ export function saveMetaProfile(meta: RoguelikeMetaProfile): void {
 
 export function isChassisUnlocked(meta: RoguelikeMetaProfile, id: ChassisId): boolean {
   return meta.unlockedChassis.includes(id);
+}
+
+/** Display label for a persisted unlock code (e.g. `chassis:falcon` -> localized chassis name) */
+export function formatUnlockLabel(code: string, lang: Lang): string {
+  const sep = code.indexOf(':');
+  const kind = sep < 0 ? code : code.slice(0, sep);
+  const id = sep < 0 ? '' : code.slice(sep + 1);
+  if (kind === 'chassis') {
+    const chassis = CHASSIS_LIST.find((c) => c.id === id);
+    if (chassis) return typeof chassis.name === 'string' ? chassis.name : chassis.name[lang] || chassis.name.en;
+  }
+  if (kind === 'protocol') return lang === 'zh' ? `协议 P${id}` : `PROTOCOL P${id}`;
+  return code;
 }
 
 export function recordRunCompletion(

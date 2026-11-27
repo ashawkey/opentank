@@ -41,6 +41,7 @@ import {
 import {
   applyRunToMeta,
   createDefaultMetaProfile,
+  formatUnlockLabel,
   loadMetaProfile,
 } from '../builtin/roguelike/systems/metaProgression';
 import { STORAGE_ROGUELIKE_META, type ChassisId, type RunState } from '../builtin/roguelike/types';
@@ -647,6 +648,14 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       const m3 = createDefaultMetaProfile();
       expect(applyRunToMeta(m3, finishedRun({ kills: 39 }), false).newUnlocks).toEqual([]);
       expect(applyRunToMeta(m3, finishedRun({ kills: 1 }), false).newUnlocks).toEqual(['chassis:sapper']);
+    });
+
+    it('renders unlock codes as localized chassis and protocol names', () => {
+      expect(formatUnlockLabel('chassis:falcon', 'zh')).toBe('猎隼');
+      expect(formatUnlockLabel('chassis:falcon', 'en')).toBe('Falcon Lancer');
+      expect(formatUnlockLabel('protocol:3', 'zh')).toBe('协议 P3');
+      expect(formatUnlockLabel('protocol:3', 'en')).toBe('PROTOCOL P3');
+      expect(formatUnlockLabel('unknown:thing', 'en')).toBe('unknown:thing');
     });
 
     describe('with localStorage', () => {
