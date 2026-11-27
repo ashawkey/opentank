@@ -39,6 +39,7 @@ import {
   subWeaponLabel,
 } from './chassisAndMapUi';
 import { EVENT_ART, OfferTone, offerCardHtml, offerIconHtml } from './intermissionUi';
+import { KeyNav } from './keyNav';
 import { bmp, coin, glyph, nodeSprite, pips, sprite, weaponGlyphKey } from './pixelUi';
 import { ensureRoguelikeStyles } from './styles';
 
@@ -69,6 +70,9 @@ export class RunScreens {
     lineTimer: null,
     lastKey: '',
   };
+
+  /** Keyboard / gamepad focus navigation over the current screen */
+  private readonly nav = new KeyNav(() => this.sfx('Select'));
 
   constructor(private readonly api: ModApi, private readonly flow: CoopFlow) {}
 
@@ -103,11 +107,14 @@ export class RunScreens {
       this.view.peek = null;
       this.view.mapTab = 'map';
     }
+    this.nav.attach(this.root!);
     this.render(waitingForHost);
+    this.nav.refresh(`${key}:${this.flow.actingPlayer()}:${this.view.peek}:${waitingForHost}`);
   }
 
   private close(): void {
     this.stopLineTimer();
+    this.nav.detach();
     if (this.root) {
       this.api.ui.closeOverlay(OVERLAY_ID);
       this.root = null;
@@ -378,6 +385,7 @@ export class RunScreens {
         el.addEventListener('click', () => {
           this.sfx('Select');
           this.view.chassisSel[myKey] = id;
+          this.nav.prefer('rl-chassis-confirm');
           this.sync();
         });
       });
@@ -392,6 +400,7 @@ export class RunScreens {
     });
     this.bind(root, '#rl-chassis-confirm', () => {
       this.sfx('Select');
+      this.nav.prefer('rl-chassis-go');
       this.flow.dispatch({ t: 'pick_chassis', chassis: this.view.chassisSel[myKey] });
     });
     this.bind(root, '#rl-chassis-go', () => {
@@ -538,6 +547,7 @@ export class RunScreens {
       btn.className = `rl-map-node n-${vis.tone}${n.visited ? ' visited' : ''}${isCurrent ? ' current' : ''}${isSel && canAct ? ' selectable' : ''}${passed ? ' dim' : ''}${n.type === 'boss' ? ' boss-node' : ''}`;
       btn.style.left = `${mapColX(n.col)}px`;
       btn.style.top = `${floorY(n.floor)}px`;
+      btn.dataset.node = n.id;
       btn.innerHTML = nodeSprite(n.type, n.type === 'boss' ? 1.4 : 1);
       const voters = votes.filter((v) => v.node === n.id && run.playerCount === 2 && this.flow.online);
       if (voters.length > 0) {
@@ -648,6 +658,7 @@ export class RunScreens {
       const cta = interactive ? `<div class="rl-card-cta">${zh ? '选择' : 'TAKE'}</div>` : '';
       const { html, tone } = offerCardHtml(b, opt.kind, opt.refId, this.lang, cta, opt.goldAmount ?? 0, true);
       card.className = `rl-card showcase-card t-${tone}${interactive ? '' : ' static-card'}`;
+      card.dataset.uid = opt.uid;
       card.innerHTML = html;
       if (interactive) {
         card.addEventListener('click', () => this.flow.dispatch({ t: 'draft_take', uid: opt.uid }));
@@ -706,6 +717,7 @@ export class RunScreens {
         : `<div class="rl-card-meta"><span class="rl-price">${coin()}${bmp(String(item.price), 'Text', canAfford ? '' : 'rl-cant')}</span></div>`;
       const { html, tone } = offerCardHtml(b, item.kind, item.refId, this.lang, priceTag);
       card.className = `rl-card t-${tone}${isService ? ' rl-service' : ''}${item.sold || !canAfford || !interactive ? ' disabled' : ''}`;
+      card.dataset.uid = item.uid;
       card.innerHTML = html;
       if (canAfford && interactive) {
         card.addEventListener('click', () => this.flow.dispatch({ t: 'shop_buy', uid: item.uid }));
@@ -879,6 +891,7 @@ export class RunScreens {
         el.addEventListener('click', () => {
           if (el.classList.contains('locked-readable')) return;
           this.sfx('Reware');
+          this.nav.prefer('rl-ev-continue');
           this.flow.dispatch({ t: 'event_choose', choiceId: el.dataset.choice! });
         })
       );
