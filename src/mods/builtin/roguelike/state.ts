@@ -19,7 +19,12 @@ export const STARTING_GOLD = 50;
 export const MAX_SHIELD_LAYERS = 4;
 
 export function createPlayerMenuState(): PlayerMenuState {
-  return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, outcome: null };
+  return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, eventId: null, outcome: null };
+}
+
+/** Sub-weapon ammo granted by an Ammo Crate (Caisson) pickup or Bandolier at battle start */
+export function ammoCookieRefillFor(weapon: WeaponType): number {
+  return Math.max(4, Math.round(WEAPONS[weapon].ammoBase * 0.4));
 }
 
 /** Extended Magazine: +50% max sub-weapon ammo per stack */

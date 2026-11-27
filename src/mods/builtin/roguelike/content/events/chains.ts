@@ -18,8 +18,9 @@ export function chainKey(key: string, playerNum: 1 | 2): string {
 const playerFlag = (run: RunState, key: string, pn: 1 | 2) => run.eventFlags?.[chainKey(key, pn)] ?? 0;
 /** Opener: nobody has started this chain yet */
 const unstarted = (key: string) => (run: RunState) => runPlayerNums(run).every((pn) => playerFlag(run, key, pn) === 0);
-/** Follow-up: somebody has a pending pay-off */
-const pending = (key: string) => (run: RunState) => runPlayerNums(run).some((pn) => playerFlag(run, key, pn) > 0);
+/** Follow-up: the target player (or somebody in the run when omitted) has a pending pay-off */
+const pending = (key: string) => (run: RunState, playerNum?: 1 | 2) =>
+  playerNum ? playerFlag(run, key, playerNum) > 0 : runPlayerNums(run).some((pn) => playerFlag(run, key, pn) > 0);
 /** Only the player(s) holding the pending pay-off may take it */
 const ownsPayoff = (key: string) => (b: PlayerBuildState, run: RunState): EventOutcome | null =>
   playerFlag(run, key, b.playerNum) > 0 ? null : { en: 'Your partner set this up, not you.', zh: '这是队友的安排，与你无关。' };

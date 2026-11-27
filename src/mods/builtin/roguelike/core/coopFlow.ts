@@ -38,7 +38,7 @@ import {
   SHOP_PRICES,
 } from '../systems/lootSystem';
 import { applyPostBattleRecovery } from '../systems/combatSystem';
-import type { ChassisId, RunPhase, RunState, SectorNode, WeaponSlot } from '../types';
+import type { ChassisId, DraftOption, RunPhase, RunState, SectorNode, WeaponSlot } from '../types';
 import { ROGUELIKE_MOD_ID } from '../types';
 
 export const DRAFT_SKIP_GOLD = 15;
@@ -260,9 +260,13 @@ export class CoopFlow {
     this.setPhase(run, isBoss ? 'boss_reward' : 'reward_draft');
     run.draftIsBoss = isBoss;
     run.draftIsCrate = isCrate;
-    for (const pn of runPlayerNums(run)) {
+    const order: (1 | 2)[] =
+      run.playerCount === 2 && this.engine.rng.random(2) === 1 ? [2, 1] : runPlayerNums(run);
+    const excluded: DraftOption[] = [];
+    for (const pn of order) {
       const m = getMenu(run, pn);
-      m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn, isCrate);
+      m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn, isCrate, excluded);
+      excluded.push(...m.draft);
       m.draftRerolls = isBoss ? 0 : getRelicStacks(getPlayerBuild(run, pn), 'tactical_blueprint');
     }
   }
@@ -294,7 +298,15 @@ export class CoopFlow {
     }
     if (node.type === 'event') {
       this.setPhase(run, 'event');
-      run.activeEventId = drawFieldEvent(run, this.engine.rng);
+      const order: (1 | 2)[] =
+        run.playerCount === 2 && this.engine.rng.random(2) === 1 ? [2, 1] : runPlayerNums(run);
+      const drawn = new Set<string>();
+      for (const pn of order) {
+        const id = drawFieldEvent(run, this.engine.rng, drawn, pn);
+        getMenu(run, pn).eventId = id;
+        drawn.add(id);
+      }
+      run.activeEventId = getMenu(run, 1).eventId ?? null;
       return;
     }
     // Combat node
@@ -355,11 +367,21 @@ export class CoopFlow {
         m.done = true;
         break;
       }
-      case 'draft_reroll':
+      case 'draft_reroll': {
         if (m.done || m.draftRerolls <= 0 || run.draftIsBoss) return;
         m.draftRerolls -= 1;
-        m.draft = generateDraftOptions(run, run.draftIsBoss, run.battleNodeType === 'elite' && !run.draftIsCrate, this.engine.rng, p, run.draftIsCrate ?? false);
+        const partnerDraft = run.playerCount === 2 ? getMenu(run, p === 1 ? 2 : 1).draft ?? [] : [];
+        m.draft = generateDraftOptions(
+          run,
+          run.draftIsBoss,
+          run.battleNodeType === 'elite' && !run.draftIsCrate,
+          this.engine.rng,
+          p,
+          run.draftIsCrate ?? false,
+          partnerDraft
+        );
         break;
+      }
       case 'draft_skip':
         if ((run.phase !== 'reward_draft' && run.phase !== 'boss_reward') || m.done) return;
         b.gold += DRAFT_SKIP_GOLD;
@@ -405,10 +427,11 @@ export class CoopFlow {
         break;
       }
       case 'event_choose': {
-        if (run.phase !== 'event' || m.outcome || !run.activeEventId) return;
-        const choice = FIELD_EVENT_MAP[run.activeEventId]?.choices.find((c) => c.id === a.choiceId);
+        const eventId = m.eventId ?? run.activeEventId;
+        if (run.phase !== 'event' || m.outcome || !eventId) return;
+        const choice = FIELD_EVENT_MAP[eventId]?.choices.find((c) => c.id === a.choiceId);
         if (!choice || getEventChoiceBlock(b, choice, run)) return;
-        m.outcome = resolveFieldEventChoice(run, run.activeEventId, a.choiceId, this.engine.rng, p);
+        m.outcome = resolveFieldEventChoice(run, eventId, a.choiceId, this.engine.rng, p);
         break;
       }
       case 'event_continue':

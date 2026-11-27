@@ -72,8 +72,9 @@ export function allOf(...rules: Requires[]): Requires {
   };
 }
 
-/** True if any player in the run passes the rule (used by `available` so dead-end events stay out of the pool) */
-export function anyPlayer(run: RunState, rule: Requires): boolean {
+/** True if the target player (or any player in the run when omitted) passes the rule */
+export function anyPlayer(run: RunState, rule: Requires, playerNum?: 1 | 2): boolean {
+  if (playerNum) return rule(getPlayerBuild(run, playerNum), run) === null;
   return runPlayerNums(run).some((pn) => rule(getPlayerBuild(run, pn), run) === null);
 }
 

@@ -21,6 +21,7 @@ import { getMainGunProfile, getMuzzleSway } from '../content/weapons';
 import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
   addGold,
+  ammoCookieRefillFor,
   anyPlayerHasRelic,
   getActivePlayerBuilds,
   getPlayerBuild,
@@ -197,11 +198,18 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.mineSlowMs = 0;
     b.mineSlowMaxMs = 0;
 
-    // Every battle starts with at least the weapon's base ammo (+50% per Extended Magazine; Bandolier: full)
+    // Every battle starts with at least the weapon's base ammo (+50% per Extended Magazine);
+    // Bandolier adds one Ammo Crate refill (+40% base ammo, min 4) per stack.
     const extMagMult = 1 + getRelicStacks(b, 'extended_mag') * 0.5;
     const baseAmmo = Math.round(WEAPONS[b.subWeapon].ammoBase * extMagMult);
     b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
-    if (hasRelic(b, 'bandolier')) b.specialAmmo = maxAmmoFor(b.subWeapon, b);
+    const bandolierStacks = getRelicStacks(b, 'bandolier');
+    if (bandolierStacks > 0) {
+      b.specialAmmo = Math.min(
+        maxAmmoFor(b.subWeapon, b),
+        b.specialAmmo + ammoCookieRefillFor(b.subWeapon) * bandolierStacks
+      );
+    }
 
     const tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
     if (tank) {

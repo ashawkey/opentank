@@ -226,7 +226,7 @@ export class BattleManager {
     this.battles.set(ROGUELIKE_BATTLE_ID, {
       id: ROGUELIKE_BATTLE_ID,
       mode: 'roguelike',
-      name: 'Iron Protocol (Roguelike)',
+      name: 'Iron Protocol',
       nameKey: 'battleRoguelikeName',
       description: '3-Act branching Roguelike campaign with chassis, weapon mods, relics, elites, and bosses.',
       descriptionKey: 'battleRoguelikeDesc',

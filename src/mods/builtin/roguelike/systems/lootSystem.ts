@@ -14,6 +14,7 @@ import {
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
   addGold,
+  ammoCookieRefillFor,
   canGainRelic,
   canUpgradeWeapon,
   getPlayerBuild,
@@ -175,10 +176,16 @@ function pickRelic(build: PlayerBuildState, rarities: readonly Rarity[], exclude
   return pick;
 }
 
-function pickUpgradeSlot(build: PlayerBuildState, rng: DelphiRng): WeaponSlot | null {
+function pickUpgradeSlot(
+  build: PlayerBuildState,
+  rng: DelphiRng,
+  exclude?: ReadonlySet<string>
+): WeaponSlot | null {
   const slots = (['main', 'sub'] as const).filter((s) => canUpgradeWeapon(build, s));
   if (slots.length === 0) return null;
-  return slots[rng.random(slots.length)];
+  const fresh = exclude && exclude.size > 0 ? slots.filter((s) => !exclude.has(s)) : slots;
+  const pool = fresh.length > 0 ? fresh : slots;
+  return pool[rng.random(pool.length)];
 }
 
 /**
@@ -191,12 +198,21 @@ export function getSwapOfferPct(run: RunState, build: PlayerBuildState, shop: bo
   return pct;
 }
 
-function pickSwap(build: PlayerBuildState, rng: DelphiRng): { kind: OfferKind; refId: string } {
+function pickSwap(
+  build: PlayerBuildState,
+  rng: DelphiRng,
+  excludeMain?: ReadonlySet<string>,
+  excludeSub?: ReadonlySet<string>
+): { kind: OfferKind; refId: string } {
   if (rng.random(2) === 0) {
-    const guns = MAIN_GUNS.filter((g) => g.id !== build.mainGun);
+    const all = MAIN_GUNS.filter((g) => g.id !== build.mainGun);
+    const fresh = excludeMain && excludeMain.size > 0 ? all.filter((g) => !excludeMain.has(g.id)) : all;
+    const guns = fresh.length > 0 ? fresh : all;
     return { kind: 'main_swap', refId: guns[rng.random(guns.length)].id };
   }
-  const subs = SUB_WEAPONS.filter((w) => w !== build.subWeapon);
+  const all = SUB_WEAPONS.filter((w) => w !== build.subWeapon);
+  const fresh = excludeSub && excludeSub.size > 0 ? all.filter((w) => !excludeSub.has(String(w))) : all;
+  const subs = fresh.length > 0 ? fresh : all;
   return { kind: 'sub_swap', refId: String(subs[rng.random(subs.length)]) };
 }
 
@@ -214,23 +230,46 @@ export function generateDraftOptions(
   isElite: boolean,
   rng: DelphiRng,
   playerNum: 1 | 2 = 1,
-  isCrate = false
+  isCrate = false,
+  excludeOffers?: readonly DraftOption[]
 ): DraftOption[] {
   const build = getPlayerBuild(run, playerNum);
   const options: DraftOption[] = [];
+  const ownUsed = new Set<string>();
   const used = new Set<string>();
+  const excludeMain = new Set<string>();
+  const excludeSub = new Set<string>();
+  const excludeUpgrades = new Set<string>();
+  if (excludeOffers) {
+    for (const o of excludeOffers) {
+      if (o.kind === 'relic') used.add(o.refId);
+      else if (o.kind === 'main_swap') excludeMain.add(o.refId);
+      else if (o.kind === 'sub_swap') excludeSub.add(o.refId);
+      else if (o.kind === 'upgrade') excludeUpgrades.add(o.refId);
+    }
+  }
   const uid = () => `draft_${run.nextLocalId++}`;
   const pushRelic = (rarities: readonly Rarity[]) => {
-    const r = pickRelic(build, rarities, used, rng, run) ?? pickRelic(build, ['common', 'rare'], used, rng, run);
-    if (r) options.push({ uid: uid(), kind: 'relic', refId: r.id });
-    else options.push({ uid: uid(), kind: 'gold_pack', refId: 'gold_pack', goldAmount: 40 });
+    const r =
+      pickRelic(build, rarities, used, rng, run) ??
+      pickRelic(build, rarities, ownUsed, rng, run) ??
+      pickRelic(build, ['common', 'rare'], used, rng, run) ??
+      pickRelic(build, ['common', 'rare'], ownUsed, rng, run);
+    if (r) {
+      used.add(r.id);
+      ownUsed.add(r.id);
+      options.push({ uid: uid(), kind: 'relic', refId: r.id });
+    } else {
+      options.push({ uid: uid(), kind: 'gold_pack', refId: 'gold_pack', goldAmount: 40 });
+    }
   };
 
   if (isBoss) {
     // The defeated boss's signature relic (if any, and still gainable) is always one of the three
     const sig = getBossBehavior(run.battleBossId).rewardRelic;
-    if (sig && canGainRelic(build, sig)) {
+    if (sig && canGainRelic(build, sig) && !used.has(sig)) {
       used.add(sig);
+      ownUsed.add(sig);
       options.push({ uid: uid(), kind: 'relic', refId: sig });
     }
     while (options.length < 3) pushRelic(['boss']);
@@ -245,7 +284,7 @@ export function generateDraftOptions(
   }
 
   if (isElite) {
-    const slot = pickUpgradeSlot(build, rng);
+    const slot = pickUpgradeSlot(build, rng, excludeUpgrades);
     if (slot) options.push({ uid: uid(), kind: 'upgrade', refId: slot });
     else pushRelic(['rare']);
     pushRelic(['rare']);
@@ -253,7 +292,9 @@ export function generateDraftOptions(
     return options;
   }
 
-  if (rng.random(100) < getSwapOfferPct(run, build, false)) options.push({ uid: uid(), ...pickSwap(build, rng) });
+  if (rng.random(100) < getSwapOfferPct(run, build, false)) {
+    options.push({ uid: uid(), ...pickSwap(build, rng, excludeMain, excludeSub) });
+  }
   pushRelic(run.battlePerfect ? ['rare'] : ['common', 'rare']);
   while (options.length < 3) pushRelic(['common', 'rare']);
   return options;
@@ -656,7 +697,7 @@ export function handleRoguelikeCookiePickup(
       }
       default: {
         // Caisson -> sub-weapon ammo (other cookies never spawn: see sanitizeRoguelikeCookie)
-        const refill = Math.max(4, Math.round(WEAPONS[build.subWeapon].ammoBase * 0.4));
+        const refill = ammoCookieRefillFor(build.subWeapon);
         addAmmo(refill);
         engine.spawnFloatingText(`+${refill} AMMO`, tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',

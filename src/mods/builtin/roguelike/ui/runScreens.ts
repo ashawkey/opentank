@@ -836,10 +836,11 @@ export class RunScreens {
   private renderEvent(root: HTMLElement, run: RunState): void {
     const zh = this.lang === 'zh';
     const lang = this.lang;
-    const ev = run.activeEventId ? FIELD_EVENT_MAP[run.activeEventId] : undefined;
-    if (!ev) return;
     const pn = this.shownPlayer();
     const m = getMenu(run, pn);
+    const eventId = m.eventId ?? run.activeEventId;
+    const ev = eventId ? FIELD_EVENT_MAP[eventId] : undefined;
+    if (!ev) return;
     const eb = getPlayerBuild(run, pn);
     const interactive = this.interactive();
     const art = EVENT_ART[Math.max(0, Object.keys(FIELD_EVENT_MAP).indexOf(ev.id)) % EVENT_ART.length];

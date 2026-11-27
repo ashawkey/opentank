@@ -288,6 +288,8 @@ export interface PlayerMenuState {
   draftRerolls: number;
   shop: ShopStockItem[] | null;
   shopRerollCost: number;
+  /** Event id assigned to this player (falls back to run.activeEventId for older saves) */
+  eventId?: string | null;
   /** Event result text after this player chose */
   outcome: { en: string; zh: string } | null;
 }
@@ -437,7 +439,7 @@ export interface FieldEventDef {
   /** Relative draw weight (default 10) */
   weight?: number;
   /** Extra draw condition (e.g. chain follow-ups that need an earlier flag) */
-  available?(run: RunState): boolean;
+  available?(run: RunState, playerNum?: 1 | 2): boolean;
   /** May appear again in the same run (default: once per run while unseen events remain) */
   repeatable?: boolean;
 }

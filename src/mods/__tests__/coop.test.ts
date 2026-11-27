@@ -9,7 +9,8 @@ import { ModHost } from '../modHost';
 import { ironProtocolMod, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
 import { CoopFlow, getDepotRepairAmount } from '../builtin/roguelike/core/coopFlow';
 import { getSelectableNodeIds } from '../builtin/roguelike/core/runDirector';
-import { getMenu, getRunState } from '../builtin/roguelike/state';
+import { getMenu, getRunState, grantRelicToBuild } from '../builtin/roguelike/state';
+import { FIELD_EVENT_MAP } from '../builtin/roguelike/content/events';
 import type { RunState } from '../builtin/roguelike/types';
 
 /**
@@ -349,5 +350,75 @@ describe('Iron Protocol co-op flow', () => {
     pump(400);
     advanceClock(100);
     expect(desyncs).toBe(0);
+  });
+
+  it('2P co-op: players receive distinct events and disjoint 3-choice rewards (including boss & rerolls)', () => {
+    const engine = setupEngine(77);
+    engine.startNewGame(true);
+    const flow = flowFor(engine);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+
+    const optionKey = (o: { kind: string; refId: string }) => `${o.kind}:${o.refId}`;
+
+    // 1. Event node: P1 and P2 get different events and resolve their own choices independently
+    let run = getRunState(engine);
+    const firstId = getSelectableNodeIds(run)[0];
+    const firstNode = run.sectorMap!.nodes.find((n) => n.id === firstId)!;
+    firstNode.type = 'event';
+    flow.dispatch({ t: 'vote_node', nodeId: firstId });
+    run = getRunState(engine);
+    expect(run.phase).toBe('event');
+    const e1 = getMenu(run, 1).eventId;
+    const e2 = getMenu(run, 2).eventId;
+    expect(e1).toBeTruthy();
+    expect(e2).toBeTruthy();
+    expect(e1).not.toBe(e2);
+    // Each player resolves a choice from their own event
+    const c1 = FIELD_EVENT_MAP[e1!]!.choices[FIELD_EVENT_MAP[e1!]!.choices.length - 1].id;
+    const c2 = FIELD_EVENT_MAP[e2!]!.choices[FIELD_EVENT_MAP[e2!]!.choices.length - 1].id;
+    flow.dispatch({ t: 'event_choose', choiceId: c1 });
+    flow.dispatch({ t: 'event_continue' });
+    expect(getRunState(engine).phase).toBe('event');
+    flow.dispatch({ t: 'event_choose', choiceId: c2 });
+    flow.dispatch({ t: 'event_continue' });
+    expect(getRunState(engine).phase).toBe('sector_map');
+
+    // 2. Normal reward draft + reroll: P1 and P2 options never overlap
+    run = getRunState(engine);
+    grantRelicToBuild(run.players['1'], 'tactical_blueprint');
+    const secondId = getSelectableNodeIds(run)[0];
+    const secondNode = run.sectorMap!.nodes.find((n) => n.id === secondId)!;
+    secondNode.type = 'skirmish';
+    flow.dispatch({ t: 'vote_node', nodeId: secondId });
+    finishBattle(engine);
+    run = getRunState(engine);
+    expect(run.phase).toBe('reward_draft');
+    const d1 = new Set(getMenu(run, 1).draft!.map(optionKey));
+    const d2 = new Set(getMenu(run, 2).draft!.map(optionKey));
+    for (const k of d1) expect(d2.has(k), `overlap ${k}`).toBe(false);
+
+    // Reroll by P1 also avoids P2's current options
+    flow.dispatch({ t: 'draft_reroll' });
+    const d1Rerolled = new Set(getMenu(getRunState(engine), 1).draft!.map(optionKey));
+    for (const k of d1Rerolled) expect(d2.has(k), `reroll overlap ${k}`).toBe(false);
+    flow.dispatch({ t: 'draft_skip' });
+    flow.dispatch({ t: 'draft_skip' });
+
+    // 3. Boss reward draft: P1 and P2 get disjoint boss relics (signature relic is not duplicated)
+    run = getRunState(engine);
+    const bossNode = run.sectorMap!.nodes.find((n) => n.type === 'boss')!;
+    run.currentNodeId = bossNode.id;
+    run.battleNodeType = 'boss';
+    run.battleBossId = bossNode.bossId ?? null;
+    flow.enterPostBattle();
+    run = getRunState(engine);
+    expect(run.phase).toBe('boss_reward');
+    const b1 = new Set(getMenu(run, 1).draft!.map(optionKey));
+    const b2 = new Set(getMenu(run, 2).draft!.map(optionKey));
+    expect(b1.size).toBe(3);
+    expect(b2.size).toBe(3);
+    for (const k of b1) expect(b2.has(k), `boss overlap ${k}`).toBe(false);
   });
 });

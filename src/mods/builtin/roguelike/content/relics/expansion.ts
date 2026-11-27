@@ -91,7 +91,10 @@ export const EXPANSION_RELICS: readonly RelicDef[] = [
     id: 'bandolier',
     rarity: 'common',
     name: { en: 'Bandolier', zh: '弹药带' },
-    description: { en: 'Every battle starts with full sub-weapon ammo.', zh: '每场战斗开始时副武器弹药全满。' },
+    description: {
+      en: 'Every battle starts with an Ammo Crate refill for your sub-weapon (+40% base ammo, min 4).',
+      zh: '每场战斗开始时额外补充等同于 1 个弹药箱的副武器弹药（基础弹药的 40%，至少 4 发）。',
+    },
     visualKey: 'relic_bandolier',
     tags: ['ammo'],
   },

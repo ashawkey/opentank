@@ -37,13 +37,22 @@ export const FIELD_EVENT_MAP: Readonly<Record<string, FieldEventDef>> = Object.f
  * Draws the next field event: filtered by Act pool and `available`, weighted, and without repeats
  * in a run (seen events come back only once every eligible one has been seen). Records it as seen.
  */
-export function drawFieldEvent(run: RunState, rng: DelphiRng): string {
+export function drawFieldEvent(
+  run: RunState,
+  rng: DelphiRng,
+  excludeIds?: ReadonlySet<string>,
+  playerNum?: 1 | 2
+): string {
   const act = (((run.act - 1) % 3) + 1) as 1 | 2 | 3;
   const seen = run.seenEventIds ?? [];
-  const eligible = FIELD_EVENTS.filter((e) => (!e.acts || e.acts.includes(act)) && (!e.available || e.available(run)));
+  const eligible = FIELD_EVENTS.filter(
+    (e) => (!e.acts || e.acts.includes(act)) && (!e.available || e.available(run, playerNum))
+  );
   const pool0 = eligible.length > 0 ? eligible : FIELD_EVENTS;
-  const fresh = pool0.filter((e) => e.repeatable || !seen.includes(e.id));
-  const pool = fresh.length > 0 ? fresh : pool0;
+  const notExcluded = excludeIds && excludeIds.size > 0 ? pool0.filter((e) => !excludeIds.has(e.id)) : pool0;
+  const pool1 = notExcluded.length > 0 ? notExcluded : pool0;
+  const fresh = pool1.filter((e) => e.repeatable || !seen.includes(e.id));
+  const pool = fresh.length > 0 ? fresh : pool1;
   let total = 0;
   for (const e of pool) total += e.weight ?? 10;
   let roll = rng.random(total);

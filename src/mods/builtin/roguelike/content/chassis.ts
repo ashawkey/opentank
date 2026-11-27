@@ -8,7 +8,7 @@ import type { ChassisDef, ChassisId } from '../types';
 export const CHASSIS_LIST: readonly ChassisDef[] = [
   {
     id: 'vanguard',
-    name: { en: 'Vanguard Mk.I', zh: '先锋号 Mk.I' },
+    name: { en: 'Vanguard', zh: '先锋号' },
     title: { en: 'Balanced Assault', zh: '均衡突击底盘' },
     description: {
       en: 'Reliable frontline tank. Rewards keeping a kill streak alive.',
@@ -30,7 +30,7 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
   },
   {
     id: 'bastion',
-    name: { en: 'Bastion Aegis', zh: '壁垒号·神盾' },
+    name: { en: 'Bastion', zh: '壁垒号' },
     title: { en: 'Heavy Juggernaut', zh: '重装防反底盘' },
     description: {
       en: 'Slow, thick-hulled tank that blocks frontal fire with a Moon Shield core.',

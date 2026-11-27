@@ -16,6 +16,7 @@ import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeli
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { CHASSIS_TANK_SPRITE_COL } from '../builtin/roguelike/render/visualRegistry';
 import {
+  ammoCookieRefillFor,
   createFreshRunState,
   getRunState,
   grantRelicToBuild,
@@ -528,11 +529,33 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     const { engine, run, b } = bootRoguelike(206);
     grantRelicToBuild(b, 'nitro_canister');
     grantRelicToBuild(b, 'bandolier');
+    b.subWeapon = WeaponType.Rapid;
     b.specialAmmo = 0;
     initRoguelikeBattleField(engine, run);
     expect(b.speedBurstMs).toBe(4000);
-    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon, b));
+    // Bandolier adds one Ammo Crate refill (+40% base, min 4) on top of base ammo, not full ammo
+    expect(ammoCookieRefillFor(WeaponType.Rapid)).toBe(20);
+    expect(b.specialAmmo).toBe(50 + 20);
+    expect(b.specialAmmo).toBeLessThan(maxAmmoFor(WeaponType.Rapid, b));
     expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.5);
+
+    // Different sub-weapons get different Bandolier refill amounts matching Caisson cookie
+    b.subWeapon = WeaponType.Armor;
+    b.specialAmmo = 0;
+    initRoguelikeBattleField(engine, run);
+    expect(ammoCookieRefillFor(WeaponType.Armor)).toBe(4);
+    expect(b.specialAmmo).toBe(10 + 4);
+
+    b.subWeapon = WeaponType.Mine;
+    b.specialAmmo = 0;
+    initRoguelikeBattleField(engine, run);
+    expect(ammoCookieRefillFor(WeaponType.Mine)).toBe(6);
+    expect(b.specialAmmo).toBe(15 + 6);
+
+    // Still caps at maxAmmoFor when starting near full
+    b.specialAmmo = maxAmmoFor(WeaponType.Mine, b) - 2;
+    initRoguelikeBattleField(engine, run);
+    expect(b.specialAmmo).toBe(maxAmmoFor(WeaponType.Mine, b));
 
     grantRelicToBuild(b, 'interest_ledger');
     run.battlePerfect = false;
