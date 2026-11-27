@@ -890,7 +890,7 @@ export class RunScreens {
       root.querySelectorAll<HTMLElement>('[data-choice]').forEach((el) =>
         el.addEventListener('click', () => {
           if (el.classList.contains('locked-readable')) return;
-          this.sfx('Reware');
+          this.sfx('Select');
           this.nav.prefer('rl-ev-continue');
           this.flow.dispatch({ t: 'event_choose', choiceId: el.dataset.choice! });
         })

@@ -339,7 +339,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     for (let i = 0; i < 3; i++) {
       engine.mines.push({ id: 1 + i, tileX: 5 + i, tileY: 5, x: 0, y: 0, team: 1, ownerId: pTank.id, level: 1, life: 3, armMs: 0, alpha: 1, animPhase: 0, dead: false });
     }
-    expect(computeEffectiveBuildStats(run, b, engine).goldMult).toBeCloseTo(g0 + 0.15);
+    expect(computeEffectiveBuildStats(run, b, engine).goldMult).toBeCloseTo(g0 + 0.3);
 
     // Gun-specific relics only work with their gun mounted
     for (const [id, gun] of [['twin_linkage', 'twin'], ['choke_bore', 'scatter'], ['cooling_jacket', 'gatling'], ['tungsten_mandrel', 'tungsten']] as const) {
@@ -371,8 +371,8 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     // Numeric expansion relics
     grantRelicToBuild(b2, 'coin_purse');
     grantRelicToBuild(b2, 'boss_golden_idol', true, r2);
-    expect(computeEffectiveBuildStats(r2, b2).goldMult).toBeCloseTo(1.75);
-    expect(getShopPriceMult(r2, b2)).toBeCloseTo(1.3);
+    expect(computeEffectiveBuildStats(r2, b2).goldMult).toBeCloseTo(1.95);
+    expect(getShopPriceMult(r2, b2)).toBeCloseTo(1.2);
     const shieldRun = createFreshRunState('vanguard', 0);
     grantRelicToBuild(shieldRun.players['1'], 'cursed_cracked_reactor', true, shieldRun);
     expect(shieldRun.players['1'].maxShield).toBe(2);
@@ -384,7 +384,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     grantRelicToBuild(b, 'capacitor_cell', true, run);
     grantRelicToBuild(b, 'capacitive_breech');
     grantRelicToBuild(b, 'recoil_barrier');
-    const e = spawnEnemy(160, 160, 5);
+    const e = spawnEnemy(160, 160, 8);
     b.shield = 1;
     pTank.fireCooldownMs = 600;
     engine.damageTank(pTank, 1, 0, e.id);
@@ -393,9 +393,9 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(e.armor).toBe(3);
 
     grantRelicToBuild(b, 'momentum_barrier');
-    engine.players[0].combos = 4;
+    engine.players[0].combos = 2;
     kill(spawnEnemy(200, 100));
-    expect(engine.players[0].combos).toBe(5);
+    expect(engine.players[0].combos).toBe(3);
     expect(b.shield).toBe(1);
   });
 
@@ -460,10 +460,10 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     b.mainShotCount = 1;
     engine.players[0].combos = 5;
     expect(fireMain().life).toBe(lifeCalm + 2);
-    // ...but the combo window is halved
+    // ...but the combo window is 25% shorter
     engine.players[0].combos = 0;
     kill(spawnEnemy(160, 100));
-    expect(engine.players[0].comboTimerMs).toBe(1800);
+    expect(engine.players[0].comboTimerMs).toBe(2700);
     delete b.relics['boss_berserker_chip'];
     grantRelicToBuild(b, 'streak_banner');
     kill(spawnEnemy(160, 100));
@@ -509,8 +509,10 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(drops.includes(CookieType.ArmorUp)).toBe(false);
 
     grantRelicToBuild(b, 'boss_minelord', true, run);
-    const wreck = spawnEnemy(160, 160);
-    kill(wreck);
+    const wreck1 = spawnEnemy(160, 160);
+    kill(wreck1);
+    const wreck2 = spawnEnemy(160, 160);
+    kill(wreck2);
     expect(engine.mines.some((m) => !m.dead && m.team === 1)).toBe(true);
 
     run.playerCount = 2;

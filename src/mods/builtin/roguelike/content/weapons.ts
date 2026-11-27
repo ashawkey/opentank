@@ -72,8 +72,8 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Twin Cannon', zh: '双联主炮' },
     levels: [
       { en: '2 parallel shells, reload +20%.', zh: '同时发射 2 发平行炮弹，装填 +20%。' },
-      { en: '2 parallel shells, range +15%.', zh: '同时发射 2 发平行炮弹，射程 +15%。' },
-      { en: 'Barrels ripple-fire left / right 0.1s apart, reload -20%.', zh: '左右炮管交替连射（间隔 0.1 秒），装填 -20%。' },
+      { en: '2 parallel shells, reload -10%, range +15%.', zh: '同时发射 2 发平行炮弹，装填 -10%，射程 +15%。' },
+      { en: '2 parallel shells, reload -25%, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，装填 -25%，伤害 +1（可贯穿）。' },
     ],
   },
   {
@@ -99,8 +99,8 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Ricochet Cannon', zh: '跳弹主炮' },
     levels: [
       { en: 'Shells bounce off walls once.', zh: '炮弹撞墙后反弹 1 次。' },
-      { en: 'Bounce once, shell speed & range +25%, reload -15%.', zh: '反弹 1 次，弹速与射程 +25%，装填 -15%。' },
-      { en: 'Bounce twice, alternating fire, range +50%, reload -25%.', zh: '反弹 2 次，左右交替发射，射程 +50%，装填 -25%。' },
+      { en: 'Bounce once, damage +1, shell speed & range +25%, reload -15%.', zh: '反弹 1 次，伤害 +1，弹速与射程 +25%，装填 -15%。' },
+      { en: 'Bounce twice, damage +1, alternating fire, range +50%, reload -25%.', zh: '反弹 2 次，伤害 +1，左右交替发射，射程 +50%，装填 -25%。' },
     ],
   },
   {
@@ -116,9 +116,9 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     id: 'railgun',
     name: { en: 'Railgun', zh: '磁轨炮' },
     levels: [
-      { en: 'Shell speed +120%, range +60%, damage +1, reload +60%.', zh: '弹速 +120%，射程 +60%，伤害 +1，装填 +60%。' },
-      { en: 'Shell speed +140%, range +80%, damage +2, reload +50%.', zh: '弹速 +140%，射程 +80%，伤害 +2，装填 +50%。' },
-      { en: 'Damage +3, shells tunnel through brick & concrete (-1 damage per wall).', zh: '伤害 +3，炮弹可击穿砖墙与混凝土继续飞行（每穿一墙伤害 -1）。' },
+      { en: 'Shell speed +120%, range +60%, damage +1, reload +50%.', zh: '弹速 +120%，射程 +60%，伤害 +1，装填 +50%。' },
+      { en: 'Shell speed +140%, range +80%, damage +2, reload +40%.', zh: '弹速 +140%，射程 +80%，伤害 +2，装填 +40%。' },
+      { en: 'Damage +3, reload +25%, shells tunnel through brick & concrete (-1 damage per wall).', zh: '伤害 +3，装填 +25%，炮弹可击穿砖墙与混凝土继续飞行（每穿一墙伤害 -1）。' },
     ],
   },
 ];
@@ -151,8 +151,8 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
   ],
   twin: [
     P({ cooldownPct: 20, shells: pair(5) }),
-    P({ rangePct: 15, shells: pair(6) }),
-    P({ cooldownPct: -20, rangePct: 15, shells: pair(7, 100) }),
+    P({ cooldownPct: -10, rangePct: 15, shells: pair(6) }),
+    P({ cooldownPct: -25, bulletLife: 1, rangePct: 15, shells: pair(7) }),
   ],
   scatter: [
     P({ cooldownPct: 30, rangePct: -55, shells: fan([0, -7, 7]) }),
@@ -166,8 +166,8 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
   ],
   ricochet: [
     P({ bounces: 1 }),
-    P({ cooldownPct: -15, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
-    P({ cooldownPct: -25, bulletSpeedPct: 25, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
+    P({ cooldownPct: -15, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
+    P({ cooldownPct: -25, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
   ],
   tungsten: [
     P({ cooldownPct: 35, bulletLife: 2, bulletSpeedPct: -25 }),
@@ -175,9 +175,9 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
     P({ cooldownPct: 20, bulletLife: 5, bulletSpeedPct: -15 }),
   ],
   railgun: [
-    P({ cooldownPct: 60, bulletLife: 1, bulletSpeedPct: 120, rangePct: 60 }),
-    P({ cooldownPct: 50, bulletLife: 2, bulletSpeedPct: 140, rangePct: 80 }),
-    P({ cooldownPct: 40, bulletLife: 3, bulletSpeedPct: 160, rangePct: 100, wallPierce: true }),
+    P({ cooldownPct: 50, bulletLife: 1, bulletSpeedPct: 120, rangePct: 60 }),
+    P({ cooldownPct: 40, bulletLife: 2, bulletSpeedPct: 140, rangePct: 80 }),
+    P({ cooldownPct: 25, bulletLife: 3, bulletSpeedPct: 160, rangePct: 100, wallPierce: true }),
   ],
 };
 

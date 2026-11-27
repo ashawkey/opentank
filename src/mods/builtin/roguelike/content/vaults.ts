@@ -1,4 +1,4 @@
-import { CookieType, DIFFICULTIES, PLAY_COLS, TILE_SIZE } from '../../../../data/constants';
+import { CookieType, DIFFICULTIES, MAP_COLS, MAP_ROWS, PLAY_COLS, TILE_SIZE } from '../../../../data/constants';
 import type { StageData } from '../../../../data/stageLoader';
 import { createEnemyTank } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
@@ -259,7 +259,7 @@ export const SEALED_VAULT: VaultVariantDef = {
       const gate = SEAL_GATE.some(([gx, gy]) => gx === x && gy === y);
       engine.map.set1(x + 1, y + 1, gate ? -1 : 24 + engine.rng.random(4), false);
     }
-    engine.playSfx('Reware');
+    engine.playSfx('Reware', 0.4);
     vaultFloat(engine, 16, 12, 'VAULT UNSEALED!', '宝库封印解除！');
   },
   renderOverlay(ctx, engine, run, ox, oy, tick) {
@@ -333,37 +333,152 @@ export const GUARDED_VAULT: VaultVariantDef = {
 
 // ---------------------------------------------------------------- 4. Minefield Vault
 
-const MINE_LOOT: readonly Spot[] = [[16, 12], [22, 12], [19, 14], [16, 15], [22, 15]];
+/** 2x2 reachability from the Flag apron (internal coords), blocking only water & indestructible walls */
+function reachable2x2FromBase(engine: GameEngine): Uint8Array {
+  const map = engine.map;
+  const pass = (x: number, y: number) => {
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dx = 0; dx <= 1; dx++) {
+        const t0 = map.get0(x + dx, y + dy);
+        if (map.get1(x + dx, y + dy) >= 56 || (t0 >= 4 && t0 <= 7)) return false;
+      }
+    }
+    return true;
+  };
+  const seen = new Uint8Array(MAP_COLS * MAP_ROWS);
+  const q: [number, number][] = [[20, 26]];
+  seen[26 * MAP_COLS + 20] = 1;
+  while (q.length > 0) {
+    const [x, y] = q.pop()!;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 1 || ny < 1 || nx > MAP_COLS - 3 || ny > MAP_ROWS - 3 || seen[ny * MAP_COLS + nx] || !pass(nx, ny)) continue;
+      seen[ny * MAP_COLS + nx] = 1;
+      q.push([nx, ny]);
+    }
+  }
+  return seen;
+}
 
-/** Mine ring (internal tile coords, 2 tiles apart: no gap a tank can slip through) */
-function minefieldRing(): Spot[] {
-  const out: Spot[] = [];
-  for (let x = 15; x <= 25; x += 2) out.push([x, 11]);
-  for (let y = 13; y <= 17; y += 2) out.push([25, y]);
-  for (let x = 25; x >= 15; x -= 2) out.push([x, 19]);
-  for (let y = 17; y >= 13; y -= 2) out.push([15, y]);
-  return out;
+function shuffleInPlace<T>(arr: T[], rng: DelphiRng): void {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = rng.random(i + 1);
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
 }
 
 export const MINEFIELD_VAULT: VaultVariantDef = {
   id: 'minefield_vault',
   name: { en: 'Minefield Vault', zh: '雷区宝库' },
   desc: {
-    en: 'Treasure lies in an open plaza ringed by hidden enemy mines with one narrow safe gap.',
-    zh: '宝藏就在空旷广场中央，但四周埋满隐形敌雷，只有一处狭窄缺口是安全的。',
+    en: 'Treasure caches are scattered across the battlefield amid a hidden, randomized minefield.',
+    zh: '宝藏散落在战场各处，同时随机埋设了大片隐形敌雷。',
   },
   weight: 6,
-  reserveRects: [[13, 9, 14, 12]],
-  anchors: [[19, 14]],
+  reserveRects: [],
+  anchors: [[9, 10], [29, 10], [19, 16]],
   build() {},
   populate(engine, run) {
     resetVaultState(run);
-    const ring = minefieldRing();
-    // One missing mine leaves a single tank-wide gap (neighbouring mines are too close to slip between)
-    const gap = engine.rng.random(ring.length);
-    const level = run.act >= 3 ? 3 : 2;
-    ring.forEach(([tx, ty], i) => {
-      if (i === gap) return;
+    const map = engine.map;
+    const rng = engine.rng;
+    const seen = reachable2x2FromBase(engine);
+
+    // 1. Collect reachable 2x2 treasure spots across the battlefield (prefer open floor)
+    const openSpots: Spot[] = [];
+    const brickSpots: Spot[] = [];
+    for (let ty = 5; ty <= 23; ty++) {
+      for (let tx = 3; tx <= 37; tx++) {
+        if (!seen[ty * MAP_COLS + tx]) continue;
+        let hasWall = false;
+        for (let dy = 0; dy <= 1; dy++) {
+          for (let dx = 0; dx <= 1; dx++) {
+            if (map.get1(tx + dx, ty + dy) >= 24) hasWall = true;
+          }
+        }
+        const spot: Spot = [tx - 1, ty - 1]; // playable coords
+        if (hasWall) brickSpots.push(spot);
+        else openSpots.push(spot);
+      }
+    }
+    shuffleInPlace(openSpots, rng);
+    shuffleInPlace(brickSpots, rng);
+
+    // Pick 6 well-separated treasure spots spread across the map
+    const lootSpots: Spot[] = [];
+    const targetLoot = 6;
+    const tryPick = (pool: Spot[], minDist: number) => {
+      for (const s of pool) {
+        if (lootSpots.length >= targetLoot) break;
+        if (lootSpots.some(([ox, oy]) => Math.hypot(s[0] - ox, s[1] - oy) < minDist)) continue;
+        lootSpots.push(s);
+      }
+    };
+    tryPick(openSpots, 8);
+    tryPick(openSpots, 5);
+    tryPick(brickSpots, 6);
+    tryPick(openSpots, 3);
+    tryPick(brickSpots, 3);
+    if (lootSpots.length < 5) {
+      for (const fallback of [[9, 10], [29, 10], [19, 16]] as const) {
+        if (!lootSpots.some(([ox, oy]) => ox === fallback[0] && oy === fallback[1])) lootSpots.push(fallback);
+      }
+    }
+
+    // Clear destructible bricks on any chosen treasure footprint so caches sit cleanly on the floor
+    for (const [px, py] of lootSpots) {
+      for (let dy = 1; dy <= 2; dy++) {
+        for (let dx = 1; dx <= 2; dx++) {
+          const t1 = map.get1(px + dx, py + dy);
+          if (t1 >= 24 && t1 < 56) map.set1(px + dx, py + dy, -1, false);
+        }
+      }
+    }
+
+    // 2. Scatter hidden enemy mines randomly across passable tiles (avoiding spawns, base apron, and treasure footprints)
+    const isOnLoot = (tx: number, ty: number) =>
+      lootSpots.some(([px, py]) => tx >= px + 1 && tx <= px + 2 && ty >= py + 1 && ty <= py + 2);
+    const isNearLoot = (tx: number, ty: number) =>
+      lootSpots.some(([px, py]) => {
+        const d = Math.hypot(tx - (px + 1.5), ty - (py + 1.5));
+        return d >= 2 && d <= 4.5;
+      });
+
+    const nearCandidates: Spot[] = [];
+    const fieldCandidates: Spot[] = [];
+    for (let ty = 5; ty <= 24; ty++) {
+      for (let tx = 2; tx <= 39; tx++) {
+        // Keep base apron & player spawn corridor clear
+        if (ty >= 23 && tx >= 13 && tx <= 28) continue;
+        const t0 = map.get0(tx, ty);
+        if (map.get1(tx, ty) >= 24 || (t0 >= 4 && t0 <= 7)) continue;
+        if (isOnLoot(tx, ty)) continue;
+        if (isNearLoot(tx, ty)) nearCandidates.push([tx, ty]);
+        else fieldCandidates.push([tx, ty]);
+      }
+    }
+    shuffleInPlace(nearCandidates, rng);
+    shuffleInPlace(fieldCandidates, rng);
+
+    const mineCount = 20 + rng.random(5); // 20..24 mines
+    const placedMines: Spot[] = [];
+    const addMinesFrom = (pool: Spot[], limit: number, minGap: number) => {
+      for (const [tx, ty] of pool) {
+        if (placedMines.length >= limit) break;
+        if (placedMines.some(([mx, my]) => Math.hypot(tx - mx, ty - my) < minGap)) continue;
+        placedMines.push([tx, ty]);
+      }
+    };
+    addMinesFrom(nearCandidates, Math.min(10, mineCount), 2.2);
+    addMinesFrom(fieldCandidates, mineCount, 2.5);
+    addMinesFrom(nearCandidates, mineCount, 1.5);
+    addMinesFrom(fieldCandidates, mineCount, 1.5);
+
+    for (const [tx, ty] of placedMines) {
+      const level = run.act >= 3 ? (rng.random(2) === 0 ? 3 : 2) : run.act === 2 ? (rng.random(2) === 0 ? 2 : 1) : rng.random(3) === 0 ? 2 : 1;
       engine.mines.push({
         id: run.nextLocalId++ + 800000,
         tileX: tx,
@@ -379,23 +494,15 @@ export const MINEFIELD_VAULT: VaultVariantDef = {
         animPhase: 0,
         dead: false,
       });
-    });
-    placeLoot(engine, run, MINE_LOOT, [['gold', 20], ['repair', 16], ['ammo', 10], ['weapon', 10], ['relic', 12], ['cursed', 8], [CookieType.Score2000, 14]], 90000);
+    }
+
+    placeLoot(engine, run, lootSpots, [['gold', 20], ['repair', 16], ['ammo', 10], ['weapon', 10], ['relic', 12], ['cursed', 8], [CookieType.Score2000, 14]], 90000);
+    vaultFloat(engine, 15, 13, 'MINEFIELD! WATCH YOUR STEP!', '雷区寻宝！小心隐形地雷！');
   },
   tick(engine, run) {
     pruneSometimes(engine, run);
   },
   renderOverlay(ctx, engine, run, ox, oy, tick) {
-    // Hazard tape around the minefield (the mines themselves stay stealthy)
-    const x0 = 15 * TILE_SIZE + 16 + ox;
-    const y0 = 11 * TILE_SIZE + 16 + oy;
-    const x1 = 25 * TILE_SIZE + 16 + ox;
-    const y1 = 19 * TILE_SIZE + 16 + oy;
-    const o = { dash: 3, gap: 4, phase: tick >> 2 };
-    line(ctx, x0, y0, x1, y0, 'rgba(248,113,113,0.55)', o);
-    line(ctx, x1, y0, x1, y1, 'rgba(248,113,113,0.55)', o);
-    line(ctx, x1, y1, x0, y1, 'rgba(248,113,113,0.55)', o);
-    line(ctx, x0, y1, x0, y0, 'rgba(248,113,113,0.55)', o);
     renderVaultCrates(ctx, engine, run, ox, oy, tick);
   },
 };

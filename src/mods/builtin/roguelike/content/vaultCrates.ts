@@ -185,6 +185,6 @@ export function openVaultCrate(engine: GameEngine, run: RunState, tank: TankEnti
       break;
     }
   }
-  engine.playSfx('Reware');
+  engine.playSfx('GetCookie');
   return true;
 }

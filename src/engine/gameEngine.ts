@@ -234,7 +234,7 @@ export interface OnlineMatchConfig {
 }
 
 export interface EngineCallbacks {
-  onPlaySfx?: (name: string) => void;
+  onPlaySfx?: (name: string, volumeScale?: number) => void;
   onStateChange?: (state: GameScreenState) => void;
 }
 
@@ -405,8 +405,8 @@ export class GameEngine {
 
   private readonly auxChecker = (tank: TankEntity, aux: AuxItem): boolean => this.hasTankAux(tank, aux);
 
-  playSfx(name: string): void {
-    this.callbacks.onPlaySfx?.(name);
+  playSfx(name: string, volumeScale?: number): void {
+    this.callbacks.onPlaySfx?.(name, volumeScale);
   }
 
   private setState(next: GameScreenState): void {
@@ -2478,6 +2478,9 @@ export class GameEngine {
       !(hasMemory && mine.level < 3)
     ) {
       tank.slowed = true;
+    }
+    if (this.hooks.has('onMineTrigger')) {
+      this.hooks.emit('onMineTrigger', { engine: this, mine, tank });
     }
 
     // LV2 / LV3 Launch TFlyingTank (skipped if tank has Memory of Sea) — exact 0x491b83..0x491ce7

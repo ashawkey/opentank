@@ -75,10 +75,9 @@ export const BOSS_SIGNATURE_RELICS: readonly RelicDef[] = [
     id: 'sig_mirror_lens',
     rarity: 'boss',
     name: { en: 'Mirror Lens', zh: '镜像透镜' },
-    description: { en: 'Each main cannon shot also fires a shell backward, but main cannon reload x1.15.', zh: '每次主炮射击同时向后方发射 1 发炮弹，但主炮装填 ×1.15。' },
+    description: { en: 'Each main cannon shot also fires a +1 damage shell backward, but move speed -10%.', zh: '每次主炮射击同时向后方发射 1 发伤害 +1 的炮弹，但移动速度 -10%。' },
     visualKey: 'relic_sig_mirror_lens',
-    mainOnly: true,
-    modifiers: { reloadScalePct: 15 },
+    modifiers: { maxSpeedPct: -10 },
     tags: ['reload'],
   },
 ];

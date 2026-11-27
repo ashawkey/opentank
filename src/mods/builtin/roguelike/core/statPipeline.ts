@@ -37,7 +37,7 @@ function accumulate(acc: Required<StatModifiers>, m: StatModifiers | undefined, 
 }
 
 /** Final reload floor (x of base) so stacked Boss / Cursed reload never makes fire rate degenerate */
-const MIN_RELOAD_MULT = 0.1;
+const MIN_RELOAD_MULT = 0.18;
 /** Combo Feeder: -5% reload per combo step, up to -25% */
 const COMBO_FEEDER_PCT_PER_COMBO = 5;
 const COMBO_FEEDER_MAX_PCT = 25;
@@ -46,9 +46,9 @@ export const TEMPEST_PCT_PER_SHOT = 5;
 export const TEMPEST_MAX_PCT = 30;
 /** Scavenger chassis: Gold +25% */
 export const SCAVENGER_GOLD_PCT = 25;
-/** Minefield Dividend: +5% Gold per own mine on the field, up to +30% */
-const MINE_DIVIDEND_PCT = 5;
-const MINE_DIVIDEND_MAX_PCT = 30;
+/** Minefield Dividend: +10% Gold per own mine on the field, up to +50% */
+const MINE_DIVIDEND_PCT = 10;
+const MINE_DIVIDEND_MAX_PCT = 50;
 /** Tandem Link: partner within this many px */
 export const TANDEM_LINK_RANGE_PX = 6 * TILE_SIZE;
 
@@ -145,15 +145,18 @@ export function computeEffectiveBuildStats(
     acc.goldMultPct += Math.min(MINE_DIVIDEND_MAX_PCT, mines * MINE_DIVIDEND_PCT);
   }
 
-  // Situational move-speed relics (Nitro Canister shares the Adrenaline burst timer)
+  // Situational move-speed / fire-zone relics (Nitro Canister shares the Adrenaline burst timer)
   if ((build.relics['adrenaline_injector'] || build.relics['nitro_canister']) && (build.speedBurstMs ?? 0) > 0) acc.maxSpeedPct += 40;
   if (build.relics['gyro_stabilizer'] && tank && tank.fireCooldownMs > 0) acc.maxSpeedPct += 30;
-  if (build.relics['ember_tracks'] && engine && tank && isNearFire(engine, tank.x, tank.y)) acc.maxSpeedPct += 30;
+  if (build.relics['ember_tracks'] && engine && tank && isNearFire(engine, tank.x, tank.y)) {
+    acc.maxSpeedPct += 30;
+    acc.fireCooldownPct -= 15;
+  }
 
   return {
     // Capped at 2x so very fast builds stay controllable on the 16px grid
     maxSpeedMult: Math.max(0.5, Math.min(MAX_SPEED_MULT, 1 + acc.maxSpeedPct / 100)),
-    fireCooldownMult: Math.max(MIN_RELOAD_MULT, gunCooldownMult * Math.max(0.4, 1 + acc.fireCooldownPct / 100) * reloadScale),
+    fireCooldownMult: Math.max(MIN_RELOAD_MULT, gunCooldownMult * Math.max(0.5, 1 + acc.fireCooldownPct / 100) * reloadScale),
     bulletLifeBonus: acc.bulletLifeFlat,
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),

@@ -75,7 +75,7 @@ export class SoundManager {
     }
   }
 
-  play(name: string): void {
+  play(name: string, volumeScale = 1): void {
     if (this.muted || !this.ctx || !this.gainNode) return;
     const buf = this.buffers.get(name);
     if (!buf) return;
@@ -88,7 +88,14 @@ export class SoundManager {
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(this.gainNode);
+    if (volumeScale !== 1) {
+      const scaleNode = this.ctx.createGain();
+      scaleNode.gain.value = Math.max(0, Math.min(1, volumeScale));
+      src.connect(scaleNode);
+      scaleNode.connect(this.gainNode);
+    } else {
+      src.connect(this.gainNode);
+    }
     src.start(0);
   }
 }

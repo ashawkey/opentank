@@ -29,8 +29,8 @@ const HIVE_HATCH_HP = 8;
 const HIVE_LAUNCH_MS = 7000;
 /** Live enemy tanks above which hatches hold their scouts */
 const HIVE_MAX_ENEMIES = 9;
-/** While N hatches stand, one carrier shield layer regrows every HIVE_REGEN_MS / N (even under fire) */
-const HIVE_REGEN_MS = 3600;
+/** While N hatches stand, one carrier shield layer regrows every HIVE_REGEN_MS / N (reset on shield hit) */
+const HIVE_REGEN_MS = 5000;
 
 /** Launch pad (internal 2x2 top-left) of a hatch */
 function hatchPad(tx: number, ty: number): [number, number] {
@@ -88,12 +88,20 @@ export const HIVE_CARRIER: BossBehavior = {
     }
 
     if (alive > 0 && bm.shield && bm.shield.layers < bm.shield.max) {
+      // Sustained fire resets the hive shield regen timer
+      if (bm.shield.regenMs === 0 && (v.lastShield ?? bm.shield.max) > bm.shield.layers) {
+        v.regenMs = 0;
+      }
+      v.lastShield = bm.shield.layers;
       v.regenMs += dt;
       if (v.regenMs >= HIVE_REGEN_MS / alive) {
         v.regenMs = 0;
         bm.shield.layers += 1;
+        v.lastShield = bm.shield.layers;
         engine.spawnFloatingText('+1 SHIELD', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });
       }
+    } else if (bm.shield) {
+      v.lastShield = bm.shield.layers;
     }
 
     if (engine.holdEnemyMs > 0) return;

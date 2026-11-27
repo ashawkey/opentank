@@ -207,7 +207,7 @@ async function bootstrap(): Promise<void> {
 
   const defaultBattle = battleManager.getDefaultBattle();
   const engine = new GameEngine(defaultBattle.stages, {
-    onPlaySfx: (name) => sound.play(name),
+    onPlaySfx: (name, volumeScale) => sound.play(name, volumeScale),
     onStateChange: (state) => {
       if (state === 'hiscore' && !isOnlinePlaying()) {
         saveJson(STORAGE_HISCORE, engine.highScores);

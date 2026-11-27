@@ -11,7 +11,7 @@ import {
   WEAPONS,
   WeaponType,
 } from '../../../../data/constants';
-import { createEnemyTank, TankEntity } from '../../../../engine/entities';
+import { createEnemyTank, MineEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { ELITE_AFFIX_LIST } from '../content/affixes';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
@@ -42,8 +42,9 @@ export const SCRAP_CRANE_GOLD = 15;
 /** Aegis Dynamo: ms without damage before 1 shield recharges */
 export const SHIELD_REGEN_DELAY_MS = 8000;
 export const SHIELD_REGEN_STACK_MS = 2000;
-/** Sentry Turret (Boss relic): 1 damage to the nearest enemy within range every 1.5s (75 ticks) */
-export const SENTRY_TURRET_TICKS = 75;
+/** Sentry Turret (Boss relic): 2 damage to the nearest enemy within range every 1s (50 ticks) */
+export const SENTRY_TURRET_TICKS = 50;
+const SENTRY_TURRET_DAMAGE = 2;
 const SENTRY_TURRET_RANGE_PX = 10 * TILE_SIZE;
 /** Any single hit on a player deals at most this much (boss lasers / AP shells hit for 2) */
 export const PLAYER_MAX_DAMAGE_PER_HIT = 2;
@@ -54,7 +55,7 @@ export const HULL_HIT_INVULN_MS = 500;
 export const SHIELD_BREAK_INVULN_MS = 1000;
 export const SHIELD_ABSORB_INVULN_MS = 300;
 /** Enemy shields (Aegis elites, some bosses): ms without damage before one layer regrows */
-export const ENEMY_SHIELD_REGEN_MS = { elite: 5000, boss: 6000 } as const;
+export const ENEMY_SHIELD_REGEN_MS = { elite: 5000, boss: 8500 } as const;
 
 function findEnemyShield(run: RunState, tankId: number): EnemyShield | undefined {
   return run.elites.find((e) => e.tankId === tankId)?.shield ?? run.bosses.find((b) => b.tankId === tankId)?.shield;
@@ -120,6 +121,35 @@ function spawnPlayerMine(engine: GameEngine, run: RunState, team: number, ownerI
   });
 }
 
+/** Timed mine-slow duration by mine level (L1=10s, L2=15s, L3=20s) */
+export const MINE_SLOW_DURATION_MS: Readonly<Record<number, number>> = {
+  1: 10000,
+  2: 15000,
+  3: 20000,
+};
+
+export function getMineSlowDurationMs(mineLevel: number): number {
+  const lv = Math.max(1, Math.min(3, Math.round(mineLevel)));
+  return MINE_SLOW_DURATION_MS[lv] ?? 10000;
+}
+
+/** Converts vanilla permanent mine-slow on players into a timed debuff (L1=10s, L2=15s, L3=20s) */
+export function handleRoguelikeMineTrigger(engine: GameEngine, run: RunState, mine: MineEntity, tank: TankEntity): void {
+  if (!tank.isPlayer || !tank.slowed) return;
+  const b = buildForPlayerTank(run, tank);
+  const dur = getMineSlowDurationMs(mine.level);
+  if (dur > (b.mineSlowMs ?? 0)) {
+    b.mineSlowMs = dur;
+    b.mineSlowMaxMs = dur;
+  }
+  const secs = Math.round(dur / 1000);
+  engine.spawnFloatingText(`SLOWED ${secs}S`, tank.x - 10, tank.y - 12, 'Text2', {
+    kind: 'localized',
+    en: `SLOWED ${secs}s`,
+    zh: `缓速 ${secs}秒`,
+  });
+}
+
 /** Called from afterStageLoad to initialize battle runtime state, Elites, Vault treasures, and Act Bosses */
 export function initRoguelikeBattleField(engine: GameEngine, run: RunState): void {
   run.coins = [];
@@ -164,9 +194,12 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.spinIdleMs = 0;
     b.mineTrailPx = 0;
     b.restlessMs = 0;
+    b.mineSlowMs = 0;
+    b.mineSlowMaxMs = 0;
 
-    // Every battle starts with at least the weapon's base ammo (Bandolier: full)
-    const baseAmmo = WEAPONS[b.subWeapon].ammoBase;
+    // Every battle starts with at least the weapon's base ammo (+50% per Extended Magazine; Bandolier: full)
+    const extMagMult = 1 + getRelicStacks(b, 'extended_mag') * 0.5;
+    const baseAmmo = Math.round(WEAPONS[b.subWeapon].ammoBase * extMagMult);
     b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
     if (hasRelic(b, 'bandolier')) b.specialAmmo = maxAmmoFor(b.subWeapon, b);
 
@@ -306,6 +339,21 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
 
     if ((b.speedBurstMs ?? 0) > 0) b.speedBurstMs = Math.max(0, (b.speedBurstMs ?? 0) - dt);
 
+    if ((b.mineSlowMs ?? 0) > 0) {
+      b.mineSlowMs = Math.max(0, (b.mineSlowMs ?? 0) - dt);
+      if (b.mineSlowMs === 0) {
+        b.mineSlowMaxMs = 0;
+        if (pt.slowed) {
+          pt.slowed = false;
+          engine.spawnFloatingText('SPEED RESTORED', pt.x - 16, pt.y - 12, 'Text2', {
+            kind: 'localized',
+            en: 'SPEED RESTORED',
+            zh: '移速恢复',
+          });
+        }
+      }
+    }
+
     // Sapper chassis passive: drop a free mine every 160px driven (no limit; skips occupied tiles)
     if (b.chassisId === 'sapper' && b.distMovedPx >= 160) {
       b.distMovedPx = 0;
@@ -314,8 +362,9 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     updateExpansionPassives(engine, run, pt, b, dt);
 
     // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
+    // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely
     const dynamo = getRelicStacks(b, 'shield_regenerator');
-    if (dynamo > 0 && b.shield < b.maxShield && engine.state === 'playing') {
+    if (dynamo > 0 && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0) {
       b.shieldRegenTimerMs += dt;
       if (b.shieldRegenTimerMs >= SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS) {
         b.shieldRegenTimerMs = 0;
@@ -347,8 +396,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     }
   }
 
-  // 4. Boss Relic: Orbital Beacon (every 10s drops a telegraphed strike on a random enemy)
-  if (anyPlayerHasRelic(engine, run, 'boss_orbital_strike') && engine.state === 'playing' && engine.tickCount % 500 === 250) {
+  // 4. Boss Relic: Orbital Beacon (every 6s drops a fast telegraphed strike on a random enemy)
+  if (anyPlayerHasRelic(engine, run, 'boss_orbital_strike') && engine.state === 'playing' && engine.tickCount % 300 === 150) {
     const enemies = engine.tanks.filter((t) => !t.isPlayer && !t.dead && t.spawnAnimMs <= 0);
     if (enemies.length > 0) {
       const target = enemies[engine.rng.random(enemies.length)];
@@ -357,8 +406,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
         x: target.x + 16,
         y: target.y + 16,
         radiusPx: 44,
-        timerMs: 900,
-        maxTimerMs: 900,
+        timerMs: 650,
+        maxTimerMs: 650,
         level: 3,
         team: 1,
         ownerId: engine.tanks.find((t) => t.isPlayer)?.id ?? 1,
@@ -639,7 +688,7 @@ export const HAIR_TRIGGER_EVERY = 8;
 /** Leech Rounds (Boss): every Nth kill this run repairs 1 Hull */
 export const LEECH_ROUNDS_EVERY = 12;
 /** Momentum Barrier: every Nth combo step recharges 1 Shield */
-export const MOMENTUM_BARRIER_EVERY = 5;
+export const MOMENTUM_BARRIER_EVERY = 3;
 /** Buddy Beacon: Gold per partner kill per stack */
 export const BUDDY_BEACON_GOLD = 3;
 /** Interest Ledger: % of current Gold paid after a won battle, capped */
@@ -693,12 +742,12 @@ function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEnti
 /** Tempest: spin-up stops counting once the reload bonus is maxed */
 const TEMPEST_MAX_SPIN_SHOTS = 6;
 /** Berserker Chip (Boss): main-cannon damage bonus at this combo */
-export const BERSERKER_COMBO = 5;
+export const BERSERKER_COMBO = 3;
 const BERSERKER_DAMAGE = 2;
 
-/** Combo window after a kill: Streak Banner +50% per stack, Berserker Chip halves it */
+/** Combo window after a kill: Streak Banner +50% per stack, Berserker Chip -25% */
 export function getComboWindowMs(b: PlayerBuildState): number {
-  const mult = (1 + getRelicStacks(b, 'streak_banner') * 0.5) * (hasRelic(b, 'boss_berserker_chip') ? 0.5 : 1);
+  const mult = (1 + getRelicStacks(b, 'streak_banner') * 0.5) * (hasRelic(b, 'boss_berserker_chip') ? 0.75 : 1);
   return Math.round(COMBO_WINDOW_MS * mult);
 }
 
@@ -725,7 +774,7 @@ function fireSentryTurret(engine: GameEngine, pt: TankEntity): void {
   if (!best) return;
   engine.spawnFx('_B_16', best.x + 16, best.y + 16);
   engine.playSfx('S_Normal');
-  engine.damageTank(best, 1, pt.team, pt.id, true);
+  engine.damageTank(best, SENTRY_TURRET_DAMAGE, pt.team, pt.id, true);
 }
 
 /**
@@ -1171,8 +1220,8 @@ export function handleRoguelikeTankKilled(
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, 2);
   }
 
-  // Minelord Charter: sub-weapon kills leave a mine on the wreck
-  if (!killedByMain && hasRelic(b, 'boss_minelord')) {
+  // Minelord Charter: every 2nd kill leaves a mine on the wreck
+  if (hasRelic(b, 'boss_minelord') && run.stats.kills % 2 === 0) {
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
   }
 }
@@ -1251,7 +1300,7 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
 /** Falcon chassis / Spotter Scope: hits from at least this far (px between tank centers) deal +1 */
 export const LONG_SHOT_RANGE_PX = 8 * TILE_SIZE;
 /** Recoil Barrier: damage dealt back to whoever hit your Shield */
-export const RECOIL_BARRIER_DAMAGE = 2;
+export const RECOIL_BARRIER_DAMAGE = 5;
 /** Bulwark Generator: enemy freeze when the base is hit */
 export const BULWARK_FREEZE_MS = 2000;
 

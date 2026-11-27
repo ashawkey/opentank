@@ -29,13 +29,14 @@ import {
   handleAfterBulletSpawn,
   handleBulletHitWall,
   handleBulletKill,
+  handleRoguelikeMineTrigger,
   handleRoguelikeTankKilled,
   initRoguelikeBattleField,
   runBossAiControl,
   runHunterAiControl,
   updateRoguelikeTick,
 } from './systems/combatSystem';
-import { HEART_DROP_PCT, HEART_DROP_RELIC_PCT, handleRoguelikeCookiePickup, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
+import { HEART_DROP_PCT, HEART_DROP_RELIC_PCT, handleRoguelikeCookiePickup, isShockwaveDamageActive, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -328,6 +329,8 @@ export const ironProtocolMod: ModPlugin = {
 
         run.battlePerfect = false;
         ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
+        // Warden passive: taking hull damage also reloads the cannon immediately
+        if (b.chassisId === 'warden' && ctx.tank.fireCooldownMs > 0) ctx.tank.fireCooldownMs = 0;
         return;
       }
 
@@ -345,12 +348,27 @@ export const ironProtocolMod: ModPlugin = {
           dmg += 2 * getRelicStacks(b, 'static_sniper');
           b.stillTimerMs = 0;
         }
-        const isBoss = run.bosses.some((bm) => bm.tankId === ctx.tank.id);
+        const bossMeta = run.bosses.find((bm) => bm.tankId === ctx.tank.id);
+        const isBoss = !!bossMeta;
         if (isBoss || run.elites.some((em) => em.tankId === ctx.tank.id)) dmg += getRelicStacks(b, 'hunter_protocol');
         dmg += getExpansionBonusDamage(engine, b, ctx.tank, ctx.attackerId);
-        if (isBoss) {
+        if (isBoss && !isShockwaveDamageActive) {
           dmg = Math.min(BOSS_MAX_DAMAGE_PER_HIT, dmg);
-        } else if (hasRelic(b, 'sig_glacier_heart')) {
+          // Per-window burst cap (max 6 damage per 6 ticks = 120ms) so multi-shell shotguns can't bypass BOSS_MAX_DAMAGE_PER_HIT
+          const v = (bossMeta.vars ??= {});
+          const winTick = v._burstTick ?? -999;
+          if (engine.tickCount - winTick >= 6) {
+            v._burstTick = engine.tickCount;
+            v._burstDmg = 0;
+          }
+          const remaining = Math.max(0, 6 - (v._burstDmg ?? 0));
+          if (remaining <= 0) {
+            ctx.cancel = true;
+            return;
+          }
+          dmg = Math.min(dmg, remaining);
+          v._burstDmg = (v._burstDmg ?? 0) + dmg;
+        } else if (!isBoss && hasRelic(b, 'sig_glacier_heart')) {
           ctx.tank.slowed = true; // Glacier Heart
         }
         ctx.damage = Math.max(1, dmg);
@@ -386,6 +404,13 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
       handleRoguelikeTankKilled(engine, run, ctx.tank, ctx.attackerTeam, ctx.attackerId);
       handleSignatureKill(engine, run, ctx.tank, ctx.attackerTeam, ctx.attackerId);
+    });
+
+    // 17b. Timed Mine Slow (L1=10s, L2=15s, L3=20s instead of permanent vanilla slow)
+    api.on('onMineTrigger', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active) return;
+      handleRoguelikeMineTrigger(engine, run, ctx.mine, ctx.tank);
     });
 
     // 18. Multi-HP Base Flag & Non-Flag Protection
@@ -450,9 +475,15 @@ export const ironProtocolMod: ModPlugin = {
     api.on('beforeEnemyDrop', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      const beacon = Math.max(...getActivePlayerBuilds(engine, run).map((b) => getRelicStacks(b, 'medic_beacon')));
+      const builds = getActivePlayerBuilds(engine, run);
+      const beacon = Math.max(...builds.map((b) => getRelicStacks(b, 'medic_beacon')));
       const heartPct = anyPlayerHasRelic(engine, run, 'boss_leech_rounds') ? 0 : HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
-      ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct);
+      const boosts = {
+        cryo: builds.some((b) => hasRelic(b, 'cryo_capacitor')),
+        aegis: builds.some((b) => hasRelic(b, 'aegis_extender')),
+        shockwave: builds.some((b) => hasRelic(b, 'shockwave_amplifier')),
+      };
+      ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct, boosts);
       ctx.lifeMs = 15000;
     });
 

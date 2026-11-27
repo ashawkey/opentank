@@ -151,6 +151,10 @@ export interface PlayerBuildState {
   mineTrailPx?: number;
   /** Restless Engine (cursed): ms spent standing still */
   restlessMs?: number;
+  /** Remaining timed mine-slow duration in ms (L1=10s, L2=15s, L3=20s) */
+  mineSlowMs?: number;
+  /** Initial duration of the active mine-slow (for HUD/playfield countdown gauge) */
+  mineSlowMaxMs?: number;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';

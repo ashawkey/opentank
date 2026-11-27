@@ -83,19 +83,64 @@ function nameOf(text: LocalizedText, lang: 'en' | 'zh'): string {
   return typeof text === 'string' ? text : text[lang];
 }
 
+/** Relics that only function once the build has a matching prerequisite source */
+const SHIELD_TRIGGER_RELICS: ReadonlySet<string> = new Set([
+  'capacitive_breech',
+  'recoil_barrier',
+  'shield_discharge',
+  'shield_regenerator',
+  'momentum_barrier',
+]);
+const MINE_PREREQ_RELICS: ReadonlySet<string> = new Set(['mine_satchel', 'minefield_dividend']);
+const RICOCHET_PREREQ_RELICS: ReadonlySet<string> = new Set(['rubber_shells', 'ricochet_seeker', 'splinter_ricochet']);
+const FIRE_PREREQ_RELICS: ReadonlySet<string> = new Set(['ember_tracks', 'scorch_marker', 'pyro_detonator']);
+
+function hasMineSource(b: PlayerBuildState): boolean {
+  return (
+    b.subWeapon === WeaponType.Mine ||
+    b.chassisId === 'sapper' ||
+    hasRelic(b, 'trail_dispenser') ||
+    hasRelic(b, 'mine_magnetizer') ||
+    hasRelic(b, 'boss_minelord') ||
+    hasRelic(b, 'sig_queen_crown')
+  );
+}
+
+function hasRicochetSource(b: PlayerBuildState): boolean {
+  return b.mainGun === 'ricochet' || hasRelic(b, 'ricochet_alloy') || hasRelic(b, 'boss_pinball');
+}
+
+function hasFireSource(b: PlayerBuildState): boolean {
+  return (
+    b.subWeapon === WeaponType.Fire ||
+    b.chassisId === 'pyromancer' ||
+    hasRelic(b, 'incendiary_tip') ||
+    hasRelic(b, 'boss_afterburner') ||
+    hasRelic(b, 'sig_inferno_core')
+  );
+}
+
 /**
- * Relics this build can still gain (new, or another stack below maxStacks). Co-op relics are only
- * offered when `run` is a 2-player run.
+ * Relics this build can still gain (new, or another stack below maxStacks).
+ * Filters out co-op relics in solo runs, capped shield relics, and archetype-dependent relics
+ * whose prerequisite (Shield / Mine / Ricochet / Fire) the build does not yet have.
  */
 export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Rarity[], run?: RunState): RelicDef[] {
-  // Shield relics are pointless once the shield layer cap is reached
   const shieldCapped = build.maxShield >= MAX_SHIELD_LAYERS;
+  const hasShield = build.maxShield > 0;
+  const hasMines = hasMineSource(build);
+  const hasRicochet = hasRicochetSource(build);
+  const hasFire = hasFireSource(build);
   const coop = run?.playerCount === 2;
   return RELICS.filter(
     (r) =>
       rarities.includes(r.rarity) &&
       canGainRelic(build, r.id) &&
       !(shieldCapped && r.modifiers?.maxShieldFlat) &&
+      (hasShield || !SHIELD_TRIGGER_RELICS.has(r.id)) &&
+      (hasMines || !MINE_PREREQ_RELICS.has(r.id)) &&
+      (hasRicochet || !RICOCHET_PREREQ_RELICS.has(r.id)) &&
+      (hasFire || !FIRE_PREREQ_RELICS.has(r.id)) &&
       (coop || !r.tags?.includes('coop'))
   );
 }
@@ -218,7 +263,7 @@ export function getShopPriceMult(run: RunState, build: PlayerBuildState): number
   return (
     (run.protocol >= 3 ? 1.2 : 1) *
     (hasRelic(build, 'kinetic_penetrator') ? 1.25 : 1) *
-    (hasRelic(build, 'boss_golden_idol') ? 1.3 : 1)
+    (hasRelic(build, 'boss_golden_idol') ? 1.2 : 1)
   );
 }
 
@@ -419,16 +464,30 @@ export const HEART_DROP_RELIC_PCT = 5;
 export const HEART_HEAL = 1;
 export const TREASURE_HEAL = 2;
 
+export interface DropBoosts {
+  cryo?: boolean;
+  aegis?: boolean;
+  shockwave?: boolean;
+}
+
 /** Battlefield drop table: a rare yellow Heart (+1 Hull), otherwise gold, ammo and tactical tools. */
-export function rollRoguelikeDrop(rng: DelphiRng, heartPct = HEART_DROP_PCT): CookieType {
+export function rollRoguelikeDrop(rng: DelphiRng, heartPct = HEART_DROP_PCT, boosts?: DropBoosts): CookieType {
   if (rng.random(100) < heartPct) return CookieType.ArmorUp;
-  const r = rng.random(100);
-  if (r < 40) return CookieType.Score500;
-  if (r < 50) return CookieType.Score1000;
-  if (r < 72) return CookieType.Caisson;
-  if (r < 82) return CookieType.HoldEnemy;
-  if (r < 90) return CookieType.Helmet;
-  if (r < 96) return CookieType.FlagGuard;
+  const wHold = boosts?.cryo ? 20 : 10;
+  const wHelm = boosts?.aegis ? 16 : 8;
+  const wBomb = boosts?.shockwave ? 10 : 4;
+  const wGuard = 6;
+  const wCaisson = 22;
+  const wGoldHi = 10;
+  const wGoldLo = Math.max(10, 100 - (wHold + wHelm + wBomb + wGuard + wCaisson + wGoldHi));
+  const total = wGoldLo + wGoldHi + wCaisson + wHold + wHelm + wGuard + wBomb;
+  let r = rng.random(total);
+  if ((r -= wGoldLo) < 0) return CookieType.Score500;
+  if ((r -= wGoldHi) < 0) return CookieType.Score1000;
+  if ((r -= wCaisson) < 0) return CookieType.Caisson;
+  if ((r -= wHold) < 0) return CookieType.HoldEnemy;
+  if ((r -= wHelm) < 0) return CookieType.Helmet;
+  if ((r -= wGuard) < 0) return CookieType.FlagGuard;
   return CookieType.Bomb;
 }
 
@@ -465,6 +524,9 @@ export const BOMB_DAMAGE = 5;
 /** Aegis Extender / Cryo Capacitor: +5s per stack; Shockwave Amplifier: +5 damage per stack */
 export const PICKUP_RELIC_BONUS_MS = 5000;
 export const BOMB_RELIC_BONUS_DAMAGE = 5;
+
+/** True while a Shockwave pickup is dealing damage (lets Shockwave Amplifier bypass Boss per-hit cap) */
+export let isShockwaveDamageActive = false;
 
 /**
  * Battlefield cookie handler (both Player AND Enemy pickups).
@@ -544,12 +606,17 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.Bomb: {
-        // Damage to all active enemies (Bosses take it as normal capped damage)
+        // Damage to all active enemies (Shockwave Amplifier bypasses Boss per-hit cap)
         const dmg = BOMB_DAMAGE + getRelicStacks(build, 'shockwave_amplifier') * BOMB_RELIC_BONUS_DAMAGE;
-        for (const e of engine.tanks) {
-          if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-            engine.damageTank(e, dmg, tank.team, tank.id, true);
+        isShockwaveDamageActive = true;
+        try {
+          for (const e of engine.tanks) {
+            if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
+              engine.damageTank(e, dmg, tank.team, tank.id, true);
+            }
           }
+        } finally {
+          isShockwaveDamageActive = false;
         }
         for (const b of engine.bullets) {
           if (b.team === 0) b.dead = true;

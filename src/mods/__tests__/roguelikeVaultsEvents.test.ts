@@ -215,7 +215,11 @@ describe('Iron Protocol treasure vault variants', () => {
           expect(run.elites.some((e) => e.tankId === gid)).toBe(true);
         }
         if (v.id === 'minefield_vault') {
-          expect(engine.mines.filter((m) => !m.dead && m.team === 0).length).toBeGreaterThanOrEqual(15);
+          const enemyMines = engine.mines.filter((m) => !m.dead && m.team === 0);
+          expect(enemyMines.length).toBeGreaterThanOrEqual(15);
+          // Treasures are scattered across the battlefield rather than clumped in one central box
+          const xs = treasure.map((c) => c.targetX / TILE_SIZE);
+          expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThanOrEqual(10);
         }
 
         const reach = engineReach(engine);
@@ -253,6 +257,83 @@ describe('Iron Protocol treasure vault variants', () => {
     }
     expect(run.vault!.crates[newId]).toBeUndefined();
     expect(run.bonusDrafts).toBe(before + 1);
+  });
+
+  it('clears player mine-slow after a level-scaled duration (L1=10s, L2=15s, L3=20s) and avoids Reware SFX on vault crate pickup', () => {
+    const sfxCalls: { name: string; vol?: number }[] = [];
+    const engine = new GameEngine([], { onPlaySfx: (name, vol) => sfxCalls.push({ name, vol }) }, 5151);
+    engine.setBattle(new BattleManager().getBattle(ROGUELIKE_BATTLE_ID)!);
+    new ModHost(engine).register(ironProtocolMod, { defaultEnabled: true });
+    engine.startNewGame(false);
+    const run = startVault(engine, 'minefield_vault', 1);
+
+    // Picking up a vault crate plays GetCookie, not the loud Reware gong
+    const p = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+    const beforeIds = new Set(Object.keys(run.vault!.crates));
+    placeVaultLoot(engine, run, Math.round(p.x / TILE_SIZE) - 1, Math.round(p.y / TILE_SIZE) - 1, 'gold');
+    const crateId = Object.keys(run.vault!.crates).find((id) => !beforeIds.has(id))!;
+    sfxCalls.length = 0;
+    for (let i = 0; i < 120 && run.vault!.crates[crateId]; i++) {
+      const c = engine.cookies.find((x) => String(x.id) === crateId);
+      if (c) {
+        p.x = c.targetX;
+        p.y = c.targetY;
+      }
+      p.speed = 0;
+      step(engine, 1);
+    }
+    expect(run.vault!.crates[crateId]).toBeUndefined();
+    expect(sfxCalls.some((s) => s.name === 'Reware')).toBe(false);
+    expect(sfxCalls.some((s) => s.name === 'GetCookie')).toBe(true);
+
+    // Timed mine slow: L1=10s, L2=15s, L3=20s
+    const cases: [number, number][] = [
+      [1, 10000],
+      [2, 15000],
+      [3, 20000],
+    ];
+    for (const [level, expectedMs] of cases) {
+      const tank = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+      tank.slowed = false;
+      tank.invulnMs = 0;
+      tank.armor = tank.maxArmor;
+      run.players['1'].mineSlowMs = 0;
+      engine.mines = [
+        {
+          id: 990000 + level,
+          tileX: Math.round(tank.x / TILE_SIZE),
+          tileY: Math.round(tank.y / TILE_SIZE),
+          x: tank.x + 8,
+          y: tank.y + 8,
+          team: 0,
+          ownerId: 0,
+          level,
+          life: 3,
+          armMs: 0,
+          alpha: 1,
+          animPhase: 0,
+          dead: false,
+        },
+      ];
+      // Step without keepAlive invuln so the mine applies slow; keep tank alive if L2/L3 launches it
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      // Wait for landing if airborne (L2/L3)
+      for (let i = 0; i < 120 && tank.dead; i++) {
+        tank.armor = tank.maxArmor;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      }
+      expect(tank.slowed, `mine L${level} should slow player`).toBe(true);
+      expect(run.players['1'].mineSlowMs, `mine L${level} slow duration`).toBeGreaterThan(expectedMs - 1000);
+      expect(run.players['1'].mineSlowMs, `mine L${level} slow duration`).toBeLessThanOrEqual(expectedMs);
+
+      // Halfway through: still slowed
+      step(engine, Math.floor(expectedMs / 2 / FIXED_TICK_MS));
+      expect(tank.slowed, `mine L${level} still slowed at halfway`).toBe(true);
+
+      // After full duration: slow clears automatically
+      step(engine, Math.ceil((expectedMs / 2 + 200) / FIXED_TICK_MS));
+      expect(tank.slowed, `mine L${level} slow should clear after ${expectedMs}ms`).toBe(false);
+    }
   });
 });
 

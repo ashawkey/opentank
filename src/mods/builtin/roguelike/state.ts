@@ -209,10 +209,6 @@ export function grantRelicToBuild(
     build.mainLevel = Math.min(MAX_WEAPON_LEVEL, build.mainLevel + 1);
     build.subLevel = Math.min(MAX_WEAPON_LEVEL, build.subLevel + 1);
   }
-  if (relicId === 'boss_orbital_strike' && run) {
-    run.flagMaxHp = Math.max(1, run.flagMaxHp - 1);
-    run.flagHp = Math.min(run.flagMaxHp, run.flagHp);
-  }
   const baseHp = RELIC_BASE_HP[relicId];
   if (baseHp && run) {
     run.flagMaxHp += baseHp;

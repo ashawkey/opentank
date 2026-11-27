@@ -118,13 +118,20 @@ export function renderRoguelikePlayfield(
     // Reload gauge: thin bar under the hull while the cannon is reloading
     const cd = pt.fireCooldownMs;
     const peak = reloadPeak.get(pt) ?? 0;
+    const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
     if (cd > 0) {
       if (cd > peak) reloadPeak.set(pt, cd);
       const full = Math.max(cd, peak);
-      const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
       gauge(ctx, cx - 12, gy, 24, 2, 1 - cd / full, '#fde047', { frame: false, back: 'rgba(0,0,0,0.6)' });
     } else if (peak) {
       reloadPeak.delete(pt);
+    }
+
+    // Timed mine-slow countdown bar (cyan/amber bar below reload bar while slowed)
+    if (pt.slowed && (b.mineSlowMs ?? 0) > 0) {
+      const maxMs = Math.max(b.mineSlowMaxMs ?? 10000, b.mineSlowMs ?? 1);
+      const sy = gy + 3 > 478 ? gy - 3 : gy + 3;
+      gauge(ctx, cx - 12, sy, 24, 2, (b.mineSlowMs ?? 0) / maxMs, '#38bdf8', { frame: false, back: 'rgba(0,0,0,0.65)' });
     }
 
     shieldRings(ctx, cx, cy, b.shield, tick);

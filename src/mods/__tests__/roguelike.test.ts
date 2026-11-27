@@ -174,11 +174,11 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(lv1).toBeGreaterThan(740); // 800ms base reload (quantized to the 25Hz control tick)
     expect(lv3).toBeLessThan(420); // Standard Lv3 -50% -> ~400ms, no bullet-slot stalls
     grantRelicToBuild(b, 'quick_breech');
-    expect(avgGapMs(3)).toBeLessThan(lv3 - 60); // reload relics still matter on top of Lv3 (-25%)
-    // Boss reload is its own multiplicative layer: Chrono-Trigger halves the whole reload
+    expect(avgGapMs(3)).toBeLessThan(lv3 - 40); // reload relics still matter on top of Lv3 (-18%)
+    // Boss reload is its own multiplicative layer: Chrono-Trigger scales reload x0.65
     const before = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult;
     grantRelicToBuild(b, 'boss_hyper_overclock', true, run);
-    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult).toBeCloseTo(before * 0.5);
+    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult).toBeCloseTo(before * 0.65);
   });
 
   it('Autoloader: every kill instantly finishes the reload', () => {
@@ -260,10 +260,12 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     b.mainShotCount = 0;
     expect(volleyXs(4).flat()).toEqual([0, -8, 0, 8]);
 
-    // Twin: two parallel shells; Lv3 left barrel now, right barrel 0.1s later
+    // Twin: two parallel shells fired simultaneously at all levels
     switchMainGun(b, 'twin');
     b.mainLevel = 1;
     expect(fire().map((x) => x.x - centerX).sort((a, c) => a - c)).toEqual([-5, 5]);
+    b.mainLevel = 3;
+    expect(fire().map((x) => x.x - centerX).sort((a, c) => a - c)).toEqual([-7, 7]);
 
     // Scatter: fan of shells with real angular spread and short range
     switchMainGun(b, 'scatter');
@@ -325,7 +327,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
   it('keeps Hull & Shield scarce: only the glass-hull chassis starts with shields', () => {
     for (const c of CHASSIS_LIST) {
       if (c.baseShield > 0) {
-        expect(c.baseHull).toBeLessThanOrEqual(3);
+        expect(c.baseHull).toBeLessThanOrEqual(4);
       }
     }
     expect(CHASSIS_LIST.filter((c) => c.baseShield > 0).map((c) => c.id)).toEqual(['amphibian']);
@@ -360,7 +362,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     syncBuildCapacities(b2);
     expect(b2.maxShield).toBe(MAX_SHIELD_LAYERS);
     expect(getEventChoiceBlock(b2, emitter)).not.toBeNull();
-    const glass = createFreshRunState('amphibian', 0).players['1'];
+    const glass = createFreshRunState('amphibian', 7).players['1'];
     expect(getEventChoiceBlock(glass, emitter)).not.toBeNull();
 
     // Event relic duplicates stack; a maxed unique relic is swapped for another relic instead of Gold
@@ -523,7 +525,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.bosses.length).toBe(2); // Twin Rail-Striders!
     expect(run.battleNoFlag).toBe(true);
 
-    // Twin main cannon fires 2 parallel shells at once; Lv3 ripple-fires the second barrel 0.1s later
+    // Twin main cannon fires 2 parallel shells simultaneously at Lv1 and Lv3 (Lv3 also adds +1 pierce/damage)
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     pTank.spawnAnimMs = 0;
     pTank.fireCooldownMs = 0;
@@ -535,11 +537,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     pTank.fireCooldownMs = 0;
     engine.bullets = [];
     engine.tryFireWeapon(pTank, WeaponType.Normal);
-    expect(engine.bullets.length).toBe(1);
-    expect(run.volleys.length).toBe(1);
-    for (let i = 0; i < 6; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(engine.bullets.filter((x) => x.ownerId === pTank.id).length).toBe(2);
+    expect(engine.bullets.length).toBe(2);
     expect(run.volleys.length).toBe(0);
+    expect(engine.bullets.every((x) => x.life >= 2)).toBe(true);
 
     // Bosses take at most 5 damage per hit
     const boss = engine.tanks.find((t) => t.id === run.bosses[0].tankId)!;
@@ -558,7 +558,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     engine.damageTank(beta, 3, 1, pTank.id);
     expect(betaMeta.shield!.layers).toBe(0);
     expect(beta.armor).toBe(betaHp);
-    for (let i = 0; i < 300; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    for (let i = 0; i < 430; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
     expect(betaMeta.shield!.layers).toBe(1);
     betaMeta.shield = undefined;
 
@@ -841,7 +841,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.bosses.length).toBe(1);
     const meta = run.bosses[0];
     const boss = engine.tanks.find((t) => t.id === meta.tankId)!;
-    expect(meta.maxHp).toBe(75);
+    expect(meta.maxHp).toBe(56);
     expect(boss.auxItem).toBe(AuxItem.None);
 
     // Drop into Phase 2 and let it roam: fires appear along its path, no telegraphed blasts

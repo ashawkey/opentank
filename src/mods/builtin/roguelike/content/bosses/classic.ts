@@ -27,7 +27,7 @@ export const INFERNO_JUGGERNAUT: BossBehavior = {
     name: { en: 'INFERNO JUGGERNAUT', zh: '焦土堡垒' },
     subtitle: { en: 'Act I Flame Dreadnought', zh: '第一战区 · 烈焰无畏舰' },
     tip: { en: 'Below half HP it leaves a burning trail — keep moving, fight from range.', zh: '半血后沿途留下火焰——保持走位，远距离作战。' },
-    baseHp: 75,
+    baseHp: 56,
     accentColor: '#fb923c',
   },
   arena: { anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS] },
@@ -89,7 +89,7 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
     name: { en: 'TWIN RAIL-STRIDERS', zh: '磁暴双子' },
     subtitle: { en: 'Act II Synchronized Sniper & Aegis', zh: '第二战区 · 磁轨狙击与神盾联队' },
     tip: { en: 'Step out of the sniper laser line; the survivor enrages when one twin falls.', zh: '躲开狙击激光的预警线；击毁一台后另一台会狂暴。' },
-    baseHp: 75, // Each of the two bosses!
+    baseHp: 50, // Each of the two bosses!
     accentColor: '#38bdf8',
   },
   arena: { anchors: [CENTER_ANCHOR, [9, 2], [29, 2], ...ESCORT_ANCHORS] },
@@ -98,7 +98,7 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
     const hp = Math.round(this.spec.baseHp * hpMult);
     // Alpha Sniper (AP heavy) + Beta Aegis (Shielded Explose heavy)
     const alpha = spawnBossTank(engine, 15, 10, 3, hp, WeaponType.Armor);
-    const beta = spawnBossTank(engine, 19, 30, 3, Math.round(hp * 1.15), WeaponType.Explose);
+    const beta = spawnBossTank(engine, 19, 30, 3, Math.round(hp * 1.1), WeaponType.Explose);
     beta.auxItem = AuxItem.ShieldOfMoon;
     createBossMeta(run, alpha, this.spec.id, { role: 'alpha', skillCdMs: 3500, moveCdMs: 1200 });
     createBossMeta(run, beta, this.spec.id, {
@@ -159,7 +159,7 @@ export const OMEGA_CORE: BossBehavior = {
     name: { en: 'OMEGA COMMAND CORE', zh: '钢铁核心·欧米茄' },
     subtitle: { en: 'Final Sovereign AI Tank', zh: '终局战区 · 机械主宰核心' },
     tip: { en: 'Invulnerable until all 4 corner pylons are destroyed.', zh: '摧毁四角全部 4 座能量塔之前无敌。' },
-    baseHp: 160,
+    baseHp: 140,
     accentColor: '#f43f5e',
   },
   // Pylon anchors are the playable 2x2 spots next to the pylon tiles (internal coords - 1)
@@ -169,7 +169,7 @@ export const OMEGA_CORE: BossBehavior = {
     const hp = Math.round(this.spec.baseHp * hpMult);
     const main = spawnBossTank(engine, 15, 20, 3, hp, WeaponType.Explose);
     createBossMeta(run, main, this.spec.id, {
-      generators: placePylons(engine, OMEGA_PYLONS, 10),
+      generators: placePylons(engine, OMEGA_PYLONS, 7),
       ringShrinkStage: 0,
       // 3 regenerating layers that only matter once the pylons are down
       shield: { layers: 3, max: 3, regenMs: 0 },

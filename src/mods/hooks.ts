@@ -1,6 +1,6 @@
 import type { AuxItem, CookieType, WeaponType } from '../data/constants';
 import type { StageData } from '../data/stageLoader';
-import type { BulletEntity, FlagEntity, TankEntity } from '../engine/entities';
+import type { BulletEntity, FlagEntity, MineEntity, TankEntity } from '../engine/entities';
 import type {
   GameEngine,
   GameScreenState,
@@ -180,6 +180,12 @@ export interface TankKilledHookContext {
   directKill: boolean;
 }
 
+export interface MineTriggerHookContext {
+  engine: GameEngine;
+  mine: MineEntity;
+  tank: TankEntity;
+}
+
 export interface BeforeEnemyDropContext {
   engine: GameEngine;
   enemy: TankEntity;
@@ -252,6 +258,7 @@ export interface EngineHookMap {
   beforeTankDamage: BeforeTankDamageContext;
   afterTankDamage: AfterTankDamageContext;
   onTankKilled: TankKilledHookContext;
+  onMineTrigger: MineTriggerHookContext;
   onPlayerDeath: PlayerDeathHookContext;
   beforeFlagDestroy: BeforeFlagDestroyContext;
   checkStageOutcome: CheckStageOutcomeContext;

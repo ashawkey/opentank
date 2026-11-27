@@ -26,10 +26,10 @@ import type { BossBehavior } from './types';
 // ---------------------------------------------------------------- Minefield Queen
 
 /** Queen mines alive at once (new patterns stop at the cap) */
-const QUEEN_MINE_CAP = 28;
+const QUEEN_MINE_CAP = 16;
 const QUEEN_TELEGRAPH_MS = 1200;
 const QUEEN_DETONATE_WARN_MS = 1000;
-const QUEEN_DETONATE_EVERY_MS = 7000;
+const QUEEN_DETONATE_EVERY_MS = 9000;
 /** Integer 12-point ring of radius ~4 tiles (no trig, so every peer computes the same tiles) */
 const RING12: readonly (readonly [number, number])[] = [
   [4, 0], [3, 2], [2, 3], [0, 4], [-2, 3], [-3, 2], [-4, 0], [-3, -2], [-2, -3], [0, -4], [2, -3], [3, -2],
@@ -72,7 +72,7 @@ export const MINEFIELD_QUEEN: BossBehavior = {
       en: 'Leave the marked tiles before her mines arm; shoot mines to pop them, AntiSkid ignores them.',
       zh: '在地雷布设前离开标记格；射击地雷可提前引爆，防滑核心可无视小型地雷。',
     },
-    baseHp: 75,
+    baseHp: 55,
     accentColor: '#f87171',
   },
   arena: { anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS] },
@@ -203,7 +203,7 @@ const CRUSH_CHARGE = 3;
 const CRUSH_STUN = 4;
 const CRUSH_TELEGRAPH_MS = 900;
 const CRUSH_CHARGE_MAX_MS = 2600;
-export const CRUSH_STUN_MS = 2000;
+export const CRUSH_STUN_MS = 2800;
 /** Players hit by the ram take this much (capped by PLAYER_MAX_DAMAGE_PER_HIT anyway) */
 const CRUSH_RAM_DAMAGE = 2;
 /** Iron bait pillars (playable 2x2 top-left); each sits in a cleared 6x6 reserve so it never seals a lane */
@@ -240,7 +240,7 @@ export const SIEGE_CRUSHER: BossBehavior = {
       en: 'Its front plate blocks shells; sidestep the charge lane and bait it into iron to stun it.',
       zh: '正面装甲挡住炮弹；躲开冲锋预警线，引它撞上铁墙使其眩晕。',
     },
-    baseHp: 75,
+    baseHp: 50,
     accentColor: '#facc15',
   },
   arena: {

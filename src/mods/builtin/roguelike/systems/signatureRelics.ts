@@ -51,7 +51,7 @@ export function handleSignatureBulletSpawn(engine: GameEngine, run: RunState, ta
   }
   if (weapon === WeaponType.Normal && hasRelic(b, 'sig_mirror_lens')) {
     const back = ((tank.dir + 2) & 3) as Direction;
-    engine.spawnBullet({ ...copy, weapon, dir: back, x: tank.x + (DIR_DX[back] + 1) * 8, y: tank.y + (DIR_DY[back] + 1) * 8 });
+    engine.spawnBullet({ ...copy, life: copy.life + 1, weapon, dir: back, x: tank.x + (DIR_DX[back] + 1) * 8, y: tank.y + (DIR_DY[back] + 1) * 8 });
   }
 }
 

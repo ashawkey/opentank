@@ -350,7 +350,8 @@ export class CoopFlow {
         if ((run.phase !== 'reward_draft' && run.phase !== 'boss_reward') || m.done) return;
         const opt = m.draft?.find((o) => o.uid === a.uid);
         if (!opt || !applyOffer(run, b, opt.kind, opt.refId, opt.goldAmount ?? 0)) return;
-        this.engine.playSfx('Reware');
+        if (run.phase === 'boss_reward') this.engine.playSfx('Reware', 0.4);
+        else this.engine.playSfx('GetCookie');
         m.done = true;
         break;
       }
@@ -398,7 +399,7 @@ export class CoopFlow {
           run.flagHp += 1;
         } else if (a.choice === 'main' || a.choice === 'sub') {
           if (!upgradeWeapon(b, a.choice)) return;
-          this.engine.playSfx('Reware');
+          this.engine.playSfx('UpRest');
         }
         m.done = true;
         break;
