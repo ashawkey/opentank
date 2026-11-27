@@ -1,5 +1,5 @@
 import type { LocalizedText } from '../../../modHost';
-import type { BossId, EliteAffixId } from '../types';
+import type { EliteAffixId } from '../types';
 
 export interface AffixSpec {
   id: EliteAffixId;
@@ -62,49 +62,6 @@ export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
   'splitter',
   'aegis',
 ];
-
-export interface BossSpec {
-  id: BossId;
-  act: 1 | 2 | 3;
-  name: LocalizedText;
-  subtitle: LocalizedText;
-  baseHp: number;
-  accentColor: string;
-}
-
-export const BOSS_SPECS: Readonly<Record<BossId, BossSpec>> = {
-  inferno_juggernaut: {
-    id: 'inferno_juggernaut',
-    act: 1,
-    name: { en: 'INFERNO JUGGERNAUT', zh: '焦土堡垒' },
-    subtitle: { en: 'Act I Flame Dreadnought', zh: '第一战区 · 烈焰无畏舰' },
-    baseHp: 75,
-    accentColor: '#fb923c',
-  },
-  twin_rail_striders: {
-    id: 'twin_rail_striders',
-    act: 2,
-    name: { en: 'TWIN RAIL-STRIDERS', zh: '磁暴双子' },
-    subtitle: { en: 'Act II Synchronized Sniper & Aegis', zh: '第二战区 · 磁轨狙击与神盾联队' },
-    baseHp: 75, // Each of the two bosses!
-    accentColor: '#38bdf8',
-  },
-  omega_core: {
-    id: 'omega_core',
-    act: 3,
-    name: { en: 'OMEGA COMMAND CORE', zh: '钢铁核心·欧米茄' },
-    subtitle: { en: 'Final Sovereign AI Tank', zh: '终局战区 · 机械主宰核心' },
-    baseHp: 160,
-    accentColor: '#f43f5e',
-  },
-};
-
-export function getActBossId(act: number): BossId {
-  const mod = ((act - 1) % 3) + 1;
-  if (mod === 1) return 'inferno_juggernaut';
-  if (mod === 2) return 'twin_rail_striders';
-  return 'omega_core';
-}
 
 export interface ProtocolLevelInfo {
   level: number;

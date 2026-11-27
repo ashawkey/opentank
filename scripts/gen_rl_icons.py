@@ -1313,12 +1313,32 @@ def native_glyph(index):
     return glyph
 
 
+def load_extra_glyphs():
+    """Expansion relic glyphs live in scripts/rl_glyphs/*.py (each defines GLYPHS = {relic_id: rows}),
+    so content packs can add art without editing this file. Merged in filename order."""
+    extra = {}
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rl_glyphs')
+    if not os.path.isdir(folder):
+        return extra
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.py') or name.startswith('_'):
+            continue
+        scope = {}
+        with open(os.path.join(folder, name), encoding='utf-8') as f:
+            exec(compile(f.read(), name, 'exec'), scope)
+        for k, v in scope.get('GLYPHS', {}).items():
+            if k in RELICS or k in extra:
+                raise SystemExit(f'duplicate glyph id {k} in {name}')
+            extra[k] = v
+    return extra
+
+
 def main():
     # Frameless 22px glyphs (same art, no dashed frame) for small UI spots at integer scale
     glyphs = []
     for rid, cidx in AUX_RELICS.items():
         glyphs.append((rid, native_glyph(cidx).crop((5, 5, 27, 27))))
-    for rid, rows in RELICS.items():
+    for rid, rows in {**RELICS, **load_extra_glyphs()}.items():
         glyphs.append((rid, render_glyph(rows, 22)))
     for gid, rows in GUNS.items():
         glyphs.append((f'gun_{gid}', render_glyph(rows, 22)))

@@ -5,7 +5,7 @@ Guide for AI coding agents and contributors working in `tank-122-web` (a 1:1 Web
 ## Quick Commands
 
 - `npm run dev` — Start Vite dev server
-- `npm test` — Run Vitest unit test suite (currently 12 test files, 119 tests)
+- `npm test` — Run Vitest unit test suite (currently 17 test files, 175 tests)
 - `npm run build` — Type-check (`tsc`) and build production bundle (`vite build`)
 - `npm run preview` — Preview built bundle
 
@@ -53,6 +53,7 @@ web-remake/
     │   └── __tests__/           # engine.test.ts, fidelity.test.ts (1:1 Tank.exe verification), determinism.test.ts (lockstep sync)
     ├── mods/
     │   ├── hooks.ts             # HookRegistry & 19 typed EngineHookMap contexts (stage, tick, stats, combat, drops, save/load, render)
+    │   ├── builtin/             # Built-in mods (roguelike / Iron Protocol: content/{bosses,events,relics}/, vaults.ts, chassis.ts registries; append-only lists)
     │   ├── index.ts             # Public exports for Mod/Hook API
     │   └── __tests__/           # hooks.test.ts
     ├── net/

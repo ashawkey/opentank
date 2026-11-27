@@ -1,5 +1,7 @@
 import type { DelphiRng } from '../../../../engine/rng';
-import { getActBossId } from '../content/affixes';
+import { drawActBoss } from '../content/bosses';
+import { drawVaultVariant } from '../content/vaults';
+import { getPlayerBuild, hasRelic, runPlayerNums } from '../state';
 import type { NodeType, RunState, SectorMap, SectorNode } from '../types';
 
 const FLOORS_PER_ACT = 12; // 0..11 (Floor 11 = Act Boss)
@@ -9,7 +11,7 @@ const COLS = 5;            // 0..4
  * Deterministic Slay-the-Spire style 12-floor x 5-column non-crossing DAG Sector Map Generator.
  * Uses only engine.rng (DelphiRng) for 100% replay & lockstep determinism.
  */
-export function generateSectorMap(act: number, protocol: number, rng: DelphiRng): SectorMap {
+export function generateSectorMap(act: number, protocol: number, rng: DelphiRng, bossHistory: readonly string[] = []): SectorMap {
   // Grid of active nodes for floors 0..10 (floor 11 is the single Boss node at col 2)
   const exists: boolean[][] = Array.from({ length: FLOORS_PER_ACT }, () =>
     new Array<boolean>(COLS).fill(false)
@@ -147,7 +149,8 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng)
     }
   }
 
-  // 3. Serialize flat SectorNode list
+  // 3. Serialize flat SectorNode list (the Act Boss is drawn now so the map can show it from the start)
+  const bossId = drawActBoss(act, rng, bossHistory);
   const nodeId = (f: number, c: number) => `a${act}_f${f}_c${c}`;
   const nodes: SectorNode[] = [];
   for (let f = 0; f < FLOORS_PER_ACT; f++) {
@@ -165,7 +168,8 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng)
         type,
         nextIds,
         visited: false,
-        ...(type === 'boss' ? { bossId: getActBossId(act) } : {}),
+        ...(type === 'boss' ? { bossId } : {}),
+        ...(type === 'vault' ? { envTag: drawVaultVariant(act, rng) } : {}),
       });
     }
   }
@@ -180,6 +184,15 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng)
 export function findSectorNode(map: SectorMap | null, id: string | null): SectorNode | undefined {
   if (!map || !id) return undefined;
   return map.nodes.find((n) => n.id === id);
+}
+
+/** Remembers the current map's boss so later Acts (Endless) avoid repeating it */
+export function recordActBoss(run: RunState): void {
+  const boss = run.sectorMap?.nodes.find((n) => n.type === 'boss')?.bossId;
+  if (!boss) return;
+  const hist = run.bossHistory ?? [];
+  if (!hist.includes(boss)) hist.push(boss);
+  run.bossHistory = hist;
 }
 
 /** Returns IDs of nodes the player can currently click to enter on the DAG map */
@@ -201,15 +214,17 @@ export function advanceToNextAct(run: RunState, rng: DelphiRng): void {
   if (run.act > 3) {
     run.endlessLoop += 1;
   }
-  run.sectorMap = generateSectorMap(run.act, run.protocol, rng);
+  run.sectorMap = generateSectorMap(run.act, run.protocol, rng, run.bossHistory ?? []);
+  recordActBoss(run);
   run.currentNodeId = null;
   run.lastCompletedNodeId = null;
-  // Cross-act rest: Hull fully restored (the only free full heal in a run); base +1
+  // Cross-act rest: Hull fully restored (the only free full heal in a run); base +1 (not with Citadel Core)
   for (const key of ['1', '2'] as const) {
     const b = run.players[key];
     b.hull = b.maxHull;
     b.shield = b.maxShield;
   }
-  run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
+  const citadel = runPlayerNums(run).some((pn) => hasRelic(getPlayerBuild(run, pn), 'boss_citadel'));
+  if (!citadel) run.flagHp = Math.min(run.flagMaxHp, run.flagHp + 1);
   run.phase = 'sector_map';
 }

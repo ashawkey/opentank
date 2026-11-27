@@ -23,6 +23,9 @@ import {
   SHIELD_ABSORB_INVULN_MS,
   SHIELD_BREAK_INVULN_MS,
   absorbEnemyShieldHit,
+  getExpansionBonusDamage,
+  handleBaseHit,
+  handleShieldAbsorb,
   handleAfterBulletSpawn,
   handleBulletHitWall,
   handleBulletKill,
@@ -34,6 +37,7 @@ import {
 } from './systems/combatSystem';
 import { HEART_DROP_PCT, HEART_DROP_RELIC_PCT, handleRoguelikeCookiePickup, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
+import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
 import { RunScreens } from './ui/runScreens';
 
@@ -56,8 +60,8 @@ export const ironProtocolMod: ModPlugin = {
     version: '2.0.0',
     author: 'Official Built-in',
     description: {
-      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 5 tank chassis, swappable main & sub weapons (Lv1-3), 30+ one-line relics, persistent Hull, elite affixes, field events & multi-phase Act Bosses.',
-      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、5 款坦克底盘、可换装可升级的主炮与副武器、30+ 简明遗物、跨关持续的车体、精英词缀、奇遇事件与多阶段战区首领。',
+      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 9 tank chassis, swappable main & sub weapons (Lv1-3), 100 one-line relics, persistent Hull, elite affixes, 6 treasure vault variants, 45 field events & 8 multi-phase Act Bosses drawn per Act.',
+      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、9 款坦克底盘、可换装可升级的主炮与副武器、100 件简明遗物、跨关持续的车体、精英词缀、6 种宝库变体、45 个奇遇事件与每战区随机抽取的 8 名多阶段首领。',
     },
     source: 'builtin',
   },
@@ -110,7 +114,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       if (!run.sectorMap) {
-        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng);
+        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng, run.bossHistory ?? []);
       }
       // A co-op partner destroyed last battle redeploys (the engine only spawns players with lives left)
       for (const p of engine.players) {
@@ -159,7 +163,7 @@ export const ironProtocolMod: ModPlugin = {
     api.on('onLoadSave', () => {
       const run = getRunState(engine);
       if (run.active && !run.sectorMap) {
-        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng);
+        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng, run.bossHistory ?? []);
       }
       rearmNet();
     });
@@ -239,6 +243,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       handleAfterBulletSpawn(engine, run, ctx.tank, ctx.bullet.id, ctx.weapon);
+      handleSignatureBulletSpawn(engine, run, ctx.tank, ctx.bullet, ctx.weapon);
     });
 
     // 12. Ricochet main cannon on Wall Hit
@@ -265,7 +270,8 @@ export const ironProtocolMod: ModPlugin = {
         ctx.cancel = true;
         return;
       }
-      if (run.battleNodeType === 'blitz') {
+      // Blitz hunters; vault variants may set vars.hunt = 1 (e.g. Scattered Caches)
+      if (run.battleNodeType === 'blitz' || (run.battleNodeType === 'vault' && run.vault?.vars.hunt === 1)) {
         runHunterAiControl(engine, ctx.tank);
         ctx.cancel = true;
       }
@@ -301,6 +307,7 @@ export const ironProtocolMod: ModPlugin = {
           ctx.cancel = true;
           engine.playSfx('HitTank2');
           ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, b.shield === 0 ? SHIELD_BREAK_INVULN_MS : SHIELD_ABSORB_INVULN_MS);
+          handleShieldAbsorb(engine, run, b, ctx.tank, ctx.attackerId);
           if (b.shield === 0) {
             if (hasRelic(b, 'shield_discharge')) {
               engine.holdEnemyMs = Math.max(engine.holdEnemyMs, 3000);
@@ -340,8 +347,11 @@ export const ironProtocolMod: ModPlugin = {
         }
         const isBoss = run.bosses.some((bm) => bm.tankId === ctx.tank.id);
         if (isBoss || run.elites.some((em) => em.tankId === ctx.tank.id)) dmg += getRelicStacks(b, 'hunter_protocol');
+        dmg += getExpansionBonusDamage(engine, b, ctx.tank, ctx.attackerId);
         if (isBoss) {
           dmg = Math.min(BOSS_MAX_DAMAGE_PER_HIT, dmg);
+        } else if (hasRelic(b, 'sig_glacier_heart')) {
+          ctx.tank.slowed = true; // Glacier Heart
         }
         ctx.damage = Math.max(1, dmg);
         run.stats.damageDealt += ctx.damage;
@@ -375,6 +385,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       handleRoguelikeTankKilled(engine, run, ctx.tank, ctx.attackerTeam, ctx.attackerId);
+      handleSignatureKill(engine, run, ctx.tank, ctx.attackerTeam, ctx.attackerId);
     });
 
     // 18. Multi-HP Base Flag & Non-Flag Protection
@@ -392,6 +403,7 @@ export const ironProtocolMod: ModPlugin = {
         run.flagAutoGuardUsed = true;
         engine.guardFlag(false);
       }
+      handleBaseHit(engine, run);
       if (run.flagHp > 0) {
         ctx.flag.invulnMs = 1500;
         engine.spawnFloatingText(`BASE HP ${run.flagHp}/${run.flagMaxHp}`, ctx.flag.x - 18, ctx.flag.y - 14, 'Text2', {
@@ -439,7 +451,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       const beacon = Math.max(...getActivePlayerBuilds(engine, run).map((b) => getRelicStacks(b, 'medic_beacon')));
-      const heartPct = HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
+      const heartPct = anyPlayerHasRelic(engine, run, 'boss_leech_rounds') ? 0 : HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
       ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct);
       ctx.lifeMs = 15000;
     });
@@ -466,6 +478,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       updateRoguelikeTick(engine, run, ctx.dt);
+      updateSignatureRelics(engine, run);
     });
 
     // 22. Playfield & Full Custom Roguelike HUD (completely replaces vanilla HUD layout!)

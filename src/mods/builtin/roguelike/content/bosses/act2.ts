@@ -1,0 +1,249 @@
+import { AuxItem, DIFFICULTIES, TILE_SIZE, WeaponType } from '../../../../../data/constants';
+import { createEnemyTank } from '../../../../../engine/entities';
+import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { ring } from '../../render/pixelDraw';
+import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
+import {
+  bossAirstrike,
+  bossCannon,
+  bossCdFactor,
+  bossFloat,
+  bossShell,
+  bossVars,
+  createBossMeta,
+  damagePylons,
+  enrageThreshold,
+  freezeGround,
+  placePylons,
+  spawnBossTank,
+  steerBoss,
+} from './common';
+import type { BossBehavior } from './types';
+
+// ---------------------------------------------------------------- Hive Carrier
+
+/** Hatch tiles (internal coords). Each keeps a cleared 5x6 reserve with a 2x2 launch pad below-left of it. */
+const HIVE_HATCHES: readonly (readonly [number, number])[] = [[8, 9], [33, 9], [20, 15]];
+const HIVE_HATCH_HP = 8;
+/** Each standing hatch launches a scout on this cadence (staggered per hatch) */
+const HIVE_LAUNCH_MS = 7000;
+/** Live enemy tanks above which hatches hold their scouts */
+const HIVE_MAX_ENEMIES = 9;
+/** While N hatches stand, one carrier shield layer regrows every HIVE_REGEN_MS / N (even under fire) */
+const HIVE_REGEN_MS = 3600;
+
+/** Launch pad (internal 2x2 top-left) of a hatch */
+function hatchPad(tx: number, ty: number): [number, number] {
+  return [tx - 1, ty + 1];
+}
+
+export const HIVE_CARRIER: BossBehavior = {
+  spec: {
+    id: 'hive_carrier',
+    acts: [2],
+    name: { en: 'HIVE CARRIER', zh: '蜂巢母舰' },
+    subtitle: { en: 'Act II Drone Mothership', zh: '第二战区 · 无人机母舰' },
+    tip: {
+      en: 'Destroy the 3 hatches first: each launches scouts and keeps rebuilding the carrier shield.',
+      zh: '优先摧毁 3 座舱门：它们会不断放出侦察车，并持续为母舰重建护盾。',
+    },
+    baseHp: 85,
+    accentColor: '#a3e635',
+  },
+  arena: {
+    // Boss spawn, escorts, and each hatch's launch pad (playable = internal - 1)
+    anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS, ...HIVE_HATCHES.map(([tx, ty]) => {
+      const [px, py] = hatchPad(tx, ty);
+      return [px - 1, py - 1] as const;
+    })],
+    reserveRects: HIVE_HATCHES.map(([tx, ty]) => [tx - 3, ty - 3, 5, 6] as const),
+  },
+  rewardRelic: 'sig_hive_swarm',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 14, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Rapid);
+    main.auxItem = AuxItem.None;
+    const vars: Record<string, number> = { regenMs: 0 };
+    HIVE_HATCHES.forEach((_, i) => (vars[`launch${i}`] = 2500 + i * 1800));
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2600,
+      generators: placePylons(engine, HIVE_HATCHES, HIVE_HATCH_HP),
+      shield: { layers: 3, max: 3, regenMs: 0 },
+      vars,
+    });
+  },
+  tick({ engine, run }, bm, dt) {
+    const v = bossVars(bm);
+    const alive = damagePylons(engine, bm, { en: 'HATCH DOWN!', zh: '舱门摧毁!' });
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!tank || engine.state !== 'playing') return;
+
+    if (alive === 0 && bm.phase === 1) {
+      // Hive broken: shield collapses for good and the carrier goes berserk
+      bm.phase = 2;
+      bm.enraged = true;
+      if (bm.shield) bm.shield = { layers: 0, max: 0, regenMs: 0 };
+      bossFloat(engine, tank, 'HIVE BROKEN!', '蜂巢崩溃!');
+      engine.playSfx('ExploseMine1');
+      return;
+    }
+
+    if (alive > 0 && bm.shield && bm.shield.layers < bm.shield.max) {
+      v.regenMs += dt;
+      if (v.regenMs >= HIVE_REGEN_MS / alive) {
+        v.regenMs = 0;
+        bm.shield.layers += 1;
+        engine.spawnFloatingText('+1 SHIELD', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });
+      }
+    }
+
+    if (engine.holdEnemyMs > 0) return;
+    bm.generators?.forEach((g, i) => {
+      if (!g.alive) return;
+      const key = `launch${i}`;
+      v[key] -= dt;
+      if (v[key] > 0) return;
+      v[key] = HIVE_LAUNCH_MS;
+      if (engine.tanks.filter((t) => !t.isPlayer && !t.dead).length >= HIVE_MAX_ENEMIES) return;
+      const [px, py] = hatchPad(g.tx, g.ty);
+      const scout = createEnemyTank(4, px * TILE_SIZE, py * TILE_SIZE, DIFFICULTIES[engine.difficulty], engine.rng);
+      scout.spawnAnimMs = 300;
+      scout.armor = scout.maxArmor = run.act >= 2 ? 2 : 1;
+      engine.tanks.push(scout);
+      engine.spawnFx('_B_32A', g.tx * TILE_SIZE + 8, g.ty * TILE_SIZE + 8);
+    });
+  },
+  control({ engine, run }, bm, tank) {
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && !bm.enraged) {
+      bm.enraged = true;
+      bossFloat(engine, tank, 'CARRIER ENRAGED!', '母舰狂暴!');
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    steerBoss(engine, bm, tank, target, false, 55);
+    bossCannon(engine, tank, 25);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target) {
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      if (bm.skillIndex % 2 === 0) {
+        // Flak screen: 5-shell Rapid fan
+        for (const spread of [-4, -2, 0, 2, 4]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 9000 });
+        engine.playSfx('S_Rapid');
+      } else {
+        // Drone bombing run: 2-3 telegraphed blasts around the target
+        for (let k = 0; k < (bm.phase >= 2 ? 3 : 2); k++) {
+          bossAirstrike(run, tank, target.x + 16 + (engine.rng.random(5) - 2) * 24, target.y + 16 + (engine.rng.random(5) - 2) * 24, 38, 1200, 1);
+        }
+      }
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(3000 * bossCdFactor(run, bm));
+    }
+  },
+  renderOverlay(ctx, _ctxB, bm, ox, oy, tick) {
+    const v = bm.vars;
+    if (!v || !bm.generators) return;
+    // A hatch about to launch flashes its pad
+    bm.generators.forEach((g, i) => {
+      if (!g.alive || (v[`launch${i}`] ?? 9999) > 900) return;
+      const [px, py] = hatchPad(g.tx, g.ty);
+      const cx = px * TILE_SIZE + 16 + ox;
+      const cy = py * TILE_SIZE + 16 + oy;
+      ring(ctx, cx, cy, 14 - ((tick >> 1) & 3), ((tick >> 2) & 1) === 1 ? '#ffffff' : '#a3e635', { dash: 3, gap: 2, phase: tick });
+    });
+  },
+};
+
+// ---------------------------------------------------------------- Glacier Leviathan
+
+const FROST_RADIUS_TILES = 2;
+
+export const GLACIER_LEVIATHAN: BossBehavior = {
+  spec: {
+    id: 'glacier_leviathan',
+    acts: [2],
+    name: { en: 'GLACIER LEVIATHAN', zh: '冰川利维坦' },
+    subtitle: { en: 'Act II Amphibious Icebreaker', zh: '第二战区 · 两栖破冰舰' },
+    tip: {
+      en: 'It swims through water and its frost turns the ground to ice: AntiSkid stops the sliding.',
+      zh: '它能穿越水域，冰霜会把地面冻成冰面：防滑核心可避免打滑。',
+    },
+    baseHp: 90,
+    accentColor: '#67e8f9',
+  },
+  arena: { forceBiome: 'glacier_outpost', anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS] },
+  rewardRelic: 'sig_glacier_heart',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 15, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Rapid);
+    // Amphibious hull: crosses water like an AmphiTank
+    main.auxItem = AuxItem.AmphiTank;
+    createBossMeta(run, main, this.spec.id, { skillCdMs: 2800, vars: { trailTx: -1, trailTy: -1 } });
+  },
+  tick({ engine, run }, bm, dt) {
+    if (engine.state !== 'playing') return;
+    // The center frost shard (its straight Rapid shell) glazes a lane of ground as it flies
+    for (const b of engine.bullets) {
+      if (b.dead || b.ownerId !== bm.tankId || b.weapon !== WeaponType.Rapid || b.perpSpread !== 0) continue;
+      freezeGround(engine, Math.floor((b.x + 8) / TILE_SIZE), Math.floor((b.y + 8) / TILE_SIZE));
+    }
+    // Frost bombs freeze a disc of ground as they land (blasts tick after boss ticks this frame)
+    for (const bl of run.blasts) {
+      if (bl.ownerId !== bm.tankId || bl.timerMs > dt) continue;
+      const cx = Math.floor(bl.x / TILE_SIZE);
+      const cy = Math.floor(bl.y / TILE_SIZE);
+      for (let dy = -FROST_RADIUS_TILES; dy <= FROST_RADIUS_TILES; dy++) {
+        for (let dx = -FROST_RADIUS_TILES; dx <= FROST_RADIUS_TILES; dx++) {
+          if (dx * dx + dy * dy <= FROST_RADIUS_TILES * FROST_RADIUS_TILES + 1) freezeGround(engine, cx + dx, cy + dy);
+        }
+      }
+    }
+  },
+  control({ engine, run }, bm, tank) {
+    const v = bossVars(bm);
+    // Hit side effects may strip the aux core; the amphibious hull never loses it
+    tank.auxItem = AuxItem.AmphiTank;
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && bm.phase < 2) {
+      bm.phase = 2;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 2: BLIZZARD!', '二阶段：暴风雪!');
+    }
+    // Phase 2: the hull leaves a sheet of ice behind it
+    if (bm.phase >= 2) {
+      const tx = Math.floor((tank.x + 16) / TILE_SIZE);
+      const ty = Math.floor((tank.y + 16) / TILE_SIZE);
+      if (tx !== v.trailTx || ty !== v.trailTy) {
+        for (let oy = -1; oy <= 0; oy++) for (let ox = -1; ox <= 0; ox++) freezeGround(engine, tx + ox, ty + oy);
+        v.trailTx = tx;
+        v.trailTy = ty;
+      }
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    steerBoss(engine, bm, tank, target, false, 60);
+    bossCannon(engine, tank, 25);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target) {
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      if (bm.skillIndex % 2 === 0) {
+        // Frost shard spread (freezes its flight path)
+        for (const spread of [-3, 0, 3]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 8000, lifetimeMs: 2200 });
+        engine.playSfx('S_Rapid');
+      } else {
+        // Frost bombs: one on the target, more around it when enraged
+        const n = bm.phase >= 2 ? 3 : 2;
+        for (let k = 0; k < n; k++) {
+          const ox = k === 0 ? 0 : (engine.rng.random(5) - 2) * 32;
+          const oy = k === 0 ? 0 : (engine.rng.random(5) - 2) * 32;
+          bossAirstrike(run, tank, target.x + 16 + ox, target.y + 16 + oy, 40, 1300, 1);
+        }
+      }
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(2900 * bossCdFactor(run, bm));
+    }
+  },
+  renderOverlay(ctx, { run }, bm, ox, oy, tick) {
+    // Frost bombs get an icy inner ring on top of the generic red telegraph
+    for (const bl of run.blasts) {
+      if (bl.ownerId !== bm.tankId) continue;
+      ring(ctx, bl.x + ox, bl.y + oy, bl.radiusPx - 4, '#cffafe', { dash: 2, gap: 3, phase: -(tick >> 1) });
+    }
+  },
+};

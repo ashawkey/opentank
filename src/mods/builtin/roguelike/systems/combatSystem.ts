@@ -13,9 +13,12 @@ import {
 } from '../../../../data/constants';
 import { createEnemyTank, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { BOSS_SPECS, ELITE_AFFIX_LIST, getActBossId } from '../content/affixes';
+import { ELITE_AFFIX_LIST } from '../content/affixes';
+import { actPoolOf, getBossBehavior } from '../content/bosses';
+import { getActiveVault } from '../content/vaults';
+import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
 import { getMainGunProfile, getMuzzleSway } from '../content/weapons';
-import { computeEffectiveBuildStats } from '../core/statPipeline';
+import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
   addGold,
   anyPlayerHasRelic,
@@ -27,7 +30,7 @@ import {
   repairHull,
   syncBuildCapacities,
 } from '../state';
-import type { BossId, EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
+import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 
 /** Gold economy (scrap coins dropped on kill) */
@@ -36,8 +39,6 @@ export const GOLD_PER_BATTLE_CLEAR = 20;
 export const GOLD_PERFECT_BONUS = 20;
 /** Scrap Crane: extra battle-clear Gold per stack */
 export const SCRAP_CRANE_GOLD = 15;
-/** Boss summons escorts on this cadence */
-const BOSS_SUMMON_INTERVAL_MS = 20000;
 /** Aegis Dynamo: ms without damage before 1 shield recharges */
 export const SHIELD_REGEN_DELAY_MS = 8000;
 export const SHIELD_REGEN_STACK_MS = 2000;
@@ -94,29 +95,6 @@ function updateEnemyShields(engine: GameEngine, run: RunState, dt: number): void
   for (const bm of run.bosses) regen(bm.shield, ENEMY_SHIELD_REGEN_MS.boss, bm.tankId);
 }
 
-function dirToward(fromX: number, fromY: number, toX: number, toY: number): Direction {
-  const dx = toX - fromX;
-  const dy = toY - fromY;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return dx >= 0 ? Direction.Right : Direction.Left;
-  }
-  return dy >= 0 ? Direction.Down : Direction.Up;
-}
-
-function getNearestPlayer(engine: GameEngine, x: number, y: number): TankEntity | null {
-  let best: TankEntity | null = null;
-  let bestDist = Infinity;
-  for (const t of engine.tanks) {
-    if (!t.isPlayer || t.dead || t.spawnAnimMs > 0) continue;
-    const d = Math.hypot(t.x - x, t.y - y);
-    if (d < bestDist) {
-      bestDist = d;
-      best = t;
-    }
-  }
-  return best;
-}
-
 function buildForPlayerTank(run: RunState, tank: TankEntity): PlayerBuildState {
   return getPlayerBuild(run, tank.playerNum as 1 | 2);
 }
@@ -170,29 +148,6 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   // Gold replaces the vanilla score economy (no score popups, StageScore bonus or score 1UPs)
   engine.scoringEnabled = false;
 
-  // Vault node: gold caches inside the central vault (treasure caches also repair 2 Hull)
-  if (isVault) {
-    const vaultCoords: [number, number][] = [
-      [18, 13], [22, 13], [20, 15], [18, 16], [22, 16],
-    ];
-    const cookies: CookieType[] = [
-      CookieType.Score2000,
-      CookieType.Score1000,
-      CookieType.MaxSpeedPower,
-      CookieType.Score1000,
-      CookieType.Score2000,
-    ];
-    for (let i = 0; i < vaultCoords.length; i++) {
-      const [tx, ty] = vaultCoords[i];
-      engine.spawnCookieAt(tx * TILE_SIZE, ty * TILE_SIZE, cookies[i], 45000);
-      const last = engine.cookies[engine.cookies.length - 1];
-      if (last) {
-        last.targetX = tx * TILE_SIZE;
-        last.targetY = ty * TILE_SIZE;
-      }
-    }
-  }
-
   // Configure active players for single-life Roguelike combat
   engine.creditsLeft = 0;
   for (const p of engine.players) {
@@ -204,11 +159,16 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.shieldRegenTimerMs = 0;
     b.stillTimerMs = 0;
     b.distMovedPx = 0;
-    b.speedBurstMs = 0;
+    b.speedBurstMs = hasRelic(b, 'nitro_canister') ? NITRO_BURST_MS : 0;
+    b.spinUpShots = 0;
+    b.spinIdleMs = 0;
+    b.mineTrailPx = 0;
+    b.restlessMs = 0;
 
-    // Every battle starts with at least the weapon's base ammo
+    // Every battle starts with at least the weapon's base ammo (Bandolier: full)
     const baseAmmo = WEAPONS[b.subWeapon].ammoBase;
     b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
+    if (hasRelic(b, 'bandolier')) b.specialAmmo = maxAmmoFor(b.subWeapon, b);
 
     const tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
     if (tank) {
@@ -223,10 +183,18 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     }
   }
 
+  // Vault node: the variant drawn with the map places its treasure / guards / hazards
+  if (isVault) getActiveVault(run)?.populate(engine, run);
+
   if (isBoss) {
-    const bossId = run.battleBossId ?? getActBossId(run.act);
-    run.battleBossId = bossId;
-    spawnActBosses(engine, run, bossId);
+    const boss = getBossBehavior(run.battleBossId);
+    run.battleBossId = boss.spec.id;
+    // Endless loops scale the boss beyond its home Act (+45% HP per Act past it)
+    const hpMult =
+      (1 + Math.max(0, run.act - actPoolOf(run.act)) * 0.45) *
+      (run.protocol >= 2 ? 1.2 : 1) *
+      (run.protocol >= 9 ? 1.25 : 1);
+    boss.spawn({ engine, run }, hpMult);
   }
 
   if (isElite) {
@@ -243,7 +211,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   }
 }
 
-function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity): void {
+export function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity): void {
   const affixCount = run.act >= 2 || run.protocol >= 5 ? 2 : 1;
   const affixes: EliteAffixId[] = [];
   for (let i = 0; i < affixCount; i++) {
@@ -269,120 +237,6 @@ function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity)
     auraCdMs: 2500,
     maxHp: hp,
     shield: affixes.includes('aegis') ? { layers: 2, max: 2, regenMs: 0 } : undefined,
-  });
-}
-
-function spawnActBosses(engine: GameEngine, run: RunState, bossId: BossId): void {
-  const spec = BOSS_SPECS[bossId];
-  const hpMult =
-    (1 + Math.max(0, run.act - spec.act) * 0.45) *
-    (run.protocol >= 2 ? 1.2 : 1) *
-    (run.protocol >= 9 ? 1.25 : 1);
-  const diffCfg = DIFFICULTIES[engine.difficulty];
-
-  if (bossId === 'twin_rail_striders') {
-    const hp = Math.round(spec.baseHp * hpMult);
-    // Alpha Sniper (AP heavy) + Beta Aegis (Shielded Explose heavy)
-    const alpha = createEnemyTank(15, 10 * TILE_SIZE, 3 * TILE_SIZE, diffCfg, engine.rng);
-    alpha.maxArmor = hp;
-    alpha.armor = hp;
-    alpha.specialWeapon = WeaponType.Armor;
-    alpha.specialAmmo = 999;
-    alpha.powerLvl = 3;
-    alpha.isRed = true;
-    engine.tanks.push(alpha);
-
-    const beta = createEnemyTank(19, 30 * TILE_SIZE, 3 * TILE_SIZE, diffCfg, engine.rng);
-    beta.maxArmor = Math.round(hp * 1.15);
-    beta.armor = beta.maxArmor;
-    beta.specialWeapon = WeaponType.Explose;
-    beta.specialAmmo = 999;
-    beta.auxItem = AuxItem.ShieldOfMoon;
-    beta.powerLvl = 3;
-    beta.isRed = true;
-    engine.tanks.push(beta);
-
-    run.bosses.push(
-      {
-        tankId: alpha.id,
-        bossId,
-        role: 'alpha',
-        maxHp: alpha.maxArmor,
-        phase: 1,
-        skillCdMs: 3500,
-        skillIndex: 0,
-        moveCdMs: 1200,
-        desiredDir: Direction.Down,
-        enraged: false,
-        summonCdMs: BOSS_SUMMON_INTERVAL_MS,
-      },
-      {
-        tankId: beta.id,
-        bossId,
-        role: 'beta',
-        maxHp: beta.maxArmor,
-        phase: 1,
-        skillCdMs: 4200,
-        skillIndex: 0,
-        moveCdMs: 1400,
-        desiredDir: Direction.Down,
-        enraged: false,
-        // Only one twin summons at a time
-        summonCdMs: 9999999,
-        // The Aegis twin carries a regenerating 2-layer shield
-        shield: { layers: 2, max: 2, regenMs: 0 },
-      }
-    );
-    return;
-  }
-
-  const hp = Math.round(spec.baseHp * hpMult);
-  const archId = bossId === 'inferno_juggernaut' ? 11 : 15;
-  const main = createEnemyTank(archId, 20 * TILE_SIZE, 3 * TILE_SIZE, diffCfg, engine.rng);
-  main.maxArmor = hp;
-  main.armor = hp;
-  main.specialWeapon = bossId === 'inferno_juggernaut' ? WeaponType.Fire : WeaponType.Explose;
-  main.specialAmmo = 999;
-  main.powerLvl = 3;
-  main.isRed = true;
-  // Archetype 11 carries a Shield of Moon (frontal shell block); the Inferno Juggernaut fights without it
-  if (bossId === 'inferno_juggernaut') main.auxItem = AuxItem.None;
-  engine.tanks.push(main);
-
-  const generators =
-    bossId === 'omega_core'
-      ? [
-          { tx: 6, ty: 6, hp: 10, maxHp: 10, alive: true },
-          { tx: 35, ty: 6, hp: 10, maxHp: 10, alive: true },
-          { tx: 6, ty: 24, hp: 10, maxHp: 10, alive: true },
-          { tx: 35, ty: 24, hp: 10, maxHp: 10, alive: true },
-        ]
-      : undefined;
-
-  if (generators) {
-    // Clear 2x2 around generators so players can clearly see and shoot them
-    for (const g of generators) {
-      engine.map.fillRect1(g.tx - 1, g.ty - 1, 3, 3, -1, false);
-      engine.map.set1(g.tx, g.ty, 40, false); // Concrete pylon representation
-    }
-  }
-
-  run.bosses.push({
-    tankId: main.id,
-    bossId,
-    role: 'main',
-    maxHp: hp,
-    phase: 1,
-    skillCdMs: 3200,
-    skillIndex: 0,
-    moveCdMs: 1000,
-    desiredDir: Direction.Down,
-    enraged: false,
-    summonCdMs: BOSS_SUMMON_INTERVAL_MS,
-    generators,
-    ringShrinkStage: 0,
-    // Omega Core: 3 regenerating layers that only matter once the pylons are down
-    shield: bossId === 'omega_core' ? { layers: 3, max: 3, regenMs: 0 } : undefined,
   });
 }
 
@@ -457,6 +311,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       b.distMovedPx = 0;
       spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
+    updateExpansionPassives(engine, run, pt, b, dt);
 
     // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
     const dynamo = getRelicStacks(b, 'shield_regenerator');
@@ -515,6 +370,10 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
   updateBossSummons(engine, run, dt);
   updateEnemyShields(engine, run, dt);
 
+  // 5b. Boss-specific 50Hz ticks (pylons, auras, hazards)
+  for (const bm of run.bosses.slice()) getBossBehavior(bm.bossId).tick?.({ engine, run }, bm, dt);
+  getActiveVault(run)?.tick?.(engine, run, dt);
+
   // 6. Elite affix passive ticks (Sapper mine laying, Commander aura)
   for (let i = run.elites.length - 1; i >= 0; i--) {
     const em = run.elites[i];
@@ -562,52 +421,6 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
             ally.armor = Math.min(ally.maxArmor + 1, ally.armor + 1);
           }
         }
-      }
-    }
-  }
-
-  // 7. Act 3 Omega Core generator destruction detection (damage generators via nearby player bullets/explosions)
-  for (const bm of run.bosses) {
-    if (!bm.generators) continue;
-    const bossTank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
-    let aliveCount = 0;
-    for (const g of bm.generators) {
-      if (!g.alive) continue;
-      const gx = g.tx * TILE_SIZE + 8;
-      const gy = g.ty * TILE_SIZE + 8;
-      for (const b of engine.bullets) {
-        if (b.dead || b.team <= 0) continue;
-        if (Math.hypot(b.x + 8 - gx, b.y + 8 - gy) <= 18) {
-          g.hp -= Math.max(1, b.life);
-          b.dead = true;
-          engine.spawnFx('_B_32A', gx, gy);
-          engine.playSfx('HitTank');
-          if (g.hp <= 0) {
-            g.alive = false;
-            engine.map.set1(g.tx, g.ty, -1, false);
-            engine.spawnExplosion(gx, gy, 1, 0, 1);
-            engine.spawnFloatingText('PYLON DOWN!', gx - 24, gy - 12, 'Text2', {
-              kind: 'localized',
-              en: 'PYLON DOWN!',
-              zh: '能量塔摧毁!',
-            });
-          }
-        }
-      }
-      if (g.alive) aliveCount++;
-    }
-    if (bossTank) {
-      if (aliveCount > 0) {
-        bossTank.invulnMs = Math.max(bossTank.invulnMs, 250);
-      } else if (bm.phase === 1) {
-        bm.phase = 2;
-        bossTank.invulnMs = 0;
-        engine.spawnFloatingText('SHIELD BROKEN!', bossTank.x - 20, bossTank.y - 16, 'Text', {
-          kind: 'localized',
-          en: 'SHIELD BROKEN!',
-          zh: '首领护盾击破!',
-        });
-        engine.playSfx('ExploseMine1');
       }
     }
   }
@@ -808,192 +621,86 @@ function map2x2HasWall(engine: GameEngine, tx: number, ty: number): boolean {
   return false;
 }
 
-/** Custom multi-phase Boss AI called via beforeEnemyAiControl */
-export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
-  const bm = run.bosses.find((b) => b.tankId === tank.id);
-  if (!bm) return false;
+/** Nitro Canister: battle-start speed burst (shares the Adrenaline Injector timer) */
+export const NITRO_BURST_MS = 4000;
+/** Tempest chassis: the spin-up resets after this long without a main-cannon shot */
+export const TEMPEST_IDLE_RESET_MS = 1000;
+/** Trail Dispenser: px driven per free mine (15 tiles) */
+export const TRAIL_DISPENSER_PX = 15 * TILE_SIZE;
+/** Ammo Printer (Boss): ticks per +1 sub-weapon ammo (2s) */
+export const AMMO_PRINTER_TICKS = 100;
+/** Afterburner (Boss): ticks between flames dropped while moving */
+export const AFTERBURNER_TICKS = 8;
+/** Restless Engine (cursed): ms of idling that cost 1 Hull */
+export const RESTLESS_IDLE_MS = 3000;
+/** Shell Recycler: every Nth main-cannon shot restores ammo; Hair Trigger: every Nth shot misfires */
+export const SHELL_RECYCLER_EVERY = 6;
+export const HAIR_TRIGGER_EVERY = 8;
+/** Leech Rounds (Boss): every Nth kill this run repairs 1 Hull */
+export const LEECH_ROUNDS_EVERY = 12;
+/** Momentum Barrier: every Nth combo step recharges 1 Shield */
+export const MOMENTUM_BARRIER_EVERY = 5;
+/** Buddy Beacon: Gold per partner kill per stack */
+export const BUDDY_BEACON_GOLD = 3;
+/** Interest Ledger: % of current Gold paid after a won battle, capped */
+export const INTEREST_PCT = 10;
+export const INTEREST_MAX = 30;
+/** Vanilla combo window (0x498dac) that Streak Banner / Berserker Chip rescale */
+const COMBO_WINDOW_MS = 3600;
 
-  const dtControl = 40; // 25Hz control tick
-  const hpRatio = tank.armor / Math.max(1, bm.maxHp);
-  const enrageThreshold = run.protocol >= 10 ? 0.65 : 0.5;
-  const cdFactor = (bm.enraged ? 0.65 : 1) * (run.protocol >= 9 ? 0.82 : 1);
-
-  if (bm.bossId === 'inferno_juggernaut' && hpRatio <= enrageThreshold && bm.phase < 2) {
-    bm.phase = 2;
-    bm.enraged = true;
-    engine.spawnFloatingText('PHASE 2: INFERNO!', tank.x - 24, tank.y - 16, 'Text', {
-      kind: 'localized',
-      en: 'PHASE 2: INFERNO!',
-      zh: '二阶段：焦土炼狱!',
-    });
+/** Per-tick passives of expansion chassis / relics (Tempest spin-up, mine trail, afterburner, ammo printer, restless engine) */
+function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEntity, b: PlayerBuildState, dt: number): void {
+  if (b.chassisId === 'tempest') {
+    b.spinIdleMs = Math.min(TEMPEST_IDLE_RESET_MS, (b.spinIdleMs ?? 0) + dt);
+    if (b.spinIdleMs >= TEMPEST_IDLE_RESET_MS) b.spinUpShots = 0;
   }
-  if (bm.bossId === 'omega_core' && hpRatio <= 0.35 && bm.phase < 3) {
-    bm.phase = 3;
-    bm.enraged = true;
-    engine.spawnFloatingText('PHASE 3: OVERLOAD!', tank.x - 28, tank.y - 16, 'Text', {
-      kind: 'localized',
-      en: 'PHASE 3: OVERLOAD!',
-      zh: '三阶段：终极过载!',
-    });
-    // Light perimeter fire ring!
-    for (let tx = 2; tx <= 39; tx += 3) {
-      engine.spawnFire(tx, 2, 0, tank.id, 3, 18000);
-      engine.spawnFire(tx, 29, 0, tank.id, 3, 18000);
+  const playing = engine.state === 'playing';
+  const moved = pt.speed > 0 ? (pt.speed * dt) / 10000 : 0;
+
+  if (hasRelic(b, 'trail_dispenser')) {
+    b.mineTrailPx = (b.mineTrailPx ?? 0) + moved;
+    if (b.mineTrailPx >= TRAIL_DISPENSER_PX) {
+      b.mineTrailPx = 0;
+      spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
   }
 
-  const target = getNearestPlayer(engine, tank.x, tank.y);
+  if (hasRelic(b, 'boss_afterburner') && playing && moved > 0 && engine.tickCount % AFTERBURNER_TICKS === 0) {
+    const tx = Math.floor((pt.x + 16) / TILE_SIZE) - DIR_DX[pt.dir] * 2;
+    const ty = Math.floor((pt.y + 16) / TILE_SIZE) - DIR_DY[pt.dir] * 2;
+    engine.spawnFire(tx, ty, pt.team, pt.id, 0);
+  }
 
-  // Inferno Phase 2: every time the hull advances a tile, the 2x2-footprint tiles it vacated catch fire
-  if (bm.bossId === 'inferno_juggernaut' && bm.phase >= 2) {
-    const cx = Math.floor((tank.x + 16) / TILE_SIZE);
-    const cy = Math.floor((tank.y + 16) / TILE_SIZE);
-    if (bm.trailTx === undefined || bm.trailTy === undefined) {
-      bm.trailTx = cx;
-      bm.trailTy = cy;
-    } else if (cx !== bm.trailTx || cy !== bm.trailTy) {
-      // Footprint of a hull centered on tile corner (c) covers tiles c-1..c on each axis
-      for (let ty = bm.trailTy - 1; ty <= bm.trailTy; ty++) {
-        for (let tx = bm.trailTx - 1; tx <= bm.trailTx; tx++) {
-          const stillCovered = tx >= cx - 1 && tx <= cx && ty >= cy - 1 && ty <= cy;
-          if (!stillCovered) engine.spawnFire(tx, ty, 0, tank.id, 1);
-        }
+  if (hasRelic(b, 'boss_ammo_printer') && playing && engine.tickCount % AMMO_PRINTER_TICKS === 0) {
+    pt.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), pt.specialAmmo + 1);
+    b.specialAmmo = pt.specialAmmo;
+  }
+
+  if (hasRelic(b, 'cursed_restless_engine') && playing) {
+    b.restlessMs = pt.speed === 0 ? (b.restlessMs ?? 0) + dt : 0;
+    if (b.restlessMs >= RESTLESS_IDLE_MS) {
+      b.restlessMs = 0;
+      if (pt.armor > 1) {
+        pt.armor -= 1;
+        b.hull = pt.armor;
+        run.battlePerfect = false;
+        engine.spawnFloatingText('-1 HULL', pt.x, pt.y - 10, 'Text2', { kind: 'localized', en: '-1 HULL', zh: '-1 车体' });
       }
-      bm.trailTx = cx;
-      bm.trailTy = cy;
     }
   }
-
-  // Movement steering every ~1s or when stuck
-  bm.moveCdMs -= dtControl;
-  if (bm.moveCdMs <= 0 || tank.speed === 0) {
-    bm.moveCdMs = 800 + engine.rng.random(700);
-    if (target && engine.rng.random(100) < 65) {
-      bm.desiredDir = dirToward(tank.x, tank.y, target.x, target.y);
-    } else {
-      bm.desiredDir = engine.rng.random(4);
-    }
-  }
-
-  // Pause while telegraphing a laser
-  const telegraphingLaser = run.lasers.some((l) => l.ownerId === tank.id);
-  if (telegraphingLaser) {
-    engine.commandTank(tank, 4);
-  } else {
-    engine.commandTank(tank, bm.desiredDir as Direction);
-  }
-
-  // Regular cannon fire
-  if (!telegraphingLaser && tank.fireCooldownMs <= 0 && engine.rng.random(100) < 30) {
-    engine.tryFireWeapon(tank, WeaponType.Normal);
-  }
-
-  // Boss Signature Skills
-  bm.skillCdMs -= dtControl;
-  if (bm.skillCdMs <= 0 && target) {
-    const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
-
-    if (bm.bossId === 'inferno_juggernaut') {
-      // Signature napalm shell (Phase 2 additionally leaves a burning trail, see above)
-      engine.spawnBullet({
-        weapon: WeaponType.Fire,
-        dir: fireDir,
-        team: 0,
-        ownerId: tank.id,
-        x: tank.x + 8,
-        y: tank.y + 8,
-        powerLvl: 2,
-      });
-      engine.playSfx('S_Fire');
-      bm.skillIndex++;
-      bm.skillCdMs = Math.round(2800 * cdFactor);
-    } else if (bm.bossId === 'twin_rail_striders') {
-      if (bm.role === 'alpha') {
-        // Lock laser telegraph for 1.1s then fire hyper AP bolt
-        tank.dir = fireDir;
-        run.lasers.push({
-          ownerId: tank.id,
-          x: tank.x + 16,
-          y: tank.y + 16,
-          dir: fireDir,
-          timerMs: Math.round(1150 * cdFactor),
-          maxTimerMs: Math.round(1150 * cdFactor),
-        });
-        bm.skillCdMs = Math.round(4200 * cdFactor);
-      } else {
-        // Beta fires Explose shell toward player
-        tank.dir = fireDir;
-        engine.spawnBullet({
-          weapon: WeaponType.Explose,
-          dir: fireDir,
-          team: 0,
-          ownerId: tank.id,
-          x: tank.x + 8,
-          y: tank.y + 8,
-          powerLvl: bm.enraged ? 3 : 2,
-        });
-        engine.playSfx('S_Explose');
-        bm.skillCdMs = Math.round(3200 * cdFactor);
-      }
-    } else if (bm.bossId === 'omega_core') {
-      const cycle = bm.skillIndex % 3;
-      bm.skillIndex++;
-      if (cycle === 0) {
-        // 3-shot Rapid fan
-        for (const spread of [-2, 0, 2]) {
-          engine.spawnBullet({
-            weapon: WeaponType.Rapid,
-            dir: fireDir,
-            team: 0,
-            ownerId: tank.id,
-            x: tank.x + 8,
-            y: tank.y + 8,
-            perpSpread: spread,
-            speed: 9500,
-          });
-        }
-        engine.playSfx('S_Rapid');
-      } else if (cycle === 1) {
-        // 2 targeted airstrikes near player
-        for (let k = 0; k < (bm.phase >= 3 ? 3 : 2); k++) {
-          const ox = (engine.rng.random(5) - 2) * 24;
-          const oy = (engine.rng.random(5) - 2) * 24;
-          run.blasts.push({
-            id: run.nextLocalId++,
-            x: Math.max(48, Math.min(608, target.x + 16 + ox)),
-            y: Math.max(48, Math.min(448, target.y + 16 + oy)),
-            radiusPx: 42,
-            timerMs: 1100,
-            maxTimerMs: 1100,
-            level: 2,
-            team: 0,
-            ownerId: tank.id,
-            kind: 'airstrike',
-          });
-        }
-      } else {
-        // 4-way AP nova
-        for (let d = 0; d < 4; d++) {
-          engine.spawnBullet({
-            weapon: WeaponType.Armor,
-            dir: d as Direction,
-            team: 0,
-            ownerId: tank.id,
-            x: tank.x + 8,
-            y: tank.y + 8,
-            life: 4,
-            speed: 7500,
-          });
-        }
-        engine.playSfx('S_Armor');
-      }
-      bm.skillCdMs = Math.round(2800 * cdFactor);
-    }
-  }
-
-  return true;
 }
 
+/** Tempest: spin-up stops counting once the reload bonus is maxed */
+const TEMPEST_MAX_SPIN_SHOTS = 6;
+/** Berserker Chip (Boss): main-cannon damage bonus at this combo */
+export const BERSERKER_COMBO = 5;
+const BERSERKER_DAMAGE = 2;
+
+/** Combo window after a kill: Streak Banner +50% per stack, Berserker Chip halves it */
+export function getComboWindowMs(b: PlayerBuildState): number {
+  const mult = (1 + getRelicStacks(b, 'streak_banner') * 0.5) * (hasRelic(b, 'boss_berserker_chip') ? 0.5 : 1);
+  return Math.round(COMBO_WINDOW_MS * mult);
+}
 
 /** Double-Tap Trigger: every Nth main-cannon shot repeats after a short delay (every 3rd at 2 stacks) */
 export const DOUBLE_TAP_EVERY = 4;
@@ -1084,6 +791,24 @@ export function handleAfterBulletSpawn(
     const p = getMainGunProfile(b.mainGun, b.mainLevel);
     const shot = b.mainShotCount;
     b.mainShotCount = (shot + 1) & 0xffff;
+    // Tempest spin-up counts every trigger pull (even a misfire keeps the barrels turning)
+    if (b.chassisId === 'tempest') {
+      b.spinUpShots = Math.min(TEMPEST_MAX_SPIN_SHOTS, (b.spinUpShots ?? 0) + 1);
+      b.spinIdleMs = 0;
+    }
+    if (hasRelic(b, 'cursed_hair_trigger') && (shot + 1) % HAIR_TRIGGER_EVERY === 0) {
+      main.dead = true;
+      engine.spawnFloatingText('MISFIRE', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: 'MISFIRE', zh: '哑火' });
+      return;
+    }
+    const recycler = getRelicStacks(b, 'shell_recycler');
+    if (recycler > 0 && (shot + 1) % SHELL_RECYCLER_EVERY === 0) {
+      tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + recycler);
+      b.specialAmmo = tank.specialAmmo;
+    }
+    if (hasRelic(b, 'boss_berserker_chip') && (engine.players[b.playerNum - 1]?.combos ?? 0) >= BERSERKER_COMBO) {
+      main.life += BERSERKER_DAMAGE;
+    }
     const pressure = getRelicStacks(b, 'pressure_chamber');
     if (pressure > 0 && (shot + 1) % PRESSURE_CHAMBER_EVERY === 0) main.life += pressure;
     // Muzzle sway follows the main gun (vanilla ties it to powerLvl, which is the sub-weapon level here)
@@ -1174,7 +899,7 @@ export function handleBulletHitWall(
     bullet.life -= 1;
     return true;
   }
-  const maxBounces = p.bounces + getRelicStacks(b, 'ricochet_alloy');
+  const maxBounces = p.bounces + getRelicStacks(b, 'ricochet_alloy') + (hasRelic(b, 'boss_pinball') ? PINBALL_BOUNCES : 0);
   if (maxBounces <= 0) return false;
 
   const key = String(bullet.id);
@@ -1182,11 +907,63 @@ export function handleBulletHitWall(
   if (used >= maxBounces) return false;
 
   run.ricochetCounts[key] = used + 1;
+  const intoWall = bullet.dir;
   bullet.dir = ((bullet.dir + 2) & 3) as Direction;
+  // Seeker Ricochet: leave the wall along the axis that points most toward the nearest enemy
+  if (hasRelic(b, 'ricochet_seeker')) {
+    const target = nearestEnemy(engine, bullet.x + 8, bullet.y + 8);
+    if (target) {
+      const dx = target.x + 16 - (bullet.x + 8);
+      const dy = target.y + 16 - (bullet.y + 8);
+      const seek = (Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? Direction.Right : Direction.Left) : dy >= 0 ? Direction.Down : Direction.Up) as Direction;
+      if (seek !== intoWall) bullet.dir = seek;
+    }
+  }
   bullet.x += DIR_DX[bullet.dir] * 6;
   bullet.y += DIR_DY[bullet.dir] * 6;
+  if (hasRelic(b, 'rubber_shells')) bullet.life += 1;
+  // Splinter Ricochet: each bounce of an original shell splits one sideways shell (splinters never split again)
+  const splitKey = `split:${bullet.id}`;
+  if (hasRelic(b, 'splinter_ricochet') && b.mainGun === 'ricochet' && !run.ricochetCounts[splitKey]) {
+    const full = engine.bullets.find((x) => x.id === bullet.id);
+    if (full) {
+      const side = ((bullet.dir + (used % 2 === 0 ? 1 : 3)) & 3) as Direction;
+      const splinter = engine.spawnBullet({
+        weapon: WeaponType.Normal,
+        dir: side,
+        team: bullet.team,
+        ownerId: bullet.ownerId,
+        x: bullet.x,
+        y: bullet.y,
+        life: Math.max(1, bullet.life - 1),
+        speed: full.speed,
+        accel: full.accel,
+        maxSpeed: full.maxSpeed,
+        lifetimeMs: full.lifetimeMs,
+      });
+      run.ricochetCounts[`split:${splinter.id}`] = 1;
+      run.ricochetCounts[String(splinter.id)] = maxBounces;
+    }
+  }
   engine.playSfx('HitWall');
   return true;
+}
+
+/** Pinball Core (Boss): extra main-cannon bounces */
+export const PINBALL_BOUNCES = 3;
+
+function nearestEnemy(engine: GameEngine, px: number, py: number): TankEntity | null {
+  let best: TankEntity | null = null;
+  let bestDist = Infinity;
+  for (const e of engine.tanks) {
+    if (e.isPlayer || e.dead || e.spawnAnimMs > 0) continue;
+    const d = Math.hypot(e.x + 16 - px, e.y + 16 - py);
+    if (d < bestDist) {
+      bestDist = d;
+      best = e;
+    }
+  }
+  return best;
 }
 
 /** Impact effects: Incendiary Tip, Fire Lv3, AP Lv3 shockwave, Explose Lv3 echo blast */
@@ -1196,6 +973,7 @@ export function handleBulletKill(
   bullet: { id: number; team: number; ownerId: number; weapon: WeaponType; x: number; y: number; powerLvl: number }
 ): void {
   delete run.ricochetCounts[String(bullet.id)];
+  delete run.ricochetCounts[`split:${bullet.id}`];
   if (bullet.team <= 0) return;
 
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
@@ -1295,18 +1073,8 @@ export function handleRoguelikeTankKilled(
       }
       engine.enemyPool = [];
       engine.enemiesRemainingToSpawn = 0;
-    } else if (bossMeta.bossId === 'twin_rail_striders') {
-      const survivor = run.bosses[0];
-      survivor.enraged = true;
-      survivor.summonCdMs = Math.min(survivor.summonCdMs, BOSS_SUMMON_INTERVAL_MS);
-      const st = engine.tanks.find((t) => t.id === survivor.tankId);
-      if (st) {
-        engine.spawnFloatingText('TWIN ENRAGED!', st.x - 20, st.y - 16, 'Text', {
-          kind: 'localized',
-          en: 'TWIN ENRAGED!',
-          zh: '双子狂暴!',
-        });
-      }
+    } else {
+      getBossBehavior(bossMeta.bossId).onPartKilled?.({ engine, run }, bossMeta, tank);
     }
   }
 
@@ -1319,14 +1087,20 @@ export function handleRoguelikeTankKilled(
   const b = getPlayerBuild(run, attackerTeam);
   if (hasRelic(b, 'adrenaline_injector')) b.speedBurstMs = 3000;
   const redGold = GOLD_PER_KILL.red * (1 + getRelicStacks(b, 'bounty_ledger'));
-  const baseGold = bossMeta ? GOLD_PER_KILL.boss : eliteMeta ? GOLD_PER_KILL.elite : tank.isRed ? redGold : GOLD_PER_KILL.normal;
+  const bigGoldMult = hasRelic(b, 'tax_collector') ? 2 : 1;
+  let baseGold = bossMeta ? GOLD_PER_KILL.boss * bigGoldMult : eliteMeta ? GOLD_PER_KILL.elite * bigGoldMult : tank.isRed ? redGold : GOLD_PER_KILL.normal;
+  const combos = engine.players[attackerTeam - 1]?.combos ?? 0;
+  if (hasRelic(b, 'streak_bounty') && combos >= 3) baseGold = Math.round(baseGold * 1.5);
   spawnScrapCoin(run, tank.x + 16, tank.y + 16, baseGold, attackerTeam);
+  if (hasRelic(b, 'cursed_gamblers_die')) run.coins[run.coins.length - 1].lifeMs /= 2;
+  applyExpansionKillEffects(engine, run, b, attackerTeam, combos);
 
   const attackerTank = engine.tanks.find((t) => t.id === attackerId && !t.dead);
   const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
 
-  // Autoloader: any kill finishes the current reload
-  if (attackerTank && hasRelic(b, 'autoloader') && attackerTank.fireCooldownMs > 0) attackerTank.fireCooldownMs = 0;
+  // Autoloader: any kill finishes the current reload (Rail Capacitor: Railgun kills only)
+  const reloadOnKill = hasRelic(b, 'autoloader') || (hasRelic(b, 'rail_capacitor') && b.mainGun === 'railgun');
+  if (attackerTank && reloadOnKill && attackerTank.fireCooldownMs > 0) attackerTank.fireCooldownMs = 0;
 
   if (attackerTank && stats.ammoRegenPerKill > 0) {
     attackerTank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), attackerTank.specialAmmo + stats.ammoRegenPerKill);
@@ -1396,6 +1170,37 @@ export function handleRoguelikeTankKilled(
   if (seismic > 0 && run.stats.kills % (6 - seismic) === 0) {
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, 2);
   }
+
+  // Minelord Charter: sub-weapon kills leave a mine on the wreck
+  if (!killedByMain && hasRelic(b, 'boss_minelord')) {
+    spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
+  }
+}
+
+/** On-kill expansion relics that don't depend on the killing weapon (combo window, shields, hull, partner gold) */
+function applyExpansionKillEffects(engine: GameEngine, run: RunState, b: PlayerBuildState, attackerTeam: 1 | 2, combos: number): void {
+  const profile = engine.players[attackerTeam - 1];
+  // Vanilla sets a 3.6s combo window right before onTankKilled; Streak Banner / Berserker Chip rescale it
+  if (profile && (hasRelic(b, 'streak_banner') || hasRelic(b, 'boss_berserker_chip'))) profile.comboTimerMs = getComboWindowMs(b);
+
+  const pt = engine.tanks.find((t) => t.isPlayer && t.playerNum === attackerTeam && !t.dead);
+  if (hasRelic(b, 'momentum_barrier') && combos > 0 && combos % MOMENTUM_BARRIER_EVERY === 0 && b.shield < b.maxShield) {
+    b.shield += 1;
+    if (pt) engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });
+  }
+  if (hasRelic(b, 'boss_leech_rounds') && run.stats.kills % LEECH_ROUNDS_EVERY === 0 && pt) {
+    b.hull = pt.armor;
+    if (repairHull(b, 1) > 0) {
+      pt.armor = b.hull;
+      engine.spawnFloatingText('+1 HULL', pt.x, pt.y - 14, 'Text2', { kind: 'localized', en: '+1 HULL', zh: '+1 车体' });
+    }
+  }
+  // Buddy Beacon: the partner of the killer earns Gold (co-op only)
+  if (run.playerCount === 2) {
+    const partner = getPlayerBuild(run, attackerTeam === 1 ? 2 : 1);
+    const beacon = getRelicStacks(partner, 'buddy_beacon');
+    if (beacon > 0) addGold(run, partner.playerNum, BUDDY_BEACON_GOLD * beacon);
+  }
 }
 
 /**
@@ -1417,9 +1222,73 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
     if (perfect) repairHull(b, getRelicStacks(b, 'repair_nanites'));
     b.shield = b.maxShield;
   }
+  // Field Medic Kit: each stack repairs the partner's Hull (co-op only)
+  if (builds.length === 2) {
+    for (const b of builds) {
+      const medic = getRelicStacks(b, 'field_medic_kit');
+      if (medic > 0) repairHull(builds[0] === b ? builds[1] : builds[0], medic);
+    }
+  }
 
   // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet)
   const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
-  for (const b of builds) addGold(run, b.playerNum, bonus + getRelicStacks(b, 'scrap_crane') * SCRAP_CRANE_GOLD);
+  for (const b of builds) {
+    // Interest Ledger pays on the Gold held before this battle's clear bonus
+    const interest = hasRelic(b, 'interest_ledger') ? Math.min(INTEREST_MAX, Math.floor((b.gold * INTEREST_PCT) / 100)) : 0;
+    addGold(run, b.playerNum, bonus + getRelicStacks(b, 'scrap_crane') * SCRAP_CRANE_GOLD + interest);
+  }
   run.coins = [];
+}
+
+/** Custom Boss AI called via beforeEnemyAiControl (returns false for non-boss tanks) */
+export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
+  const bm = run.bosses.find((b) => b.tankId === tank.id);
+  if (!bm) return false;
+  getBossBehavior(bm.bossId).control({ engine, run }, bm, tank);
+  return true;
+}
+
+/** Falcon chassis / Spotter Scope: hits from at least this far (px between tank centers) deal +1 */
+export const LONG_SHOT_RANGE_PX = 8 * TILE_SIZE;
+/** Recoil Barrier: damage dealt back to whoever hit your Shield */
+export const RECOIL_BARRIER_DAMAGE = 2;
+/** Bulwark Generator: enemy freeze when the base is hit */
+export const BULWARK_FREEZE_MS = 2000;
+
+/** Extra damage from expansion chassis / relics on a player's hit on an enemy (Long Shot, Spotter Scope, Scorch Marker) */
+export function getExpansionBonusDamage(engine: GameEngine, b: PlayerBuildState, target: TankEntity, attackerId: number): number {
+  let bonus = 0;
+  const longShot = (b.chassisId === 'falcon' ? 1 : 0) + (hasRelic(b, 'spotter_scope') ? 1 : 0);
+  if (longShot > 0) {
+    const attacker = engine.tanks.find((t) => t.id === attackerId);
+    // Only shell hits count (mines / fire placed far away don't): the hitting shell is still alive here
+    const shellHit = engine.bullets.some(
+      (bl) => !bl.dead && bl.ownerId === attackerId && Math.abs(bl.x + 8 - (target.x + 16)) <= 24 && Math.abs(bl.y + 8 - (target.y + 16)) <= 24
+    );
+    if (attacker && shellHit && Math.hypot(attacker.x - target.x, attacker.y - target.y) >= LONG_SHOT_RANGE_PX) bonus += longShot;
+  }
+  if (hasRelic(b, 'scorch_marker') && isNearFire(engine, target.x, target.y)) bonus += 1;
+  return bonus;
+}
+
+/** A player's Shield just absorbed a hit: Capacitive Breech reloads, Recoil Barrier strikes back */
+export function handleShieldAbsorb(engine: GameEngine, run: RunState, b: PlayerBuildState, tank: TankEntity, attackerId: number): void {
+  void run;
+  if (hasRelic(b, 'capacitive_breech') && tank.fireCooldownMs > 0) tank.fireCooldownMs = 0;
+  if (hasRelic(b, 'recoil_barrier')) {
+    const attacker = engine.tanks.find((t) => t.id === attackerId && !t.isPlayer && !t.dead);
+    if (attacker) engine.damageTank(attacker, RECOIL_BARRIER_DAMAGE, tank.team, tank.id, true);
+  }
+}
+
+/** The base just lost 1 HP: Warden cannons reload instantly, Bulwark Generator freezes enemies */
+export function handleBaseHit(engine: GameEngine, run: RunState): void {
+  for (const b of getActivePlayerBuilds(engine, run)) {
+    if (b.chassisId !== 'warden') continue;
+    const pt = engine.tanks.find((t) => t.isPlayer && t.playerNum === b.playerNum && !t.dead);
+    if (pt && pt.fireCooldownMs > 0) pt.fireCooldownMs = 0;
+  }
+  if (anyPlayerHasRelic(engine, run, 'bulwark_generator')) {
+    engine.holdEnemyMs = Math.max(engine.holdEnemyMs, BULWARK_FREEZE_MS);
+  }
 }

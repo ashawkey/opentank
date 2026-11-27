@@ -17,6 +17,9 @@ export function createDefaultMetaProfile(): RoguelikeMetaProfile {
     unlockedChassis: ['vanguard', 'bastion', 'pyromancer'],
     discoveredRelics: [],
     blackBoxPoints: 0,
+    totalElitesKilled: 0,
+    totalGoldEarned: 0,
+    totalBossesKilled: 0,
   };
 }
 
@@ -58,11 +61,30 @@ export function recordRunCompletion(
   won: boolean
 ): { meta: RoguelikeMetaProfile; newUnlocks: string[]; earnedPoints: number } {
   const meta = loadMetaProfile();
+  const result = applyRunToMeta(meta, run, won);
+  saveMetaProfile(meta);
+  return { meta, ...result };
+}
+
+/** Lifetime thresholds for the expansion chassis */
+export const UNLOCK_TEMPEST_ELITES = 15;
+export const UNLOCK_SCAVENGER_GOLD = 2000;
+export const UNLOCK_SAPPER_KILLS = 40;
+
+/** Pure meta update for one finished run (mutates `meta`); returns the new unlocks and earned points */
+export function applyRunToMeta(
+  meta: RoguelikeMetaProfile,
+  run: RunState,
+  won: boolean
+): { newUnlocks: string[]; earnedPoints: number } {
   const newUnlocks: string[] = [];
 
   meta.runsPlayed += 1;
   if (won) meta.runsWon += 1;
   meta.totalKills += run.stats.kills;
+  meta.totalElitesKilled = (meta.totalElitesKilled ?? 0) + run.stats.elitesKilled;
+  meta.totalGoldEarned = (meta.totalGoldEarned ?? 0) + run.stats.goldEarned;
+  meta.totalBossesKilled = (meta.totalBossesKilled ?? 0) + run.stats.bossesKilled;
   if (run.act > meta.bestAct) meta.bestAct = run.act;
   if (run.stats.floorsCleared > meta.bestFloors) meta.bestFloors = run.stats.floorsCleared;
 
@@ -75,14 +97,19 @@ export function recordRunCompletion(
   }
 
   // Horizontal chassis unlocks
-  if (meta.totalKills >= 40 && !meta.unlockedChassis.includes('sapper')) {
-    meta.unlockedChassis.push('sapper');
-    newUnlocks.push('chassis:sapper');
-  }
-  if ((run.stats.bossesKilled >= 1 || won) && !meta.unlockedChassis.includes('amphibian')) {
-    meta.unlockedChassis.push('amphibian');
-    newUnlocks.push('chassis:amphibian');
-  }
+  const unlock = (id: ChassisId, cond: boolean) => {
+    if (!cond || meta.unlockedChassis.includes(id)) return;
+    meta.unlockedChassis.push(id);
+    newUnlocks.push(`chassis:${id}`);
+  };
+  unlock('sapper', meta.totalKills >= UNLOCK_SAPPER_KILLS);
+  unlock('amphibian', run.stats.bossesKilled >= 1 || won);
+  // Reaching Act 2 = the Act 1 boss fell (run.act advances after the boss reward)
+  unlock('falcon', meta.bestAct >= 2);
+  unlock('tempest', meta.totalElitesKilled >= UNLOCK_TEMPEST_ELITES);
+  unlock('scavenger', meta.totalGoldEarned >= UNLOCK_SCAVENGER_GOLD);
+  // Act 2 boss down: 2 bosses this run (Act 1 + Act 2), or standing in Act 3+
+  unlock('warden', won || run.stats.bossesKilled >= 2 || run.act >= 3);
 
   // Protocol (Ascension) unlock when winning at current max protocol
   if (won && run.protocol >= meta.maxProtocolUnlocked && meta.maxProtocolUnlocked < 10) {
@@ -96,7 +123,5 @@ export function recordRunCompletion(
     run.stats.bossesKilled * 60 +
     (won ? 150 : 0);
   meta.blackBoxPoints += earnedPoints;
-
-  saveMetaProfile(meta);
-  return { meta, newUnlocks, earnedPoints };
+  return { newUnlocks, earnedPoints };
 }

@@ -41,6 +41,23 @@ const MIN_RELOAD_MULT = 0.1;
 /** Combo Feeder: -5% reload per combo step, up to -25% */
 const COMBO_FEEDER_PCT_PER_COMBO = 5;
 const COMBO_FEEDER_MAX_PCT = 25;
+/** Tempest chassis: -5% main reload per consecutive shot, up to -30% */
+export const TEMPEST_PCT_PER_SHOT = 5;
+export const TEMPEST_MAX_PCT = 30;
+/** Scavenger chassis: Gold +25% */
+export const SCAVENGER_GOLD_PCT = 25;
+/** Minefield Dividend: +5% Gold per own mine on the field, up to +30% */
+const MINE_DIVIDEND_PCT = 5;
+const MINE_DIVIDEND_MAX_PCT = 30;
+/** Tandem Link: partner within this many px */
+export const TANDEM_LINK_RANGE_PX = 6 * TILE_SIZE;
+
+/** True if a live fire burns on or next to the 32px tank whose top-left is (x, y) */
+export function isNearFire(engine: GameEngine, x: number, y: number): boolean {
+  const tx = Math.floor((x + 16) / TILE_SIZE);
+  const ty = Math.floor((y + 16) / TILE_SIZE);
+  return engine.fires.some((f) => !f.dead && Math.abs(f.tileX - tx) <= 2 && Math.abs(f.tileY - ty) <= 2);
+}
 
 /**
  * @param weaponForFire when provided, includes the main-gun profile for Normal shells
@@ -73,6 +90,7 @@ export function computeEffectiveBuildStats(
   for (const [relicId, stacks] of Object.entries(build.relics)) {
     const def = getRelicDef(relicId);
     if (def?.mainOnly && weaponForFire !== WeaponType.Normal) continue;
+    if (def?.requiresGun && def.requiresGun !== build.mainGun) continue;
     accumulate(acc, def?.modifiers, stacks);
     if (def?.modifiers?.reloadScalePct) reloadScale *= Math.pow(1 + def.modifiers.reloadScalePct / 100, stacks);
   }
@@ -86,7 +104,13 @@ export function computeEffectiveBuildStats(
     acc.bulletLifeFlat += p.bulletLife;
     acc.bulletSpeedPct += p.bulletSpeedPct;
     acc.rangePct += p.rangePct;
-  } else if (weaponForFire === WeaponType.Armor && build.subLevel >= 2) {
+    if (build.chassisId === 'tempest') {
+      acc.fireCooldownPct -= Math.min(TEMPEST_MAX_PCT, (build.spinUpShots ?? 0) * TEMPEST_PCT_PER_SHOT);
+    }
+  } else if (weaponForFire !== undefined && build.relics['hot_loaded_rounds']) {
+    acc.bulletLifeFlat += 1;
+  }
+  if (weaponForFire === WeaponType.Armor && build.subLevel >= 2) {
     // (+2 damage per level comes from vanilla AP life = 8 + powerLvl * 2)
     acc.bulletSpeedPct += 60;
   }
@@ -107,9 +131,24 @@ export function computeEffectiveBuildStats(
     if (isWater(engine.map.get0(tx, ty))) acc.fireCooldownPct -= 30;
   }
 
-  // Situational move-speed relics
-  if (build.relics['adrenaline_injector'] && (build.speedBurstMs ?? 0) > 0) acc.maxSpeedPct += 40;
+  if (build.chassisId === 'scavenger') acc.goldMultPct += SCAVENGER_GOLD_PCT;
+
+  // Situational reload relics
+  if (build.relics['run_and_gun'] && tank && tank.speed > 0) acc.fireCooldownPct -= 15 * build.relics['run_and_gun'];
+  if (build.relics['tandem_link'] && engine && tank) {
+    const partner = engine.tanks.find((t) => t.isPlayer && !t.dead && t.id !== tank.id);
+    if (partner && Math.hypot(partner.x - tank.x, partner.y - tank.y) <= TANDEM_LINK_RANGE_PX) acc.fireCooldownPct -= 20;
+  }
+
+  if (build.relics['minefield_dividend'] && engine) {
+    const mines = engine.mines.filter((m) => !m.dead && m.team === build.playerNum).length;
+    acc.goldMultPct += Math.min(MINE_DIVIDEND_MAX_PCT, mines * MINE_DIVIDEND_PCT);
+  }
+
+  // Situational move-speed relics (Nitro Canister shares the Adrenaline burst timer)
+  if ((build.relics['adrenaline_injector'] || build.relics['nitro_canister']) && (build.speedBurstMs ?? 0) > 0) acc.maxSpeedPct += 40;
   if (build.relics['gyro_stabilizer'] && tank && tank.fireCooldownMs > 0) acc.maxSpeedPct += 30;
+  if (build.relics['ember_tracks'] && engine && tank && isNearFire(engine, tank.x, tank.y)) acc.maxSpeedPct += 30;
 
   return {
     // Capped at 2x so very fast builds stay controllable on the 16px grid

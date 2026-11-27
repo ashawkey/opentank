@@ -3,7 +3,7 @@ import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import type { Renderer } from '../../../../render/renderer';
 import { resolveLocalizedText } from '../../../modHost';
-import { BOSS_SPECS } from '../content/affixes';
+import { getBossSpec } from '../content/bosses';
 import { RL_GLYPH, SUB_WEAPON_GLYPH } from './iconAtlas';
 import { findSectorNode } from '../core/runDirector';
 import { NODE_VISUALS } from './visualRegistry';
@@ -118,7 +118,7 @@ function renderCombo(renderer: Renderer, engine: GameEngine, idx: 0 | 1, x: numb
 
 /** Segmented boss bar framed with the StageScore bevel; one pip-row per boss for the twins. */
 function renderBossBar(engine: GameEngine, ctx: CanvasRenderingContext2D, renderer: Renderer, run: RunState, lang: Lang): void {
-  const spec = BOSS_SPECS[run.bosses[0].bossId];
+  const spec = getBossSpec(run.bosses[0].bossId);
   const w = 240;
   const x = Math.floor((SCREEN_WIDTH - w) / 2);
   const name = resolveLocalizedText(spec.name, lang);

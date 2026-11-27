@@ -25,11 +25,23 @@ export function createPlayerMenuState(): PlayerMenuState {
 /** Extended Magazine: +50% max sub-weapon ammo per stack */
 export const EXTENDED_MAG_PCT = 50;
 
+/** Mine Satchel: +100% max Mine ammo per stack; Ammo Printer (Boss): -50% max ammo */
+export const MINE_SATCHEL_PCT = 100;
+export const AMMO_PRINTER_MAX_PCT = -50;
+
 export function maxAmmoFor(weapon: WeaponType, build?: PlayerBuildState): number {
   const base = getMaxSpecialAmmo(WEAPONS[weapon].ammoBase);
-  const stacks = build ? getRelicStacks(build, 'extended_mag') : 0;
-  return Math.floor((base * (100 + stacks * EXTENDED_MAG_PCT)) / 100);
+  if (!build) return base;
+  let pct = 100 + getRelicStacks(build, 'extended_mag') * EXTENDED_MAG_PCT;
+  if (weapon === WeaponType.Mine) pct += getRelicStacks(build, 'mine_satchel') * MINE_SATCHEL_PCT;
+  if (hasRelic(build, 'boss_ammo_printer')) pct += AMMO_PRINTER_MAX_PCT;
+  return Math.max(1, Math.floor((base * pct) / 100));
 }
+
+/** Base max HP granted by relics when picked up (Sandbag Wall per stack, Citadel Core) */
+export const RELIC_BASE_HP: Readonly<Record<string, number>> = { sandbag_wall: 1, boss_citadel: 3 };
+/** Warden chassis: base max HP +1 */
+export const WARDEN_BASE_HP_BONUS = 1;
 
 export function createPlayerBuildFromChassis(
   playerNum: 1 | 2,
@@ -72,7 +84,7 @@ export function createFreshRunState(
   chassisId: ChassisId = 'vanguard',
   protocol = 0
 ): RunState {
-  const baseFlagHp = protocol >= 4 ? 2 : 3;
+  const baseFlagHp = (protocol >= 4 ? 2 : 3) + (chassisId === 'warden' ? WARDEN_BASE_HP_BONUS : 0);
   return {
     version: RUN_STATE_VERSION,
     runId: 0,
@@ -200,6 +212,11 @@ export function grantRelicToBuild(
   if (relicId === 'boss_orbital_strike' && run) {
     run.flagMaxHp = Math.max(1, run.flagMaxHp - 1);
     run.flagHp = Math.min(run.flagMaxHp, run.flagHp);
+  }
+  const baseHp = RELIC_BASE_HP[relicId];
+  if (baseHp && run) {
+    run.flagMaxHp += baseHp;
+    run.flagHp += baseHp;
   }
   return true;
 }

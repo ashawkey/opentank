@@ -7,7 +7,9 @@
  */
 import type { Lang } from '../../../../i18n';
 import { ModApi, resolveLocalizedText } from '../../../modHost';
-import { BOSS_SPECS, PROTOCOL_LEVELS } from '../content/affixes';
+import { PROTOCOL_LEVELS } from '../content/affixes';
+import { getBossSpec } from '../content/bosses';
+import { getVaultVariant } from '../content/vaults';
 import { CHASSIS_LIST, getChassisDef } from '../content/chassis';
 import { FIELD_EVENT_MAP } from '../content/events';
 import { RELICS, getRelicDef } from '../content/relics';
@@ -440,7 +442,7 @@ export class RunScreens {
     const selectable = new Set(getSelectableNodeIds(run));
     const canAct = this.flow.canAct();
     const actTitle = run.act <= 3 ? (zh ? `第 ${run.act} 战区` : `ACT ${run.act}`) : zh ? `无尽深渊 · 第 ${run.act} 战区` : `ENDLESS · ACT ${run.act}`;
-    const bossName = map ? resolveLocalizedText(BOSS_SPECS[map.nodes.find((n) => n.type === 'boss')?.bossId ?? 'inferno_juggernaut'].name, lang) : '';
+    const bossName = map ? resolveLocalizedText(getBossSpec(map.nodes.find((n) => n.type === 'boss')?.bossId).name, lang) : '';
     const votes = runPlayerNums(run).map((pn) => ({ pn, node: getMenu(run, pn).vote }));
     const split = run.playerCount === 2 && votes.every((v) => v.node) && votes[0].node !== votes[1].node;
 
@@ -542,6 +544,13 @@ export class RunScreens {
         btn.insertAdjacentHTML('beforeend', `<span class="rl-vote">${voters.map((v) => `<i class="rl-pbadge p${v.pn}">P${v.pn}</i>`).join('')}</span>`);
       }
       btn.dataset.tip = zh ? vis.labelZh : vis.labelEn;
+      if (n.type === 'boss' && n.bossId) {
+        const spec = getBossSpec(n.bossId);
+        btn.dataset.tip = `${resolveLocalizedText(spec.name, lang)} — ${resolveLocalizedText(spec.tip, lang)}`;
+      } else if (n.type === 'vault' && n.envTag) {
+        const v = getVaultVariant(n.envTag);
+        btn.dataset.tip = `${zh ? vis.labelZh : vis.labelEn} · ${resolveLocalizedText(v.name, lang)} — ${resolveLocalizedText(v.desc, lang)}`;
+      }
       if (isSel) {
         scrollTargetY = Math.min(scrollTargetY, floorY(n.floor));
         if (canAct && getMenu(run, this.flow.actingPlayer()).vote !== n.id) {
@@ -828,7 +837,7 @@ export class RunScreens {
          ${interactive ? `<button class="rl-btn rl-btn-gold" id="rl-ev-continue" style="align-self:flex-end;">${zh ? '继续' : 'CONTINUE'} ▶</button>` : ''}`
       : `<div class="rl-choice-list">${ev.choices
           .map((ch, i) => {
-            const block = getEventChoiceBlock(eb, ch);
+            const block = getEventChoiceBlock(eb, ch, run);
             const cls = block ? ' locked-readable' : interactive ? '' : ' static-card';
             return `<div class="rl-card t-silver${cls}" data-choice="${ch.id}">
               <span class="rl-choice-key">${i + 1}</span>

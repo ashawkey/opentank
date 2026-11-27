@@ -13,8 +13,8 @@
  * after applying the same snapshot, so battles resume from identical state.
  */
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { FIELD_EVENT_MAP, FIELD_EVENTS } from '../content/events';
-import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds } from './runDirector';
+import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
+import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
   createFreshRunState,
   createPlayerBuildFromChassis,
@@ -27,6 +27,7 @@ import {
   repairHull,
   runPlayerNums,
   upgradeWeapon,
+  WARDEN_BASE_HP_BONUS,
 } from '../state';
 import {
   applyOffer,
@@ -220,7 +221,7 @@ export class CoopFlow {
 
   /** Move into the sector map phase (clears per-player menu state). */
   enterMap(run: RunState): void {
-    if (!run.sectorMap) run.sectorMap = generateSectorMap(run.act, run.protocol, this.engine.rng);
+    if (!run.sectorMap) run.sectorMap = generateSectorMap(run.act, run.protocol, this.engine.rng, run.bossHistory ?? []);
     this.setPhase(run, 'sector_map');
   }
 
@@ -255,12 +256,13 @@ export class CoopFlow {
     this.afterStateChange();
   }
 
-  private enterDraft(run: RunState, isBoss: boolean, isElite: boolean): void {
+  private enterDraft(run: RunState, isBoss: boolean, isElite: boolean, isCrate = false): void {
     this.setPhase(run, isBoss ? 'boss_reward' : 'reward_draft');
     run.draftIsBoss = isBoss;
+    run.draftIsCrate = isCrate;
     for (const pn of runPlayerNums(run)) {
       const m = getMenu(run, pn);
-      m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn);
+      m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn, isCrate);
       m.draftRerolls = isBoss ? 0 : getRelicStacks(getPlayerBuild(run, pn), 'tactical_blueprint');
     }
   }
@@ -292,7 +294,7 @@ export class CoopFlow {
     }
     if (node.type === 'event') {
       this.setPhase(run, 'event');
-      run.activeEventId = FIELD_EVENTS[this.engine.rng.random(FIELD_EVENTS.length)].id;
+      run.activeEventId = drawFieldEvent(run, this.engine.rng);
       return;
     }
     // Combat node
@@ -355,7 +357,7 @@ export class CoopFlow {
       case 'draft_reroll':
         if (m.done || m.draftRerolls <= 0 || run.draftIsBoss) return;
         m.draftRerolls -= 1;
-        m.draft = generateDraftOptions(run, run.draftIsBoss, run.battleNodeType === 'elite', this.engine.rng, p);
+        m.draft = generateDraftOptions(run, run.draftIsBoss, run.battleNodeType === 'elite' && !run.draftIsCrate, this.engine.rng, p, run.draftIsCrate ?? false);
         break;
       case 'draft_skip':
         if ((run.phase !== 'reward_draft' && run.phase !== 'boss_reward') || m.done) return;
@@ -404,7 +406,7 @@ export class CoopFlow {
       case 'event_choose': {
         if (run.phase !== 'event' || m.outcome || !run.activeEventId) return;
         const choice = FIELD_EVENT_MAP[run.activeEventId]?.choices.find((c) => c.id === a.choiceId);
-        if (!choice || getEventChoiceBlock(b, choice)) return;
+        if (!choice || getEventChoiceBlock(b, choice, run)) return;
         m.outcome = resolveFieldEventChoice(run, run.activeEventId, a.choiceId, this.engine.rng, p);
         break;
       }
@@ -433,8 +435,14 @@ export class CoopFlow {
     fresh.playerCount = run.playerCount;
     if (run.playerCount === 2) {
       fresh.players['2'] = createPlayerBuildFromChassis(2, getMenu(run, 2).chassis ?? 'bastion', protocol);
+      // Each Warden adds +1 base max HP (P1's is already part of createFreshRunState)
+      if (fresh.players['2'].chassisId === 'warden') {
+        fresh.flagMaxHp += WARDEN_BASE_HP_BONUS;
+        fresh.flagHp += WARDEN_BASE_HP_BONUS;
+      }
     }
     fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng);
+    recordActBoss(fresh);
     // Wall-clock id is fine here: it is host-only state that the guest adopts via the snapshot
     fresh.runId = Date.now();
     this.enterMap(fresh);
@@ -454,6 +462,11 @@ export class CoopFlow {
         return;
       }
       case 'reward_draft':
+        // Vault relic crates: one extra Rare-leaning draft each before returning to the map
+        if ((run.bonusDrafts ?? 0) > 0) {
+          run.bonusDrafts = (run.bonusDrafts ?? 0) - 1;
+          return this.enterDraft(run, false, false, true);
+        }
         return this.enterMap(run);
       case 'boss_reward':
         advanceToNextAct(run, this.engine.rng);

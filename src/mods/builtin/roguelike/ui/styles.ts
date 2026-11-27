@@ -705,9 +705,12 @@ const CSS_TEXT = `
 }
 
 /* ---------- Chassis picker ---------- */
-.rl-chassis-layout { display: grid; grid-template-columns: 1fr 1.05fr; gap: 6px; flex: 1; min-height: 0; }
-.rl-chassis-list { display: flex; flex-direction: column; gap: 3px; }
-.rl-chassis-list .rl-card { flex-direction: row; align-items: center; gap: 6px; padding: 2px 5px; }
+.rl-chassis-layout { display: grid; grid-template-columns: 1fr 1.05fr; grid-template-rows: minmax(0, 1fr); gap: 6px; flex: 1; min-height: 0; }
+.rl-chassis-list { display: flex; flex-direction: column; gap: 3px; min-height: 0; overflow-y: auto; padding-right: 2px; }
+.rl-chassis-list::-webkit-scrollbar { width: 6px; }
+.rl-chassis-list::-webkit-scrollbar-track { background: #14120e; }
+.rl-chassis-list::-webkit-scrollbar-thumb { background: #9a7827; border: 1px solid #382b0e; }
+.rl-chassis-list .rl-card { flex-direction: row; align-items: center; gap: 6px; padding: 2px 5px; flex-shrink: 0; }
 .rl-brief-hero { display: flex; gap: 8px; align-items: center; }
 .rl-brief-tank { width: 72px; height: 72px; }
 .rl-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; font-size: 10.5px; }

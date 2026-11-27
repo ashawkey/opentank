@@ -1,0 +1,457 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_TICK_MS, MAP_COLS, MAP_ROWS, PLAY_COLS, PLAY_ROWS, TILE_SIZE } from '../../data/constants';
+import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
+import { MAP_TEMPLATES, generateEnhancedRandomStage } from '../../data/randomMapGenerator';
+import type { BiomeId } from '../../data/mapgen/types';
+import { GameEngine } from '../../engine/gameEngine';
+import { DelphiRng } from '../../engine/rng';
+import { emptyInput } from '../../input/inputManager';
+import { ModHost } from '../modHost';
+import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
+import { CHAIN_FLAGS, chainKey } from '../builtin/roguelike/content/events/chains';
+import { FIELD_EVENTS, drawFieldEvent } from '../builtin/roguelike/content/events';
+import { NOTHING_TO_TRADE } from '../builtin/roguelike/content/events/helpers';
+import { placeVaultLoot } from '../builtin/roguelike/content/vaultCrates';
+import { VAULT_VARIANTS, drawVaultVariant } from '../builtin/roguelike/content/vaults';
+import { createFreshRunState, getRunState, grantRelicToBuild, MAX_SHIELD_LAYERS, syncBuildCapacities } from '../builtin/roguelike/state';
+import { getEventChoiceBlock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
+import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
+import type { RunState, SectorNode } from '../builtin/roguelike/types';
+
+const W2 = PLAY_COLS - 1;
+const ALL_BIOMES: BiomeId[] = [
+  'classic_brickyard', 'iron_foundry', 'overgrown_ruins', 'river_delta', 'glacier_outpost',
+  'scorched_wasteland', 'desert_dunes', 'emerald_jungle', 'crystal_sanctum', 'steel_citadel',
+];
+
+/** 2x2 reachability from the Flag apron on a stage (playable coords): water / iron / crystal block */
+function stageReach(layer0: Int16Array, layer1: Int16Array): Uint8Array {
+  const pass = (x: number, y: number) => {
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dx = 0; dx <= 1; dx++) {
+        const i = (y + dy) * PLAY_COLS + x + dx;
+        if ((layer0[i] >= 4 && layer0[i] <= 7) || layer1[i] >= 56) return false;
+      }
+    }
+    return true;
+  };
+  const seen = new Uint8Array(W2 * (PLAY_ROWS - 1));
+  const q: [number, number][] = [[19, 25]];
+  seen[25 * W2 + 19] = 1;
+  while (q.length) {
+    const [x, y] = q.pop()!;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W2 || ny >= PLAY_ROWS - 1 || seen[ny * W2 + nx] || !pass(nx, ny)) continue;
+      seen[ny * W2 + nx] = 1;
+      q.push([nx, ny]);
+    }
+  }
+  return seen;
+}
+
+/** Same reachability on the live engine map (internal coords), for a non-amphibious tank */
+function engineReach(engine: GameEngine): (tx: number, ty: number) => boolean {
+  const map = engine.map;
+  const pass = (x: number, y: number) => {
+    for (let dy = 0; dy <= 1; dy++) {
+      for (let dx = 0; dx <= 1; dx++) {
+        const t0 = map.get0(x + dx, y + dy);
+        if (map.get1(x + dx, y + dy) >= 56 || (t0 >= 4 && t0 <= 7)) return false;
+      }
+    }
+    return true;
+  };
+  const seen = new Uint8Array(MAP_COLS * MAP_ROWS);
+  const q: [number, number][] = [[20, 26]];
+  seen[26 * MAP_COLS + 20] = 1;
+  while (q.length) {
+    const [x, y] = q.pop()!;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = x + dx;
+      const ny = y + dy;
+      if (nx < 1 || ny < 1 || nx > MAP_COLS - 3 || ny > MAP_ROWS - 3 || seen[ny * MAP_COLS + nx] || !pass(nx, ny)) continue;
+      seen[ny * MAP_COLS + nx] = 1;
+      q.push([nx, ny]);
+    }
+  }
+  return (tx, ty) => seen[ty * MAP_COLS + tx] === 1;
+}
+
+function bootRoguelike(seed: number) {
+  const engine = new GameEngine([], {}, seed);
+  engine.setBattle(new BattleManager().getBattle(ROGUELIKE_BATTLE_ID)!);
+  new ModHost(engine).register(ironProtocolMod, { defaultEnabled: true });
+  engine.startNewGame(false);
+  return engine;
+}
+
+function step(engine: GameEngine, n: number, keepAlive = true): void {
+  for (let i = 0; i < n; i++) {
+    if (keepAlive) {
+      for (const t of engine.tanks) if (t.isPlayer && !t.dead) t.invulnMs = Math.max(t.invulnMs, 200);
+    }
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+  }
+}
+
+/** Starts a vault battle of the given variant in the given Act */
+function startVault(engine: GameEngine, variantId: string, act: number): RunState {
+  const run = getRunState(engine);
+  run.act = act;
+  run.phase = 'in_battle';
+  const node = run.sectorMap!.nodes[0];
+  node.type = 'vault';
+  node.envTag = variantId;
+  run.currentNodeId = node.id;
+  run.battleNodeType = 'vault';
+  engine.beginStage(true);
+  step(engine, 140);
+  return run;
+}
+
+describe('Iron Protocol treasure vault variants', () => {
+  beforeAll(() => {
+    ironProtocolTestOptions.quickStart = true;
+  });
+  afterAll(() => {
+    ironProtocolTestOptions.quickStart = false;
+  });
+
+  it('draws every variant (respecting minAct) without central_vault dominating', () => {
+    const rng = new DelphiRng(77);
+    for (const act of [1, 2, 3]) {
+      const counts: Record<string, number> = {};
+      for (let i = 0; i < 3000; i++) {
+        const id = drawVaultVariant(act, rng);
+        counts[id] = (counts[id] ?? 0) + 1;
+      }
+      for (const v of VAULT_VARIANTS) {
+        if ((v.minAct ?? 1) > act) expect(counts[v.id] ?? 0, v.id).toBe(0);
+        else expect(counts[v.id] ?? 0, v.id).toBeGreaterThan(300);
+      }
+      expect(counts.central_vault / 3000).toBeLessThan(0.3);
+    }
+  });
+
+  it('keeps every variant valid on every template / biome it can draw (anchors reachable)', () => {
+    let seed = 1;
+    for (const v of VAULT_VARIANTS) {
+      const exclude = v.excludeTags ?? ['dig'];
+      const templates = MAP_TEMPLATES.filter((t) => !exclude.some((tag) => t.tags.includes(tag)));
+      expect(templates.length).toBeGreaterThan(5);
+      templates.forEach((t, ti) => {
+        for (const k of [0, 1]) {
+          const rng = new DelphiRng(seed++);
+          const result = generateEnhancedRandomStage(10 + ti, rng, {
+            difficulty: 2 + k * 2,
+            forceBiome: ALL_BIOMES[(ti * 3 + k * 5) % ALL_BIOMES.length],
+            forceTemplate: t.id,
+            excludeTags: exclude,
+            extraAnchors: v.anchors,
+            reserveRects: v.reserveRects,
+          });
+          v.build(result.stage, rng);
+          const seen = stageReach(result.stage.layer0, result.stage.layer1);
+          for (const [ax, ay] of [[16, 27], [0, 0], [38, 0], ...v.anchors]) {
+            expect(seen[ay * W2 + ax], `${v.id} on ${t.id}: anchor ${ax},${ay}`).toBe(1);
+          }
+        }
+      });
+    }
+  });
+
+  it('generates each variant through the stage system for several seeds and Acts', () => {
+    for (const v of VAULT_VARIANTS) {
+      for (const act of [1, 2, 3]) {
+        if ((v.minAct ?? 1) > act) continue;
+        for (const seed of [11, 222, 3333]) {
+          const run = createFreshRunState();
+          run.act = act;
+          const node: SectorNode = { id: 'v', act, floor: 5, col: 2, type: 'vault', nextIds: [], visited: false, envTag: v.id };
+          const stage = generateRoguelikeStageForNode(run, node, new DelphiRng(seed + act), 2);
+          expect(stage.caption.toUpperCase()).toContain(typeof v.name === 'string' ? v.name.toUpperCase() : v.name.en.toUpperCase());
+          const seen = stageReach(stage.layer0, stage.layer1);
+          for (const [ax, ay] of v.anchors) expect(seen[ay * W2 + ax], `${v.id} act ${act} seed ${seed}`).toBe(1);
+        }
+      }
+    }
+  });
+
+  it('populates and ticks every variant in a real engine with all treasure reachable', () => {
+    for (const v of VAULT_VARIANTS) {
+      const engine = bootRoguelike(900 + v.id.length);
+      for (const act of [1, 2, 3]) {
+        if ((v.minAct ?? 1) > act) continue;
+        const run = startVault(engine, v.id, act);
+        expect(engine.state, v.id).toBe('playing');
+        expect(run.battleNodeType).toBe('vault');
+        expect(run.vault).toBeDefined();
+        const treasure = engine.cookies.filter((c) => !c.dead);
+        expect(treasure.length, v.id).toBeGreaterThanOrEqual(5);
+
+        if (v.id === 'sealed_vault') {
+          // Sealed: the iron shell holds until the lock pylons fall, then the treasure opens up
+          expect(run.vault!.pylons!.length).toBe(3);
+          const inside = treasure[0];
+          expect(engineReach(engine)(Math.round(inside.targetX / TILE_SIZE), Math.round(inside.targetY / TILE_SIZE))).toBe(false);
+          // Shoot a ring wall with AP: it is patched back while sealed
+          engine.map.set1(16, 10, -1, false);
+          step(engine, 1);
+          expect(engine.map.get1(16, 10)).toBeGreaterThanOrEqual(56);
+          for (const p of run.vault!.pylons!) engine.map.fillRect1(p.tx, p.ty, 2, 2, -1, false);
+          step(engine, 2);
+          expect(run.vault!.vars.sealed).toBe(0);
+          expect(run.vault!.pylons!.every((p) => !p.alive)).toBe(true);
+        }
+        if (v.id === 'scattered_caches') {
+          expect(treasure.length).toBeGreaterThanOrEqual(6);
+          expect(treasure.length).toBeLessThanOrEqual(8);
+          expect(run.vault!.vars.hunt).toBe(1);
+        }
+        if (v.id === 'guarded_vault') {
+          const gid = run.vault!.vars.guardian;
+          expect(run.elites.some((e) => e.tankId === gid)).toBe(true);
+        }
+        if (v.id === 'minefield_vault') {
+          expect(engine.mines.filter((m) => !m.dead && m.team === 0).length).toBeGreaterThanOrEqual(15);
+        }
+
+        const reach = engineReach(engine);
+        for (const c of engine.cookies.filter((x) => !x.dead)) {
+          expect(reach(Math.round(c.targetX / TILE_SIZE), Math.round(c.targetY / TILE_SIZE)), `${v.id} act ${act} cookie`).toBe(true);
+        }
+        step(engine, 500);
+        expect(run.active).toBe(true);
+      }
+    }
+  });
+
+  it('guardian kill drops a relic crate and picking up a relic crate grants a bonus draft', () => {
+    const engine = bootRoguelike(4545);
+    const run = startVault(engine, 'guarded_vault', 1);
+    const guardian = engine.tanks.find((t) => t.id === run.vault!.vars.guardian)!;
+    guardian.invulnMs = 0;
+    engine.damageTank(guardian, guardian.armor + 10, 1, engine.tanks.find((t) => t.isPlayer)!.id, true);
+    step(engine, 200);
+    expect(run.vault!.vars.guardian).toBe(0);
+    expect(Object.values(run.vault!.crates)).toContain('relic');
+
+    // Fresh crate under the player's tank: collected after the 1.5s cookie grace
+    const p = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+    const before = run.bonusDrafts ?? 0;
+    const crateIds = new Set(Object.keys(run.vault!.crates));
+    placeVaultLoot(engine, run, Math.round(p.x / TILE_SIZE) - 1, Math.round(p.y / TILE_SIZE) - 1, 'relic');
+    const newId = Object.keys(run.vault!.crates).find((id) => !crateIds.has(id))!;
+    expect(newId).toBeDefined();
+    for (let i = 0; i < 120 && run.vault!.crates[newId]; i++) {
+      p.x = engine.cookies.find((c) => String(c.id) === newId)?.targetX ?? p.x;
+      p.y = engine.cookies.find((c) => String(c.id) === newId)?.targetY ?? p.y;
+      p.speed = 0;
+      step(engine, 1);
+    }
+    expect(run.vault!.crates[newId]).toBeUndefined();
+    expect(run.bonusDrafts).toBe(before + 1);
+  });
+});
+
+describe('Iron Protocol field events', () => {
+  type Setup = { name: string; make: () => RunState };
+  const setups: Setup[] = [
+    { name: 'fresh vanguard', make: () => createFreshRunState('vanguard', 0) },
+    {
+      name: '0 gold',
+      make: () => {
+        const r = createFreshRunState('sapper', 0);
+        r.players['1'].gold = 0;
+        return r;
+      },
+    },
+    {
+      name: '2 max hull',
+      make: () => {
+        const r = createFreshRunState('pyromancer', 0);
+        const b = r.players['1'];
+        b.hullMaxBonus = 2 - b.maxHull;
+        syncBuildCapacities(b);
+        b.hull = b.maxHull;
+        r.players['1'].gold = 500;
+        return r;
+      },
+    },
+    {
+      name: 'shield cap',
+      make: () => {
+        const r = createFreshRunState('amphibian', 0);
+        const b = r.players['1'];
+        b.shieldMaxBonus = 10;
+        syncBuildCapacities(b);
+        b.gold = 500;
+        return r;
+      },
+    },
+    {
+      name: 'cursed + stackable relics',
+      make: () => {
+        const r = createFreshRunState('bastion', 0);
+        const b = r.players['1'];
+        grantRelicToBuild(b, 'cursed_rusted_hull', true, r);
+        grantRelicToBuild(b, 'turbo_tracks', true, r);
+        grantRelicToBuild(b, 'reactive_armor', true, r);
+        grantRelicToBuild(b, 'autoloader', true, r);
+        b.gold = 300;
+        return r;
+      },
+    },
+    {
+      name: 'co-op',
+      make: () => {
+        const r = createFreshRunState('vanguard', 0);
+        r.playerCount = 2;
+        r.players['2'].gold = 0;
+        return r;
+      },
+    },
+    {
+      name: 'co-op, partner shield-capped',
+      make: () => {
+        const r = createFreshRunState('bastion', 0);
+        r.playerCount = 2;
+        r.players['1'].gold = 400;
+        r.players['2'].shieldMaxBonus = 10;
+        syncBuildCapacities(r.players['2']);
+        return r;
+      },
+    },
+  ];
+
+  it('grows the pool to 45 unique events with bilingual text and ~3 choices each', () => {
+    expect(FIELD_EVENTS.length).toBe(45);
+    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(45);
+    for (const e of FIELD_EVENTS) {
+      for (const t of [e.title, e.body]) {
+        expect(typeof t === 'string' ? t : t.en, e.id).not.toBe('');
+        expect(typeof t === 'string' ? t : t.zh, e.id).not.toBe('');
+      }
+      expect(e.choices.length, e.id).toBeGreaterThanOrEqual(2);
+      expect(e.choices.length, e.id).toBeLessThanOrEqual(4);
+      expect(new Set(e.choices.map((c) => c.id)).size).toBe(e.choices.length);
+    }
+  });
+
+  it('resolves every choice under many build states; unaffordable / ineligible choices are blocked, never silently failing', () => {
+    let seed = 1;
+    for (const setup of setups) {
+      for (const ev of FIELD_EVENTS) {
+        for (const ch of ev.choices) {
+          const run = setup.make();
+          for (const pn of run.playerCount === 2 ? ([1, 2] as const) : ([1] as const)) {
+            // Chain follow-ups: give this player the pending pay-off
+            for (const k of Object.values(CHAIN_FLAGS)) run.eventFlags = { ...(run.eventFlags ?? {}), [chainKey(k, 1)]: 1 };
+            const b = run.players[pn === 1 ? '1' : '2'];
+            const block = getEventChoiceBlock(b, ch, run);
+            const rng = new DelphiRng(seed++);
+            const out = resolveFieldEventChoice(run, ev.id, ch.id, rng, pn);
+            const where = `${setup.name} / P${pn} / ${ev.id}.${ch.id}`;
+            expect(out.en.length, where).toBeGreaterThan(0);
+            expect(out.zh.length, where).toBeGreaterThan(0);
+            expect(b.hull, where).toBeGreaterThanOrEqual(1);
+            expect(b.maxHull, where).toBeGreaterThanOrEqual(1);
+            expect(run.flagMaxHp, where).toBeGreaterThanOrEqual(1);
+            if (!block) {
+              expect(out.en, where).not.toMatch(/Not enough Gold/);
+              expect(out, where).not.toEqual(NOTHING_TO_TRADE);
+            }
+            if (block) {
+              expect(block.en.length, where).toBeGreaterThan(0);
+              expect(block.zh.length, where).toBeGreaterThan(0);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('gates chassis, co-op, relic and cost choices via getEventChoiceBlock', () => {
+    const byId = (e: string, c: string) => FIELD_EVENTS.find((x) => x.id === e)!.choices.find((x) => x.id === c)!;
+    const solo = createFreshRunState('vanguard', 0);
+    const vb = solo.players['1'];
+    expect(getEventChoiceBlock(vb, byId('napalm_refinery', 'pyro_brew'), solo)).not.toBeNull();
+    expect(getEventChoiceBlock(vb, byId('proving_ground', 'vanguard_drill'), solo)).toBeNull();
+    expect(getEventChoiceBlock(vb, byId('field_triage', 'donate_hull'), solo)).not.toBeNull();
+    expect(getEventChoiceBlock(vb, byId('purification_shrine', 'purge_gold'), solo)).not.toBeNull();
+    vb.gold = 0;
+    expect(getEventChoiceBlock(vb, byId('bounty_board', 'post_big'), solo)).not.toBeNull();
+
+    const pyro = createFreshRunState('pyromancer', 0);
+    expect(getEventChoiceBlock(pyro.players['1'], byId('napalm_refinery', 'pyro_brew'), pyro)).toBeNull();
+    const skiff = createFreshRunState('amphibian', 0);
+    expect(getEventChoiceBlock(skiff.players['1'], byId('flooded_dock', 'skiff_dive'), skiff)).toBeNull();
+
+    // Purging a curse removes it and pays out
+    const cursed = createFreshRunState('vanguard', 0);
+    const cb = cursed.players['1'];
+    grantRelicToBuild(cb, 'cursed_gamblers_die', true, cursed);
+    expect(getEventChoiceBlock(cb, byId('purification_shrine', 'purge_gold'), cursed)).toBeNull();
+    const gold = cb.gold;
+    resolveFieldEventChoice(cursed, 'purification_shrine', 'purge_gold', new DelphiRng(5));
+    expect(cb.relics['cursed_gamblers_die']).toBeUndefined();
+    expect(cb.gold).toBe(gold + 60);
+
+    // Co-op donation heals the partner
+    const coop = createFreshRunState('vanguard', 0);
+    coop.playerCount = 2;
+    coop.players['2'].hull = 1;
+    resolveFieldEventChoice(coop, 'field_triage', 'donate_hull', new DelphiRng(6), 1);
+    expect(coop.players['2'].hull).toBe(4);
+
+    // Chain pay-offs belong to the investor only
+    coop.players['1'].gold = 100;
+    resolveFieldEventChoice(coop, 'bounty_board', 'post_small', new DelphiRng(7), 1);
+    const collect = byId('bounty_collected', 'collect');
+    expect(getEventChoiceBlock(coop.players['1'], collect, coop)).toBeNull();
+    expect(getEventChoiceBlock(coop.players['2'], collect, coop)).not.toBeNull();
+    const g1 = coop.players['1'].gold;
+    resolveFieldEventChoice(coop, 'bounty_collected', 'collect', new DelphiRng(8), 1);
+    expect(coop.players['1'].gold).toBe(g1 + 80);
+  });
+
+  it('drawFieldEvent never repeats until the pool is exhausted and respects Acts and chain availability', () => {
+    for (const act of [1, 2, 3]) {
+      const run = createFreshRunState('vanguard', 0);
+      run.act = act;
+      const eligible = FIELD_EVENTS.filter((e) => (!e.acts || e.acts.includes(act as 1 | 2 | 3)) && (!e.available || e.available(run)));
+      const rng = new DelphiRng(1000 + act);
+      const drawn: string[] = [];
+      for (let i = 0; i < eligible.length; i++) drawn.push(drawFieldEvent(run, rng));
+      expect(new Set(drawn).size).toBe(eligible.length);
+      for (const id of drawn) {
+        const e = FIELD_EVENTS.find((x) => x.id === id)!;
+        if (e.acts) expect(e.acts).toContain(act);
+        // Fresh solo run: no chain follow-ups, no co-op events
+        expect(['scouts_return', 'bounty_collected', 'cache_recovered', 'engineer_workshop', 'field_triage', 'pooled_purchase']).not.toContain(id);
+      }
+      // Pool exhausted: repeats are allowed again (still eligible ones only)
+      const next = drawFieldEvent(run, rng);
+      expect(eligible.map((e) => e.id)).toContain(next);
+    }
+
+    // Setting a chain flag unlocks its follow-up (and retires the opener)
+    const run = createFreshRunState('vanguard', 0);
+    run.eventFlags = { [chainKey(CHAIN_FLAGS.scout, 1)]: 1 };
+    const rng = new DelphiRng(42);
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) seen.add(drawFieldEvent(run, rng));
+    expect(seen.has('scouts_return')).toBe(true);
+    expect(seen.has('stranded_scout')).toBe(false);
+
+    // Co-op runs can draw co-op events
+    const coop = createFreshRunState('vanguard', 0);
+    coop.playerCount = 2;
+    const crng = new DelphiRng(43);
+    const cseen = new Set<string>();
+    for (let i = 0; i < 40; i++) cseen.add(drawFieldEvent(coop, crng));
+    expect(cseen.has('field_triage')).toBe(true);
+  });
+});

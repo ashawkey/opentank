@@ -1,4 +1,3 @@
-import { PLAY_COLS } from '../../../../data/constants';
 import {
   BiomeId,
   RandomStageOptions,
@@ -6,7 +5,8 @@ import {
 } from '../../../../data/randomMapGenerator';
 import type { StageData } from '../../../../data/stageLoader';
 import type { DelphiRng } from '../../../../engine/rng';
-import { BOSS_SPECS, getActBossId } from '../content/affixes';
+import { getBossBehavior } from '../content/bosses';
+import { getVaultVariant } from '../content/vaults';
 import { hasRelic } from '../state';
 import type { RunState, SectorNode } from '../types';
 
@@ -18,14 +18,6 @@ const ACT_BIOMES: Record<number, readonly BiomeId[]> = {
 
 // Mod spawn spots (playable tile coords of the 2x2 footprint = padded engine tile - 1), kept clear & reachable
 const ELITE_ANCHORS: readonly [number, number][] = [[11, 1], [27, 1]];
-const BOSS_ANCHORS: readonly [number, number][] = [
-  [19, 2], [9, 2], [29, 2], // main boss / twin striders
-  [3, 0], [35, 0],          // summoned escorts
-  [5, 5], [34, 5], [5, 23], [34, 23], // Omega Core pylons
-];
-/** Treasure vault (walls drawn below) plus a 1-tile margin; reachable from its west side */
-const VAULT_RESERVE: readonly [number, number, number, number] = [15, 10, 10, 9];
-const VAULT_ANCHOR: [number, number] = [13, 13];
 
 /** Layouts played recently in this run (soft-avoided by the generator) */
 const RECENT_FAMILIES = 2;
@@ -59,17 +51,20 @@ export function generateRoguelikeStageForNode(
   const isBlitz = node.type === 'blitz';
   const isVault = node.type === 'vault';
 
+  const boss = isBoss ? getBossBehavior(node.bossId ?? run.battleBossId) : null;
+  const vault = isVault ? getVaultVariant(node.envTag) : null;
+
   const options: RandomStageOptions = {
     difficulty,
-    forceBiome: biome,
+    forceBiome: boss?.arena.forceBiome ?? biome,
     // Boss: big readable arena; Blitz: many open lanes while hunters converge;
     // Elite / Vault: no dig-through layouts (elites spawn on top, the vault must stay approachable)
-    requireTags: isBoss ? ['boss_ok'] : isBlitz ? ['open'] : [],
-    excludeTags: isElite || isVault ? ['dig'] : [],
+    requireTags: boss ? (boss.arena.requireTags ?? ['boss_ok']) : isBlitz ? ['open'] : [],
+    excludeTags: vault ? (vault.excludeTags ?? ['dig']) : isElite ? ['dig'] : [],
     avoidFamilies: run.recentMapFamilies ?? [],
     avoidTemplates: run.recentMapTemplates ?? [],
-    extraAnchors: isBoss ? BOSS_ANCHORS : isElite ? ELITE_ANCHORS : isVault ? [VAULT_ANCHOR] : [],
-    reserveRects: isVault ? [VAULT_RESERVE] : [],
+    extraAnchors: boss ? boss.arena.anchors : isElite ? ELITE_ANCHORS : vault ? vault.anchors : [],
+    reserveRects: boss ? (boss.arena.reserveRects ?? []) : vault ? vault.reserveRects : [],
     forceEncounter: isBoss ? 'boss_wave' : isBlitz ? 'blitzkrieg' : undefined,
     // Boss & Blitz arenas have no base: the Flag is removed when the battle starts
     noFlag: isBoss || isBlitz,
@@ -127,25 +122,13 @@ export function generateRoguelikeStageForNode(
 
   stage.enemyCounts = counts;
 
-  // Vault node: reinforce central treasure vault with brick/concrete walls
-  if (isVault) {
-    for (let y = 11; y <= 17; y++) {
-      for (let x = 16; x <= 23; x++) {
-        const isEdge = x === 16 || x === 23 || y === 11 || y === 17;
-        if (isEdge) {
-          stage.layer1[y * PLAY_COLS + x] = (x + y) % 2 === 0 ? 40 : 24; // Concrete & Brick vault
-        } else {
-          stage.layer1[y * PLAY_COLS + x] = -1;
-          stage.layer0[y * PLAY_COLS + x] = -1;
-        }
-      }
-    }
-  }
+  // Boss arena / vault structure touch-ups
+  boss?.arena.postProcess?.(stage, rng);
+  vault?.build(stage, rng);
 
   // Caption
-  const bossId = isBoss ? (node.bossId ?? getActBossId(run.act)) : null;
-  if (bossId) {
-    const spec = BOSS_SPECS[bossId];
+  if (boss) {
+    const spec = boss.spec;
     stage.caption = `ACT ${run.act} BOSS - ${typeof spec.name === 'string' ? spec.name : spec.name.en}`;
   } else {
     const tag =
@@ -153,8 +136,8 @@ export function generateRoguelikeStageForNode(
         ? 'ELITE AMBUSH'
         : node.type === 'blitz'
           ? 'SURVIVAL BLITZ (45s)'
-          : node.type === 'vault'
-            ? 'TREASURE VAULT'
+          : vault
+            ? `VAULT - ${typeof vault.name === 'string' ? vault.name : vault.name.en}`.toUpperCase()
             : result.meta.templateName.toUpperCase();
     stage.caption = `ACT ${run.act} F${node.floor + 1} - ${tag}`;
   }

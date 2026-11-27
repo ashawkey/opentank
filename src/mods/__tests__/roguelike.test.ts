@@ -83,7 +83,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(f10.every((n) => n.type === 'depot')).toBe(true);
     expect(f11.length).toBe(1);
     expect(f11[0].type).toBe('boss');
-    expect(f11[0].bossId).toBe('inferno_juggernaut');
+    expect(['inferno_juggernaut', 'minefield_queen', 'siege_crusher']).toContain(f11[0].bossId);
 
     // Every non-boss node must have at least one forward edge to floor + 1
     const byId = new Map(mapA.nodes.map((n) => [n.id, n]));
@@ -600,7 +600,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       if (r.rarity === 'boss' && r.id !== 'aux_memory_sea') expect(en).toMatch(/but/);
     }
     expect(MAIN_GUNS.length).toBe(7);
-    expect(FIELD_EVENTS.length).toBe(15);
+    expect(FIELD_EVENTS.length).toBe(45);
 
     // Every relic, main gun and map node has hand-drawn pixel art (scripts/gen_rl_icons.py)
     for (const r of RELICS) expect(RL_GLYPH[r.id], r.id).toBeTypeOf('number');
@@ -833,6 +833,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const { engine } = bootRoguelike(2468);
     const run = getRunState(engine);
     const bossNode = run.sectorMap!.nodes.find((n) => n.type === 'boss')!;
+    bossNode.bossId = 'inferno_juggernaut';
     run.currentNodeId = bossNode.id;
     run.battleNodeType = 'boss';
     run.battleBossId = 'inferno_juggernaut';

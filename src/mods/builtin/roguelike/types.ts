@@ -1,14 +1,24 @@
 import type { AuxItem, WeaponType } from '../../../data/constants';
+import type { DelphiRng } from '../../../engine/rng';
 import type { LocalizedText } from '../../modHost';
 
 export const ROGUELIKE_MOD_ID = 'builtin-roguelike-iron-protocol';
 export const STORAGE_ROGUELIKE_META = 'tank1d22_roguelike_meta_v1';
 /** Bump to invalidate in-progress runs from older saves */
-export const RUN_STATE_VERSION = 4;
+export const RUN_STATE_VERSION = 5;
 
 export type Rarity = 'common' | 'rare' | 'boss' | 'cursed';
 
-export type ChassisId = 'vanguard' | 'bastion' | 'pyromancer' | 'sapper' | 'amphibian';
+export type ChassisId =
+  | 'vanguard'
+  | 'bastion'
+  | 'pyromancer'
+  | 'sapper'
+  | 'amphibian'
+  | 'falcon'
+  | 'tempest'
+  | 'scavenger'
+  | 'warden';
 
 /** Main cannon attack type (always fires WeaponType.Normal shells, with different firing patterns) */
 export type MainGunId = 'standard' | 'twin' | 'scatter' | 'gatling' | 'ricochet' | 'tungsten' | 'railgun';
@@ -32,6 +42,8 @@ export interface ChassisDef {
   startingMain: MainGunId;
   startingSub: WeaponType;
   startingRelics: readonly string[];
+  /** Build archetype tags: relic drafts favor relics sharing one (see RelicDef.tags) */
+  tags?: readonly string[];
 }
 
 /** Integer-only stat modifiers (no crits, no dodge, no % damage) */
@@ -67,13 +79,22 @@ export interface RelicDef {
   maxStacks?: number;
   /** What each extra stack does, for relics whose special effect scales (numeric relics just add up) */
   stackDesc?: LocalizedText;
+  /** `modifiers` (and the special effect) only apply while this main gun is mounted */
+  requiresGun?: MainGunId;
+  /**
+   * Build archetypes (fire, mines, shields, ricochet, economy, speed, base, combo, ammo, reload, sniper,
+   * hull, elite, `gun:<MainGunId>`, coop). Drafts favor relics sharing a tag with the build; 'coop'
+   * relics are only offered in 2-player runs.
+   */
+  tags?: readonly string[];
 }
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
 
 export type EliteAffixId = 'haste' | 'armored' | 'volatile' | 'sapper' | 'commander' | 'splitter' | 'aegis';
 
-export type BossId = 'inferno_juggernaut' | 'twin_rail_striders' | 'omega_core';
+/** Registered in content/bosses (BOSS_REGISTRY); each Act draws one from its pool when the map is generated */
+export type BossId = string;
 
 export interface SectorNode {
   id: string;
@@ -84,6 +105,7 @@ export interface SectorNode {
   nextIds: string[];
   visited: boolean;
   bossId?: BossId;
+  /** Vault nodes: VaultVariantDef id (drawn with the map so it is shown before entering) */
   envTag?: string;
 }
 
@@ -122,6 +144,13 @@ export interface PlayerBuildState {
   distMovedPx: number;
   /** Adrenaline Injector: remaining post-kill speed burst (optional for older saves) */
   speedBurstMs?: number;
+  /** Tempest chassis: consecutive main-cannon shots (reload ramp) and ms since the last one */
+  spinUpShots?: number;
+  spinIdleMs?: number;
+  /** Trail Dispenser: px driven since the last free mine */
+  mineTrailPx?: number;
+  /** Restless Engine (cursed): ms spent standing still */
+  restlessMs?: number;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
@@ -208,7 +237,8 @@ export interface EliteRuntimeMeta {
 export interface BossRuntimeMeta {
   tankId: number;
   bossId: BossId;
-  role: 'main' | 'alpha' | 'beta';
+  /** 'main' for single bosses; multi-tank bosses use their own role names (e.g. twin 'alpha' / 'beta') */
+  role: string;
   maxHp: number;
   phase: 1 | 2 | 3;
   skillCdMs: number;
@@ -224,6 +254,8 @@ export interface BossRuntimeMeta {
   /** Inferno Juggernaut Phase 2 flame trail: last hull-center tile (internal map coords) */
   trailTx?: number;
   trailTy?: number;
+  /** Free per-boss numeric state for BossBehavior implementations (JSON-safe) */
+  vars?: Record<string, number>;
 }
 
 export type RunPhase =
@@ -285,6 +317,8 @@ export interface RunState extends Record<string, unknown> {
   playerCount: 1 | 2;
   menu: Record<'1' | '2', PlayerMenuState>;
   draftIsBoss: boolean;
+  /** Current draft is a bonus vault relic crate (Rare-leaning, no weapon refits) */
+  draftIsCrate?: boolean;
   activeEventId: string | null;
   /** Engine-side effect to run after this state is applied (on every peer, exactly once) */
   pendingEffect: 'start_battle' | 'return_title' | null;
@@ -306,9 +340,70 @@ export interface RunState extends Record<string, unknown> {
   ricochetCounts: Record<string, number>;
   stats: RunStats;
   metaRecorded: boolean;
+  /** Boss ids already fought / drawn this run (Endless loops avoid repeats while the pool allows) */
+  bossHistory?: string[];
+  /** Field events already seen this run (non-repeatable unless the pool runs dry) */
+  seenEventIds?: string[];
+  /** Free-form run flags set by events (chain events, follow-ups) */
+  eventFlags?: Record<string, number>;
+  /** Extra reward drafts earned in battle (vault relic crates), granted after the normal reward */
+  bonusDrafts?: number;
+  /** Treasure-vault battle state (crates, lock pylons, timers); reset by each vault variant's populate */
+  vault?: VaultRuntimeState;
   /** Map families / templates of the last few battles (the stage generator soft-avoids repeating them) */
   recentMapFamilies?: string[];
   recentMapTemplates?: string[];
+}
+
+/** Special vault treasure crates (spawned as cookies, told apart by their overlay badge) */
+export type VaultCrateKind = 'gold' | 'repair' | 'ammo' | 'weapon' | 'relic' | 'cursed';
+
+export interface VaultRuntimeState {
+  /** Crate cookies on the field: engine cookie id -> crate kind */
+  crates: Record<string, VaultCrateKind>;
+  /** Lock pylons (internal tile coords) of the Sealed Vault */
+  pylons?: { tx: number; ty: number; hp: number; maxHp: number; alive: boolean }[];
+  /** Free per-variant numeric state (timers, guardian id, flags) */
+  vars: Record<string, number>;
+}
+
+export interface EventOutcome {
+  en: string;
+  zh: string;
+}
+
+/**
+ * Helpers handed to event choice resolvers (built in lootSystem). Every mutation goes through the
+ * run state, and randomness only through `rng`, so events stay save / lockstep safe.
+ */
+export interface EventCtx {
+  run: RunState;
+  build: PlayerBuildState;
+  playerNum: 1 | 2;
+  rng: DelphiRng;
+  gainGold(n: number): void;
+  /** Loses current Hull (never below 1) */
+  loseHull(n: number): void;
+  /** Permanent Max Hull change (negative = loss) */
+  loseMaxHull(n: number): void;
+  /** Permanent Max Hull gain (also heals by the same amount) */
+  gainMaxHull(n: number): void;
+  repair(n: number): number;
+  /** Pays Gold; false (and nothing paid) if short */
+  pay(cost: number): boolean;
+  noGold(cost: number): EventOutcome;
+  /** Random eligible relic of the given rarities (falls back to Gold when none left) */
+  randomRelic(rarities: readonly Rarity[], extraEn?: string, extraZh?: string): EventOutcome;
+  /** Grants a specific relic (a maxed one becomes a random relic of the same rarity) */
+  relicOutcome(id: string, extraEn?: string, extraZh?: string): EventOutcome;
+  /** Upgrades a weapon slot (null / maxed = Gold instead) */
+  upgradeOutcome(slot: WeaponSlot | null, extraEn?: string, extraZh?: string): EventOutcome;
+  lowestUpgradeSlot(): WeaponSlot | null;
+  refillAmmo(): void;
+  /** +1 permanent Max Shield layer (check `grantsShield` availability first) */
+  addShieldLayer(): void;
+  getFlag(key: string): number;
+  setFlag(key: string, value: number): void;
 }
 
 export interface FieldEventChoice {
@@ -319,6 +414,10 @@ export interface FieldEventChoice {
   maxHullCost?: number;
   /** Adds a shield layer; unavailable at the shield cap or when shields are forbidden */
   grantsShield?: boolean;
+  /** Extra availability rule (chassis-specific, relic-gated, gold...): returns why it is blocked, or null */
+  requires?(build: PlayerBuildState, run: RunState): EventOutcome | null;
+  /** Applies the choice for one player and returns the result text */
+  resolve(ctx: EventCtx): EventOutcome;
 }
 
 export interface FieldEventDef {
@@ -329,6 +428,14 @@ export interface FieldEventDef {
   choices: readonly FieldEventChoice[];
   /** Deliberately negative events: no generic "leave" choice is appended */
   noLeave?: boolean;
+  /** Act pools (1..3; Endless uses ((act - 1) % 3) + 1) this event can appear in (default all) */
+  acts?: readonly (1 | 2 | 3)[];
+  /** Relative draw weight (default 10) */
+  weight?: number;
+  /** Extra draw condition (e.g. chain follow-ups that need an earlier flag) */
+  available?(run: RunState): boolean;
+  /** May appear again in the same run (default: once per run while unseen events remain) */
+  repeatable?: boolean;
 }
 
 export interface RoguelikeMetaProfile {
@@ -342,4 +449,8 @@ export interface RoguelikeMetaProfile {
   unlockedChassis: ChassisId[];
   discoveredRelics: string[];
   blackBoxPoints: number;
+  /** Lifetime counters for chassis unlocks (optional: older profiles merge defaults) */
+  totalElitesKilled?: number;
+  totalGoldEarned?: number;
+  totalBossesKilled?: number;
 }

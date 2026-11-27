@@ -1,0 +1,144 @@
+import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, WeaponType } from '../../../../../data/constants';
+import { createEnemyTank, TankEntity } from '../../../../../engine/entities';
+import type { GameEngine } from '../../../../../engine/gameEngine';
+import { getMainGunProfile } from '../weapons';
+import { getPlayerBuild } from '../../state';
+import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { label } from '../../render/pixelDraw';
+import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
+import { bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, spawnBossTank, steerBoss } from './common';
+import type { BossBehavior } from './types';
+
+/** Mirror Ace hull archetype (decoys share it, so they look the same) */
+const MIRROR_ARCH = 23;
+/** Decoy spawn spots (playable 2x2 top-left = internal - 1) */
+const MIRROR_DECOY_ANCHORS: readonly [number, number][] = [[9, 2], [29, 2]];
+const MIRROR_DECOY_HP = 4;
+/** Main-cannon volley cadence (ms) in phase 1-2 and phase 3 */
+const MIRROR_VOLLEY_MS = 1300;
+const MIRROR_VOLLEY_FAST_MS = 650;
+
+/** Volley copying a player's main gun: one Normal shell per ShellSpec (offset + spread), range scaled */
+export function mirrorMainVolley(engine: GameEngine, tank: TankEntity, gun: Parameters<typeof getMainGunProfile>[0], level: number): number {
+  const p = getMainGunProfile(gun, level);
+  const dx = DIR_DX[tank.dir];
+  const dy = DIR_DY[tank.dir];
+  for (const s of p.shells) {
+    engine.spawnBullet({
+      weapon: WeaponType.Normal,
+      dir: tank.dir,
+      team: 0,
+      ownerId: tank.id,
+      x: tank.x + (dx + 1) * 8 + dy * s.off,
+      y: tank.y + (dy + 1) * 8 + dx * s.off,
+      perpSpread: s.spread,
+      lifetimeMs: Math.max(400, Math.round(1800 * (1 + p.rangePct / 100))),
+    });
+  }
+  return p.shells.length;
+}
+
+/** Special shot copying a player's sub-weapon at its level (mines are laid behind like the player's) */
+function mirrorSpecial(engine: GameEngine, tank: TankEntity, weapon: WeaponType, level: number): void {
+  const dir = tank.dir;
+  switch (weapon) {
+    case WeaponType.Rapid:
+      for (const spread of level >= 3 ? [-3, 0, 3] : level >= 2 ? [-2, 2] : [0]) {
+        bossShell(engine, tank, WeaponType.Rapid, dir, { perpSpread: spread, speed: 10000 });
+      }
+      break;
+    case WeaponType.Armor:
+      bossShell(engine, tank, WeaponType.Armor, dir, { life: 6 + level * 2 });
+      break;
+    case WeaponType.Mine: {
+      const prev = tank.powerLvl;
+      tank.powerLvl = Math.min(2, level);
+      tank.fireCooldownMs = 0;
+      engine.tryFireWeapon(tank, WeaponType.Mine);
+      tank.powerLvl = prev;
+      return;
+    }
+    default:
+      bossShell(engine, tank, weapon === WeaponType.Fire ? WeaponType.Fire : WeaponType.Explose, dir, { powerLvl: Math.min(3, level) });
+  }
+  engine.playSfx(weapon === WeaponType.Rapid ? 'S_Rapid' : weapon === WeaponType.Armor ? 'S_Armor' : weapon === WeaponType.Fire ? 'S_Fire' : 'S_Explose');
+}
+
+export const MIRROR_ACE: BossBehavior = {
+  spec: {
+    id: 'mirror_ace',
+    acts: [3],
+    name: { en: 'MIRROR ACE', zh: '镜像王牌' },
+    subtitle: { en: 'Act III Adaptive Duelist', zh: '终局战区 · 自适应决斗者' },
+    tip: {
+      en: 'It copies your guns and splits into decoys: only the bracketed tank is real, and it fires faster below 1/3 HP.',
+      zh: '它会复制你的武器并分出诱饵：只有带锁定框的才是本体，生命低于 1/3 时射速加快。',
+    },
+    baseHp: 150,
+    accentColor: '#e879f9',
+  },
+  arena: { anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS, ...MIRROR_DECOY_ANCHORS] },
+  rewardRelic: 'sig_mirror_lens',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, MIRROR_ARCH, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Rapid);
+    main.auxItem = AuxItem.None;
+    createBossMeta(run, main, this.spec.id, { skillCdMs: 2600, vars: { volleyMs: 1200, copyWeapon: WeaponType.Rapid, copyPlayer: 1 } });
+  },
+  control({ engine, run }, bm, tank) {
+    const v = bossVars(bm);
+    const hpRatio = tank.armor / Math.max(1, bm.maxHp);
+    const late = run.protocol >= 10 ? 0.1 : 0;
+    if (hpRatio <= 0.7 + late && bm.phase < 2) {
+      // Phase 2: two low-HP decoys in the same hull join the fight
+      bm.phase = 2;
+      bossFloat(engine, tank, 'PHASE 2: DECOYS!', '二阶段：镜像分身!');
+      for (const [px, py] of MIRROR_DECOY_ANCHORS) {
+        const decoy = createEnemyTank(MIRROR_ARCH, (px + 1) * 16, (py + 1) * 16, DIFFICULTIES[engine.difficulty], engine.rng);
+        decoy.armor = decoy.maxArmor = MIRROR_DECOY_HP;
+        decoy.isRed = tank.isRed;
+        decoy.specialAmmo = 0;
+        decoy.auxItem = AuxItem.None;
+        decoy.spawnAnimMs = 400;
+        engine.tanks.push(decoy);
+      }
+      engine.playSfx('SignIn');
+    }
+    if (hpRatio <= 0.35 + late && bm.phase < 3) {
+      bm.phase = 3;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 3: OVERDRIVE!', '三阶段：超频连射!');
+    }
+
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    const aligned = !!target && (Math.abs(target.x - tank.x) <= 12 || Math.abs(target.y - tank.y) <= 12);
+    // Duelist footwork: hold still briefly when lined up to take the shot
+    steerBoss(engine, bm, tank, target, aligned && v.volleyMs <= 120, 70);
+    if (!target) return;
+    const build = getPlayerBuild(run, target.playerNum === 2 ? 2 : 1);
+    v.copyWeapon = build.subWeapon;
+    v.copyPlayer = target.playerNum;
+
+    // Main cannon: copies the target's gun pattern (shell count / spread / range)
+    v.volleyMs -= 40;
+    if (v.volleyMs <= 0 && aligned) {
+      tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
+      mirrorMainVolley(engine, tank, build.mainGun, build.mainLevel);
+      v.volleyMs = Math.round((bm.phase >= 3 ? MIRROR_VOLLEY_FAST_MS : MIRROR_VOLLEY_MS) * (run.protocol >= 9 ? 0.85 : 1));
+    }
+
+    // Special: copies the target's sub-weapon at its level
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0) {
+      tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
+      mirrorSpecial(engine, tank, build.subWeapon, build.subLevel);
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round((bm.phase >= 3 ? 2000 : 3000) * bossCdFactor(run, bm));
+    }
+  },
+  renderOverlay(ctx, { engine }, bm, ox, oy) {
+    // Small tag naming the copied player so the mimicry reads at a glance
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!tank || !bm.vars) return;
+    label(ctx, `≡P${bm.vars.copyPlayer}`, tank.x + 16 + ox, tank.y - 22 + oy, '#f5d0fe', { size: 9, align: 'center', weight: 900 });
+  },
+};

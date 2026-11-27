@@ -2,7 +2,9 @@ import { AuxItem, DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
-import { BOSS_SPECS, ELITE_AFFIXES } from '../content/affixes';
+import { ELITE_AFFIXES } from '../content/affixes';
+import { getBossBehavior } from '../content/bosses';
+import { getActiveVault } from '../content/vaults';
 import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
 import type { RunState } from '../types';
 import {
@@ -203,7 +205,7 @@ export function renderRoguelikePlayfield(
       }
     }
 
-    const bossSpec = BOSS_SPECS[run.bosses[0].bossId];
+    const bossSpec = getBossBehavior(run.bosses[0].bossId).spec;
     for (const bm of run.bosses) {
       const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
       if (tank) {
@@ -229,8 +231,10 @@ export function renderRoguelikePlayfield(
           }
         }
       }
+      getBossBehavior(bm.bossId).renderOverlay?.(ctx, { engine, run }, bm, OX, OY, tick);
     }
   }
+  getActiveVault(run)?.renderOverlay?.(ctx, engine, run, OX, OY, tick);
 
   ctx.restore();
 }
