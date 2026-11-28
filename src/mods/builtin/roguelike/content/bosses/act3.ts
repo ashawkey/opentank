@@ -6,7 +6,7 @@ import { getPlayerBuild } from '../../state';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
 import { label } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
-import { bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, spawnBossTank, steerBoss } from './common';
+import { bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, markBossMines, spawnBossTank, steerBoss } from './common';
 import type { BossBehavior } from './types';
 
 /** Mirror Ace hull archetype (decoys share it, so they look the same) */
@@ -139,6 +139,8 @@ export const MIRROR_ACE: BossBehavior = {
     // Small tag naming the copied player so the mimicry reads at a glance
     const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
     if (!tank || !bm.vars) return;
+    // Mines copied from the player stealth-fade like vanilla enemy mines: keep them marked
+    markBossMines(ctx, engine, bm.tankId, ox, oy);
     label(ctx, `≡P${bm.vars.copyPlayer}`, tank.x + 16 + ox, tank.y - 22 + oy, '#f5d0fe', { size: 9, align: 'center', weight: 900 });
   },
 };

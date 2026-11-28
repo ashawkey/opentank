@@ -73,4 +73,37 @@ describe('Iron Protocol stage generation', () => {
     expect(run.recentMapTemplates!.length).toBeLessThanOrEqual(6);
     expect(families.size).toBeGreaterThanOrEqual(7);
   });
+
+  it('never seals off open ground or top-row spawn slots behind iron / crystal / water', () => {
+    const types: NodeType[] = ['skirmish', 'elite', 'blitz', 'vault', 'skirmish', 'boss'];
+    const hard = (l0: Int16Array, l1: Int16Array, x: number, y: number) => {
+      for (let dy = 0; dy <= 1; dy++) {
+        for (let dx = 0; dx <= 1; dx++) {
+          const i = (y + dy) * PLAY_COLS + x + dx;
+          if ((l0[i] >= 4 && l0[i] <= 7) || l1[i] >= 56) return true;
+        }
+      }
+      return false;
+    };
+    for (let seed = 1; seed <= 60; seed++) {
+      const run = createFreshRunState();
+      run.act = 1 + (seed % 3);
+      const rng = new DelphiRng(seed * 7919);
+      for (let floor = 0; floor < 12; floor++) {
+        const type = types[(floor + seed) % types.length];
+        const envTag = type === 'vault' ? ['central_vault', 'guarded_vault', 'scattered_caches'][seed % 3] : undefined;
+        const node: SectorNode = { id: `n${floor}`, act: run.act, floor, col: 2, type, nextIds: [], visited: false, envTag };
+        const stage = generateRoguelikeStageForNode(run, node, rng, seed % 6);
+        const seen = reachable(stage.layer0, stage.layer1);
+        const sealed: string[] = [];
+        for (let y = 0; y < PLAY_ROWS - 1; y++) {
+          for (let x = 0; x < W2; x++) {
+            if (x >= 17 && x <= 21 && y >= 26) continue; // Flag interior
+            if (!hard(stage.layer0, stage.layer1, x, y) && !seen[y * W2 + x]) sealed.push(`${x},${y}`);
+          }
+        }
+        expect(sealed, `seed ${seed} floor ${floor} ${type}`).toEqual([]);
+      }
+    }
+  });
 });

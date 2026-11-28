@@ -98,6 +98,27 @@ function reachable(c: MapCanvas): Uint8Array {
   return seen;
 }
 
+/**
+ * Top-row 2x2 positions the wave spawner can use (it picks any wall/water-free slot on the top row, not just
+ * the 3 gates). Every slot without a hard block is returned, since bricks there can be shot away later; all of
+ * them must be reachable or enemies can spawn in a sealed pocket and the stage can't be cleared.
+ */
+export function topSpawnSlots(c: MapCanvas): [number, number][] {
+  const out: [number, number][] = [];
+  for (let x = 0; x < PW; x++) if (hardCount(c, x, 0) === 0) out.push([x, 0]);
+  return out;
+}
+
+/**
+ * Every 2x2 position free of hard blocks. Used as repair anchors so no open pocket stays sealed off by
+ * iron / crystal / water (only an amphibious hull could enter it, yet enemies and cookies can end up there).
+ */
+export function openSlots(c: MapCanvas): [number, number][] {
+  const out: [number, number][] = [];
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) if (hardCount(c, x, y) === 0) out.push([x, y]);
+  return out;
+}
+
 export function isConnected(c: MapCanvas, anchors: readonly (readonly [number, number])[]): boolean {
   const seen = reachable(c);
   return anchors.every(([ax, ay]) => seen[ay * PW + ax] === 1);
@@ -118,8 +139,8 @@ function softenCell(c: MapCanvas, x: number, y: number): boolean {
  */
 export function repairConnectivity(c: MapCanvas, anchors: readonly (readonly [number, number])[]): number {
   let softened = 0;
+  let seen = reachable(c);
   for (const [ax, ay] of anchors) {
-    const seen = reachable(c);
     if (seen[ay * PW + ax]) continue;
 
     // Dijkstra from the anchor; any reachable position is a goal
@@ -167,6 +188,7 @@ export function repairConnectivity(c: MapCanvas, anchors: readonly (readonly [nu
       const y = (p - x) / PW;
       for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++) if (softenCell(c, x + dx, y + dy)) softened++;
     }
+    seen = reachable(c);
   }
   return softened;
 }

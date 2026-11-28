@@ -148,6 +148,18 @@ export function spawnFireSquare(engine: GameEngine, tx: number, ty: number, team
   for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) engine.spawnFire(tx + dx, ty + dy, team, ownerId, level);
 }
 
+/** Marks a boss's mines that stealth-faded out (alpha 0) with a small red cross so the field stays readable */
+export function markBossMines(ctx: CanvasRenderingContext2D, engine: GameEngine, ownerId: number, ox: number, oy: number, hidden = (_m: GameEngine['mines'][number]) => false): void {
+  for (const m of engine.mines) {
+    if (m.dead || m.team !== 0 || m.ownerId !== ownerId || m.alpha > 0 || hidden(m)) continue;
+    const sx = Math.round(m.x + 8 + ox);
+    const sy = Math.round(m.y + 8 + oy);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(sx - 2, sy, 5, 1);
+    ctx.fillRect(sx, sy - 2, 1, 5);
+  }
+}
+
 /** Turns open ground (no wall, no water / ice) at internal tile coords into ice */
 export function freezeGround(engine: GameEngine, tx: number, ty: number): boolean {
   if (tx < 1 || ty < 1 || tx > MAP_COLS - 2 || ty > MAP_ROWS - 2) return false;
@@ -230,8 +242,19 @@ export function bossShell(
   engine.spawnBullet({ weapon, dir, team: 0, ownerId: tank.id, x: tank.x + 8, y: tank.y + 8, ...extra });
 }
 
-/** Telegraphed blast at pixel coords (clamped to the playfield) */
-export function bossAirstrike(run: RunState, tank: TankEntity, x: number, y: number, radiusPx = 42, timerMs = 1100, level = 2): void {
+/**
+ * Default boss airstrike warning: a Lv1 hull from rest covers ~58 px (out of a 42 px zone) in the
+ * ~1150 ms left after a 250 ms reaction
+ */
+export const BOSS_AIRSTRIKE_WARN_MS = 1400;
+
+/**
+ * Telegraphed strike at pixel coords (clamped to the playfield). It lands as a direct-hit mortar
+ * (players whose hull center is within radius + 10 px), so it hits exactly what the red zone shows;
+ * an engine explosion reaches ~30 px past the drawn rim, and also chips walls and hurts the base.
+ * `level` >= 2 hits for 2.
+ */
+export function bossAirstrike(run: RunState, tank: TankEntity, x: number, y: number, radiusPx = 42, timerMs = BOSS_AIRSTRIKE_WARN_MS, level = 2): void {
   run.blasts.push({
     id: run.nextLocalId++,
     x: Math.max(48, Math.min(608, x)),
@@ -242,8 +265,36 @@ export function bossAirstrike(run: RunState, tank: TankEntity, x: number, y: num
     level,
     team: 0,
     ownerId: tank.id,
-    kind: 'airstrike',
+    kind: 'mortar',
+    damage: level >= 2 ? 2 : 1,
   });
+}
+
+/**
+ * Boss strike volley around a target: the first zone sits on the target and the others line up
+ * along one random axis, `spacing` px apart, so a perpendicular escape of radius + 10 px always
+ * clears every zone (random scatter could box a hull in from several sides).
+ */
+export function bossStrikeLine(
+  engine: GameEngine,
+  run: RunState,
+  tank: TankEntity,
+  target: TankEntity,
+  count: number,
+  radiusPx = 42,
+  timerMs = BOSS_AIRSTRIKE_WARN_MS,
+  level = 2
+): void {
+  const horiz = engine.rng.random(2) === 0;
+  const spacing = radiusPx * 2 - 16;
+  const cx = target.x + 16;
+  const cy = target.y + 16;
+  for (let k = 0; k < count; k++) {
+    // 0, +1, -1, +2, ... steps along the axis
+    const step = k === 0 ? 0 : (k & 1 ? 1 : -1) * ((k + 1) >> 1);
+    const off = step * spacing;
+    bossAirstrike(run, tank, horiz ? cx + off : cx, horiz ? cy : cy + off, radiusPx, timerMs, level);
+  }
 }
 
 /**

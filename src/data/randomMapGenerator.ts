@@ -13,7 +13,9 @@ import {
   lockReservedCells,
   openGateExits,
   placeBulwark,
+  openSlots,
   repairConnectivity,
+  topSpawnSlots,
 } from './mapgen/constraints';
 import { BASE_MODULES } from './mapgen/baseModules';
 import { OVERLAYS } from './mapgen/overlays';
@@ -437,15 +439,20 @@ function buildCanvas(biome: BiomeSpec, difficulty: number, opts: RandomStageOpti
     for (const id of overlays) OVERLAYS.find((o) => o.id === id)!.apply(canvas, ctx);
     openGateExits(canvas);
 
-    const repaired = repairConnectivity(canvas, anchors);
+    // The wave spawner uses any open top-row slot, so those must be reachable too (not just the 3 gates)
+    const withSpawns = () => [...anchors, ...topSpawnSlots(canvas)];
+    const repaired = repairConnectivity(canvas, withSpawns());
     if (repaired > (template.maxRepair ?? DEFAULT_MAX_REPAIR) && attempt < MAX_LAYOUT_ATTEMPTS) {
       if (attempt >= 2 && !opts.forceTemplate) template = selectTemplate(biome, difficulty, opts, rng);
       continue;
     }
 
-    if (!opts.noFlag) placeBulwark(canvas, difficulty, rng, anchors);
+    if (!opts.noFlag) placeBulwark(canvas, difficulty, rng, withSpawns());
     capIndestructible(canvas, rng, 26);
-    repairConnectivity(canvas, anchors);
+    repairConnectivity(canvas, withSpawns());
+    // Finally open any sealed pocket (decorative iron / crystal boxes, water-locked islands); softening can
+    // expose new open slots, so repeat until nothing changes
+    while (repairConnectivity(canvas, openSlots(canvas)) > 0);
     return { canvas, template, overlays, baseModule, attempts: attempt };
   }
 }

@@ -1,11 +1,11 @@
 import { AuxItem, Direction, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer, dirToward } from '../../systems/aiUtil';
 import {
-  bossAirstrike,
   bossCannon,
   bossCdFactor,
   bossFloat,
   bossShell,
+  bossStrikeLine,
   createBossMeta,
   enrageThreshold,
   placePylons,
@@ -83,6 +83,9 @@ export const INFERNO_JUGGERNAUT: BossBehavior = {
   },
 };
 
+/** Sniper laser warning (ms); enrage / Protocol speed up the cadence, not the warning */
+const TWIN_LASER_WARN_MS = 1150;
+
 export const TWIN_RAIL_STRIDERS: BossBehavior = {
   spec: {
     id: 'twin_rail_striders',
@@ -124,14 +127,14 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
       const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
       tank.dir = fireDir;
       if (bm.role === 'alpha') {
-        // Lock laser telegraph for 1.1s then fire hyper AP bolt
+        // Lock laser telegraph for a fixed 1.15s (never shortened: a hull needs ~0.9s to clear the line) then fire hyper AP bolt
         run.lasers.push({
           ownerId: tank.id,
           x: tank.x + 16,
           y: tank.y + 16,
           dir: fireDir,
-          timerMs: Math.round(1150 * cd),
-          maxTimerMs: Math.round(1150 * cd),
+          timerMs: TWIN_LASER_WARN_MS,
+          maxTimerMs: TWIN_LASER_WARN_MS,
         });
         bm.skillCdMs = Math.round(4200 * cd);
       } else {
@@ -188,10 +191,11 @@ export const OMEGA_CORE: BossBehavior = {
       bm.phase = 3;
       bm.enraged = true;
       bossFloat(engine, tank, 'PHASE 3: OVERLOAD!', '三阶段：终极过载!');
-      // Light perimeter fire ring! (hull-sized 2x2 blocks with 4-tile gaps)
+      // Perimeter fire ring: hull-sized 2x2 blocks with 4-tile gaps. Lv0 fire never spreads (heat
+      // diffusion needs Lv1+), so the gaps stay open and it can't swallow the spawn row.
       for (let tx = 2; tx <= 38; tx += 6) {
-        spawnFireBlock(engine, tx, 2, 0, tank.id, 3, 18000);
-        spawnFireBlock(engine, tx, 28, 0, tank.id, 3, 18000);
+        spawnFireBlock(engine, tx, 2, 0, tank.id, 0, 12000);
+        spawnFireBlock(engine, tx, 28, 0, tank.id, 0, 12000);
       }
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);
@@ -208,12 +212,8 @@ export const OMEGA_CORE: BossBehavior = {
         for (const spread of [-2, 0, 2]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 9500 });
         engine.playSfx('S_Rapid');
       } else if (cycle === 1) {
-        // Targeted airstrikes near the player
-        for (let k = 0; k < (bm.phase >= 3 ? 3 : 2); k++) {
-          const ox = (engine.rng.random(5) - 2) * 24;
-          const oy = (engine.rng.random(5) - 2) * 24;
-          bossAirstrike(run, tank, target.x + 16 + ox, target.y + 16 + oy);
-        }
+        // Targeted airstrikes in a line through the player (dodge sideways)
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 3 ? 3 : 2);
       } else {
         // 4-way AP nova
         for (let d = 0; d < 4; d++) bossShell(engine, tank, WeaponType.Armor, d as Direction, { life: 4, speed: 7500 });

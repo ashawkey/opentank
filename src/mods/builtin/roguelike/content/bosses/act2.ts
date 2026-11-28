@@ -1,14 +1,16 @@
-import { AuxItem, DIFFICULTIES, TILE_SIZE, WeaponType } from '../../../../../data/constants';
+import { AuxItem, DIFFICULTIES, MAP_COLS, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank } from '../../../../../engine/entities';
+import type { GameEngine } from '../../../../../engine/gameEngine';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
 import { chunkyRing, ring } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
-  bossAirstrike,
+  BOSS_AIRSTRIKE_WARN_MS,
   bossCannon,
   bossCdFactor,
   bossFloat,
   bossShell,
+  bossStrikeLine,
   blockAt,
   bossVars,
   createBossMeta,
@@ -138,10 +140,8 @@ export const HIVE_CARRIER: BossBehavior = {
         for (const spread of [-4, -2, 0, 2, 4]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 9000 });
         engine.playSfx('S_Rapid');
       } else {
-        // Drone bombing run: 2-3 telegraphed blasts around the target
-        for (let k = 0; k < (bm.phase >= 2 ? 3 : 2); k++) {
-          bossAirstrike(run, tank, target.x + 16 + (engine.rng.random(5) - 2) * 24, target.y + 16 + (engine.rng.random(5) - 2) * 24, 38, 1200, 1);
-        }
+        // Drone bombing run: 2-3 telegraphed blasts in a line through the target (dodge sideways)
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 2 ? 3 : 2, 38, BOSS_AIRSTRIKE_WARN_MS, 1);
       }
       bm.skillIndex++;
       bm.skillCdMs = Math.round(3000 * bossCdFactor(run, bm));
@@ -164,6 +164,30 @@ export const HIVE_CARRIER: BossBehavior = {
 // ---------------------------------------------------------------- Glacier Leviathan
 
 const FROST_RADIUS_TILES = 2;
+/** Leviathan ice thaws back to open ground this long after it formed (so the arena never ends up all ice) */
+export const GLACIER_THAW_MS = 12000;
+/** Frost bomb warning: longer than other strikes because a hull on ice accelerates 8x slower */
+const FROST_BOMB_WARN_MS = 1800;
+
+/** Freezes a tile for the Leviathan and schedules its thaw (`vars['ice' + tile index]` = ms left) */
+function glacierFreeze(engine: GameEngine, v: Record<string, number>, tx: number, ty: number): void {
+  if (freezeGround(engine, tx, ty)) v[`ice${ty * MAP_COLS + tx}`] = GLACIER_THAW_MS;
+}
+
+/** Counts down the thaw timers; ice the Leviathan made turns back into open ground */
+function thawGlacierIce(engine: GameEngine, v: Record<string, number>, dt: number): void {
+  for (const key of Object.keys(v)) {
+    if (!key.startsWith('ice')) continue;
+    v[key] -= dt;
+    if (v[key] > 0) continue;
+    delete v[key];
+    const idx = Number(key.slice(3));
+    const tx = idx % MAP_COLS;
+    const ty = (idx - tx) / MAP_COLS;
+    const t0 = engine.map.get0(tx, ty);
+    if (t0 >= 0 && t0 <= 3) engine.map.set0(tx, ty, -1);
+  }
+}
 
 export const GLACIER_LEVIATHAN: BossBehavior = {
   spec: {
@@ -172,8 +196,8 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
     name: { en: 'GLACIER LEVIATHAN', zh: '冰川利维坦' },
     subtitle: { en: 'Act II Amphibious Icebreaker', zh: '第二战区 · 两栖破冰舰' },
     tip: {
-      en: 'It swims through water and its frost turns the ground to ice: AntiSkid stops the sliding.',
-      zh: '它能穿越水域，冰霜会把地面冻成冰面：防滑核心可避免打滑。',
+      en: 'Its frost ices the ground for 12s and hulls crawl on ice: stay off it when frost bombs fall. AntiSkid stops the sliding.',
+      zh: '冰霜会把地面冻结 12 秒，冰面上难以加速：投下冰霜炸弹时别站在冰上。防滑核心可避免打滑。',
     },
     baseHp: 90,
     accentColor: '#67e8f9',
@@ -188,11 +212,13 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
   },
   tick({ engine, run }, bm, dt) {
     if (engine.state !== 'playing') return;
+    const v = bossVars(bm);
+    thawGlacierIce(engine, v, dt);
     // The center frost shard (its straight Rapid shell) glazes a 2-tile-wide (hull-wide) lane as it flies
     for (const b of engine.bullets) {
       if (b.dead || b.ownerId !== bm.tankId || b.weapon !== WeaponType.Rapid || b.perpSpread !== 0) continue;
       const [bx, by] = blockAt(b.x + 8, b.y + 8);
-      for (let oy = 0; oy <= 1; oy++) for (let ox = 0; ox <= 1; ox++) freezeGround(engine, bx + ox, by + oy);
+      for (let oy = 0; oy <= 1; oy++) for (let ox = 0; ox <= 1; ox++) glacierFreeze(engine, v, bx + ox, by + oy);
     }
     // Frost bombs freeze a disc of ground as they land (blasts tick after boss ticks this frame).
     // The disc is centered on a tile corner (even width) so it lines up with 2x2 hulls.
@@ -204,7 +230,7 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
           // Offsets of the tile centers from the corner, doubled to stay in integers
           const ex = 2 * dx - 1;
           const ey = 2 * dy - 1;
-          if (ex * ex + ey * ey <= 26) freezeGround(engine, bx + dx, by + dy);
+          if (ex * ex + ey * ey <= 26) glacierFreeze(engine, v, bx + dx, by + dy);
         }
       }
     }
@@ -223,7 +249,7 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
       const tx = Math.floor((tank.x + 16) / TILE_SIZE);
       const ty = Math.floor((tank.y + 16) / TILE_SIZE);
       if (tx !== v.trailTx || ty !== v.trailTy) {
-        for (let oy = -1; oy <= 0; oy++) for (let ox = -1; ox <= 0; ox++) freezeGround(engine, tx + ox, ty + oy);
+        for (let oy = -1; oy <= 0; oy++) for (let ox = -1; ox <= 0; ox++) glacierFreeze(engine, v, tx + ox, ty + oy);
         v.trailTx = tx;
         v.trailTy = ty;
       }
@@ -240,13 +266,8 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
         for (const spread of [-3, 0, 3]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 8000, lifetimeMs: 2200 });
         engine.playSfx('S_Rapid');
       } else {
-        // Frost bombs: one on the target, more around it when enraged
-        const n = bm.phase >= 2 ? 3 : 2;
-        for (let k = 0; k < n; k++) {
-          const ox = k === 0 ? 0 : (engine.rng.random(5) - 2) * 32;
-          const oy = k === 0 ? 0 : (engine.rng.random(5) - 2) * 32;
-          bossAirstrike(run, tank, target.x + 16 + ox, target.y + 16 + oy, 40, 1300, 1);
-        }
+        // Frost bombs in a line through the target, with extra warning since hulls crawl on ice
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 2 ? 3 : 2, 40, FROST_BOMB_WARN_MS, 1);
       }
       bm.skillIndex++;
       bm.skillCdMs = Math.round(2900 * bossCdFactor(run, bm));

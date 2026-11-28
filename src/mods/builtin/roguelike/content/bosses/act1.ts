@@ -4,7 +4,7 @@ import type { TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { chevron, chunkyRing, dither, hazardStripes, rect, ringPoint } from '../../render/pixelDraw';
+import { box, chevron, chunkyRing, dither, hazardStripes, rect, ringPoint } from '../../render/pixelDraw';
 import type { BossRuntimeMeta } from '../../types';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
@@ -15,6 +15,7 @@ import {
   canPlaceMineAt,
   createBossMeta,
   enrageThreshold,
+  markBossMines,
   placeMine,
   smashBricksAhead,
   spawnBossTank,
@@ -25,36 +26,95 @@ import type { BossBehavior } from './types';
 
 // ---------------------------------------------------------------- Minefield Queen
 
-/** Queen mines alive at once (new patterns stop at the cap) */
-const QUEEN_MINE_CAP = 16;
+/**
+ * Fairness rules of the Queen's minefield (verified by roguelikeBosses.test.ts):
+ * - no pattern ever closes around a hull: mines in a line sit 4 tiles apart, leaving a hull-wide lane,
+ *   and patterns aimed at a player only cover the side facing the Queen (the retreat side stays open);
+ * - nothing lands under or touching a player hull, nor on the base apron; every drop is telegraphed
+ *   (the preview shows exactly the tiles that will be mined), and mines fizzle out after 15s.
+ */
+/** Queen mines alive at once (patterns are truncated at the cap, and the preview shows the truncation) */
+export const QUEEN_MINE_CAP = 12;
+/** A Queen mine fizzles out (no blast) this long after landing, so the arena never clogs up */
+export const QUEEN_MINE_LIFE_MS = 15000;
 const QUEEN_TELEGRAPH_MS = 1200;
-const QUEEN_DETONATE_WARN_MS = 1000;
+const QUEEN_DETONATE_WARN_MS = 1500;
 const QUEEN_DETONATE_EVERY_MS = 9000;
-/** Integer 12-point ring of radius ~4 tiles (no trig, so every peer computes the same tiles) */
-const RING12: readonly (readonly [number, number])[] = [
-  [4, 0], [3, 2], [2, 3], [0, 4], [-2, 3], [-3, 2], [-4, 0], [-3, -2], [-2, -3], [0, -4], [2, -3], [3, -2],
-];
+/** Half-size (px) of the 4x4-tile square a chain-detonated (Lv0) mine damages, drawn during the warning */
+const QUEEN_DETONATE_HALF_PX = 32;
+/** No Queen mine lands within this Chebyshev distance (px, center to center) of the Flag */
+const QUEEN_FLAG_CLEAR_PX = 80;
+/** Skill rotation: arc, fence, arc, bastion */
+const QUEEN_ROTATION = [0, 1, 0, 2] as const;
+/** Arc offsets for a Queen straight above the target (radius ~4 tiles, spanning about +-60 deg) */
+// The tips sit 3 rows up so a hull on the target spot can still slide sideways under them
+const ARC_UP: readonly (readonly [number, number])[] = [[-4, -3], [-2, -4], [0, -4], [2, -4], [4, -3]];
 
-/** Mine pattern kinds: 0 ring around the target, 1 row through it, 2 column through it, 3 lattice around the queen */
-export function queenPatternTiles(kind: number, cx: number, cy: number): [number, number][] {
+/** Rotates an offset given for "Queen is above" (Direction.Up) toward `dir` */
+function rotateOffset(dx: number, dy: number, dir: Direction): [number, number] {
+  switch (dir) {
+    case Direction.Right:
+      return [-dy, dx];
+    case Direction.Down:
+      return [-dx, -dy];
+    case Direction.Left:
+      return [dy, -dx];
+    default:
+      return [dx, dy];
+  }
+}
+
+/**
+ * Mine pattern tiles. `dir` points from the target toward the Queen.
+ * 0 arc: 5 mines on the Queen-facing side of the target (open behind it);
+ * 1 fence: a dotted line 4 tiles toward the Queen, across the approach (hull-wide lanes every 4 tiles);
+ * 2 bastion: a 3x3 lattice around the Queen herself, 4 tiles apart (lanes in between).
+ */
+export function queenPatternTiles(kind: number, cx: number, cy: number, dir: Direction = Direction.Up): [number, number][] {
   const out: [number, number][] = [];
   if (kind === 0) {
-    for (const [dx, dy] of RING12) out.push([cx + dx, cy + dy]);
-  } else if (kind === 1 || kind === 2) {
-    for (let d = -10; d <= 10; d += 2) out.push(kind === 1 ? [cx + d, cy] : [cx, cy + d]);
+    for (const [dx, dy] of ARC_UP) {
+      const [rx, ry] = rotateOffset(dx, dy, dir);
+      out.push([cx + rx, cy + ry]);
+    }
+  } else if (kind === 1) {
+    for (let d = -12; d <= 12; d += 4) {
+      const [rx, ry] = rotateOffset(d, -4, dir);
+      out.push([cx + rx, cy + ry]);
+    }
   } else {
-    for (let dy = -3; dy <= 3; dy += 3) {
-      for (let dx = -3; dx <= 3; dx += 3) if (dx !== 0 || dy !== 0) out.push([cx + dx, cy + dy]);
+    for (let dy = -4; dy <= 4; dy += 4) {
+      for (let dx = -4; dx <= 4; dx += 4) if (dx !== 0 || dy !== 0) out.push([cx + dx, cy + dy]);
     }
   }
   return out;
 }
 
-/** Shared by the pattern preview and the drop so the telegraph shows exactly where mines will land */
-export const canPlaceQueenMine = canPlaceMineAt;
-
 function queenMines(engine: GameEngine, tankId: number) {
   return engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === tankId);
+}
+
+/** Tiles the pending pattern will actually mine (placeable, off the base apron, truncated at the cap): shared by preview and drop */
+function queenDropTiles(engine: GameEngine, bm: BossRuntimeMeta): [number, number][] {
+  const v = bm.vars;
+  if (!v || v.patKind < 0) return [];
+  let room = QUEEN_MINE_CAP - queenMines(engine, bm.tankId).length;
+  const out: [number, number][] = [];
+  const fx = engine.flag.x + 16;
+  const fy = engine.flag.y + 16;
+  for (const [tx, ty] of queenPatternTiles(v.patKind, v.patX, v.patY, v.patDir as Direction)) {
+    if (room <= 0) break;
+    // Engine blasts hurt the Flag whatever their team, so keep her mines off the base apron
+    if (Math.max(Math.abs(tx * TILE_SIZE + 16 - fx), Math.abs(ty * TILE_SIZE + 16 - fy)) < QUEEN_FLAG_CLEAR_PX) continue;
+    if (!canPlaceMineAt(engine, tx, ty) || out.some(([x, y]) => x === tx && y === ty)) continue;
+    // Never drop a mine right under a player hull (it would arm under them with no way out)
+    const mx = tx * TILE_SIZE + 16;
+    const my = ty * TILE_SIZE + 16;
+    if (engine.tanks.some((p) => p.isPlayer && !p.dead && Math.abs(p.x + 16 - mx) < 22 && Math.abs(p.y + 16 - my) < 22)) continue;
+    out.push([tx, ty]);
+    room--;
+  }
+  return out;
 }
 
 /** Tile under a tank's center corner (mine tile that would sit right under it) */
@@ -69,8 +129,8 @@ export const MINEFIELD_QUEEN: BossBehavior = {
     name: { en: 'MINEFIELD QUEEN', zh: '雷区女王' },
     subtitle: { en: 'Act I Sapper Matriarch', zh: '第一战区 · 布雷母舰' },
     tip: {
-      en: 'Leave the marked tiles before her mines arm; shoot mines to pop them, AntiSkid ignores them.',
-      zh: '在地雷布设前离开标记格；射击地雷可提前引爆，防滑核心可无视小型地雷。',
+      en: 'Her mines block the way toward her but always leave lanes; shoot a mine next to her to blast her with it.',
+      zh: '她的地雷会封堵前进方向但总留有通道；射爆她身边的地雷可以炸伤她。',
     },
     baseHp: 55,
     accentColor: '#f87171',
@@ -80,12 +140,22 @@ export const MINEFIELD_QUEEN: BossBehavior = {
   spawn({ engine, run }, hpMult) {
     const main = spawnBossTank(engine, 21, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Mine);
     main.auxItem = AuxItem.None;
-    createBossMeta(run, main, this.spec.id, { skillCdMs: 2400, vars: { patKind: -1, patX: 0, patY: 0, patMs: 0, detCdMs: 0, detMs: 0 } });
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2400,
+      vars: { patKind: -1, patX: 0, patY: 0, patDir: 0, patMs: 0, detCdMs: 0, detMs: 0 },
+    });
   },
   tick({ engine }, bm) {
-    // Player shells that touch one of her mines pop it early (a team-0 blast: only dangerous up close)
     const mines = queenMines(engine, bm.tankId);
     if (mines.length === 0) return;
+    // Old mines fizzle out quietly (animPhase counts ms since the mine landed)
+    for (const m of mines) {
+      if (m.animPhase < QUEEN_MINE_LIFE_MS) continue;
+      m.dead = true;
+      engine.spawnFx('_B_16', m.x + 8, m.y + 8);
+    }
+    // Player shells that touch one of her mines pop it: the blast belongs to the shooter, so it hurts
+    // the Queen and her escorts (and sets off her other mines nearby)
     for (const b of engine.bullets) {
       if (b.dead || b.team <= 0 || b.lifetimeMs <= 0) continue;
       for (const m of mines) {
@@ -93,7 +163,7 @@ export const MINEFIELD_QUEEN: BossBehavior = {
         if (b.x + 15 < m.x + 2 || b.x + 1 > m.x + 14 || b.y + 15 < m.y + 2 || b.y + 1 > m.y + 14) continue;
         m.dead = true;
         b.lifetimeMs = 0; // engine retires the shell this tick (releases its slot)
-        engine.spawnExplosion(m.x + 8, m.y + 8, 0, m.ownerId, m.level);
+        engine.spawnExplosion(m.x + 8, m.y + 8, b.team, b.ownerId, m.level);
         engine.playSfx('ExploseShort1');
         break;
       }
@@ -117,26 +187,20 @@ export const MINEFIELD_QUEEN: BossBehavior = {
     if (v.patKind >= 0) {
       v.patMs -= 40;
       if (v.patMs <= 0) {
-        let count = queenMines(engine, tank.id).length;
-        for (const [tx, ty] of queenPatternTiles(v.patKind, v.patX, v.patY)) {
-          if (count >= QUEEN_MINE_CAP) break;
-          if (!canPlaceQueenMine(engine, tx, ty)) continue;
-          placeMine(engine, run, tx, ty, 0, tank.id, 0);
-          count++;
-        }
+        for (const [tx, ty] of queenDropTiles(engine, bm)) placeMine(engine, run, tx, ty, 0, tank.id, 0);
         engine.playSfx('S_Mine');
         v.patKind = -1;
       }
     }
 
-    // Phase 2: periodically chain-detonate every mine she owns (1s warning)
+    // Phase 2: periodically chain-detonate every mine she owns (1.5s warning with the blast reach drawn)
     if (bm.phase >= 2) {
       if (v.detMs > 0) {
         v.detMs -= 40;
         if (v.detMs <= 0) {
           for (const m of queenMines(engine, tank.id)) {
             m.dead = true;
-            engine.spawnExplosion(m.x + 8, m.y + 8, 0, tank.id, 1);
+            engine.spawnExplosion(m.x + 8, m.y + 8, 0, tank.id, 0);
           }
           engine.playSfx('ExploseMine1');
           bm.skillCdMs = Math.min(bm.skillCdMs, 600);
@@ -155,11 +219,12 @@ export const MINEFIELD_QUEEN: BossBehavior = {
 
     bm.skillCdMs -= 40;
     if (bm.skillCdMs <= 0 && target && v.patKind < 0 && v.detMs <= 0) {
-      const kind = bm.skillIndex % 4;
-      const [cx, cy] = centerTile(kind === 3 ? tank : target);
+      const kind = QUEEN_ROTATION[bm.skillIndex % QUEEN_ROTATION.length];
+      const [cx, cy] = centerTile(kind === 2 ? tank : target);
       v.patKind = kind;
       v.patX = cx;
       v.patY = cy;
+      v.patDir = dirToward(target.x, target.y, tank.x, tank.y);
       v.patMs = QUEEN_TELEGRAPH_MS;
       bm.skillIndex++;
       bm.skillCdMs = Math.round(3400 * cd);
@@ -169,23 +234,23 @@ export const MINEFIELD_QUEEN: BossBehavior = {
     const v = bm.vars;
     if (!v) return;
     const blink = ((tick >> 2) & 1) === 1;
-    // Her stealthy mines stay faintly marked so the field remains readable
-    for (const m of queenMines(engine, bm.tankId)) {
-      const sx = m.x + 8 + ox;
-      const sy = m.y + 8 + oy;
-      if (v.detMs > 0) {
-        chunkyRing(ctx, sx, sy, 6 + ((tick >> 1) & 3), blink ? '#ffffff' : '#ff4040', { width: 1 });
-      } else if (m.alpha <= 0) {
-        rect(ctx, sx - 1, sy, 3, 1, '#7f1d1d');
-        rect(ctx, sx, sy - 1, 1, 3, '#7f1d1d');
+    if (v.detMs > 0) {
+      // Chain-blast warning: every mine shows the exact 4x4-tile square its coming blast covers
+      const hot = blink ? '#ffffff' : '#ff4040';
+      for (const m of queenMines(engine, bm.tankId)) {
+        const x0 = m.x + 8 - QUEEN_DETONATE_HALF_PX + ox;
+        const y0 = m.y + 8 - QUEEN_DETONATE_HALF_PX + oy;
+        dither(ctx, x0, y0, QUEEN_DETONATE_HALF_PX * 2, QUEEN_DETONATE_HALF_PX * 2, 'rgba(255,64,64,0.3)', tick >> 2);
+        box(ctx, x0, y0, QUEEN_DETONATE_HALF_PX * 2, QUEEN_DETONATE_HALF_PX * 2, hot);
       }
     }
+    // Her stealthy mines stay marked so the field remains readable (blinking in their last 2s)
+    markBossMines(ctx, engine, bm.tankId, ox, oy, (m) => m.animPhase > QUEEN_MINE_LIFE_MS - 2000 && blink);
     // Pattern preview: a chunky target ring + reticle on every tile that will receive a mine
     if (v.patKind >= 0) {
       const urgent = v.patMs < 450;
       const hot = urgent && blink ? '#ffffff' : '#f87171';
-      for (const [tx, ty] of queenPatternTiles(v.patKind, v.patX, v.patY)) {
-        if (!canPlaceQueenMine(engine, tx, ty)) continue;
+      for (const [tx, ty] of queenDropTiles(engine, bm)) {
         const sx = tx * TILE_SIZE + 16 + ox;
         const sy = ty * TILE_SIZE + 16 + oy;
         chunkyRing(ctx, sx, sy, 8, hot, { segments: 4, duty: 0.55, phase: (tick >> 2) / 4 });
@@ -365,7 +430,7 @@ export const SIEGE_CRUSHER: BossBehavior = {
         if (v.chain > 0 && target) {
           v.chain--;
           v.mode = CRUSH_TELEGRAPH;
-          v.modeMs = Math.round(CRUSH_TELEGRAPH_MS * 0.7);
+          v.modeMs = Math.round(CRUSH_TELEGRAPH_MS * 0.8);
           v.chargeDir = dirToward(tank.x, tank.y, target.x, target.y);
         } else {
           v.mode = CRUSH_ROAM;

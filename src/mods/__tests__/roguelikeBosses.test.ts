@@ -8,6 +8,8 @@ import { emptyInput } from '../../input/inputManager';
 import { ModHost } from '../modHost';
 import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
 import { BOSS_LIST, drawActBoss, getBossPool } from '../builtin/roguelike/content/bosses';
+import { QUEEN_MINE_CAP, QUEEN_MINE_LIFE_MS, queenPatternTiles } from '../builtin/roguelike/content/bosses/act1';
+import { bossStrikeLine } from '../builtin/roguelike/content/bosses/common';
 import { RELICS } from '../builtin/roguelike/content/relics';
 import { BOSS_SIGNATURE_RELICS } from '../builtin/roguelike/content/relics/bossSignature';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
@@ -280,6 +282,108 @@ describe('Iron Protocol Act Bosses', () => {
       fight(engine, 4);
       expect(bm.phase).toBe(2);
       expect(enemies()).toBe(n0 + 2);
+    }
+  });
+
+  it('boss fairness: queen patterns always leave an escape lane and never mine under a hull', () => {
+    const minedAt = (tiles: [number, number][], x: number, y: number) => tiles.some(([tx, ty]) => tx === x && ty === y);
+    for (const dir of [Direction.Up, Direction.Right, Direction.Down, Direction.Left]) {
+      for (const kind of [0, 1, 2]) {
+        const tiles = queenPatternTiles(kind, 20, 15, dir);
+        // Mines sit 2x2: no two mines of a pattern overlap or touch edge-on (a hull-wide gap stays between them)
+        for (let i = 0; i < tiles.length; i++) {
+          for (let j = i + 1; j < tiles.length; j++) {
+            const [ax, ay] = tiles[i];
+            const [bx, by] = tiles[j];
+            expect(Math.max(Math.abs(ax - bx), Math.abs(ay - by)), `kind ${kind} dir ${dir}`).toBeGreaterThanOrEqual(2);
+          }
+        }
+        if (kind === 2) continue;
+        // Aimed patterns stay on the Queen's side: driving straight away from her (4 hull-steps) touches no mine
+        const away = (dir + 2) % 4;
+        for (let s = 0; s <= 8; s++) {
+          const hx = 19 + [0, 1, 0, -1][away] * s;
+          const hy = 14 + [-1, 0, 1, 0][away] * s;
+          // A mine at (mx, my) covers mx..mx+1 / my..my+1; the hull covers hx..hx+1 / hy..hy+1
+          for (const [mx, my] of tiles) {
+            const overlap = mx <= hx + 1 && mx + 1 >= hx && my <= hy + 1 && my + 1 >= hy;
+            expect(overlap, `kind ${kind} dir ${dir} step ${s}`).toBe(false);
+          }
+        }
+        // ...and the target's own spot and its 4 neighbours are never mined
+        for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) expect(minedAt(tiles, 20 + dx, 15 + dy)).toBe(false);
+      }
+    }
+
+    // In a live fight: the mine cap holds, nothing lands under a player, and old mines fizzle out
+    const { engine, run } = startBoss(331, 'minefield_queen');
+    const bm = run.bosses[0];
+    let maxMines = 0;
+    for (let i = 0; i < 1500; i++) {
+      const before = new Set(engine.mines.map((m) => m.id));
+      fight(engine, 1);
+      const mine = engine.mines.filter((m) => !m.dead && m.ownerId === bm.tankId);
+      maxMines = Math.max(maxMines, mine.length);
+      for (const m of mine) {
+        if (before.has(m.id)) continue;
+        for (const p of engine.tanks.filter((t) => t.isPlayer && !t.dead)) {
+          expect(Math.abs(p.x + 16 - (m.x + 8)) >= 22 || Math.abs(p.y + 16 - (m.y + 8)) >= 22).toBe(true);
+        }
+      }
+      expect(mine.every((m) => m.animPhase <= QUEEN_MINE_LIFE_MS + FIXED_TICK_MS)).toBe(true);
+    }
+    expect(maxMines).toBeGreaterThan(0);
+    expect(maxMines).toBeLessThanOrEqual(QUEEN_MINE_CAP);
+  });
+
+  it('boss fairness: strike volleys line up, leviathan ice thaws, omega fire ring stays put', () => {
+    // Strike volleys line up along one axis around the target: a sideways step clears all of them
+    {
+      const { engine, run } = startBoss(332, 'omega_core');
+      const bm = run.bosses[0];
+      const boss = engine.tanks.find((t) => t.id === bm.tankId)!;
+      const p = engine.tanks.find((t) => t.isPlayer)!;
+      for (let s = 0; s < 20; s++) {
+        run.blasts = [];
+        bossStrikeLine(engine, run, boss, p, 3);
+        const xs = new Set(run.blasts.map((bl) => bl.x));
+        const ys = new Set(run.blasts.map((bl) => bl.y));
+        expect(xs.size === 1 || ys.size === 1).toBe(true);
+        expect(run.blasts.every((bl) => bl.kind === 'mortar' && bl.timerMs >= 1400)).toBe(true);
+      }
+      run.blasts = [];
+    }
+    // Leviathan ice thaws back to open ground
+    {
+      const { engine, run } = startBoss(333, 'glacier_leviathan');
+      const bm = run.bosses[0];
+      fight(engine, 500);
+      const iceKeys = Object.keys(bm.vars ?? {}).filter((k) => k.startsWith('ice'));
+      expect(iceKeys.length).toBeGreaterThan(0);
+      const idx = Number(iceKeys[0].slice(3));
+      const [tx, ty] = [idx % 42, Math.floor(idx / 42)];
+      bm.vars![iceKeys[0]] = 1;
+      fight(engine, 1);
+      expect(engine.map.get0(tx, ty)).toBe(-1);
+      expect(bm.vars![iceKeys[0]]).toBeUndefined();
+    }
+    // Omega phase 3 fire ring: Lv0 blocks that don't diffuse into the gaps / spawn row
+    {
+      const { engine, run } = startBoss(334, 'omega_core');
+      const bm = run.bosses[0];
+      const boss = engine.tanks.find((t) => t.id === bm.tankId)!;
+      for (const g of bm.generators!) {
+        g.alive = false;
+        engine.map.set1(g.tx, g.ty, -1, false);
+      }
+      fight(engine, 4);
+      boss.armor = Math.floor(bm.maxHp * 0.3);
+      for (let i = 0; i < 200 && bm.phase < 3; i++) fight(engine, 1);
+      expect(bm.phase).toBe(3);
+      const ringCount = engine.fires.filter((f) => !f.dead && f.ownerId === boss.id).length;
+      expect(ringCount).toBeGreaterThan(0);
+      fight(engine, 150);
+      expect(engine.fires.filter((f) => !f.dead && f.ownerId === boss.id && (f.tileY <= 4 || f.tileY >= 27)).length).toBeLessThanOrEqual(ringCount);
     }
   });
 
