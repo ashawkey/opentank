@@ -57,7 +57,7 @@ import {
   onEnemySpawn,
 } from './systems/foeSystem';
 import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, getWardenTaunter, interceptPlayerHullDamage } from './systems/playerPassives';
-import { foeSpeedPct, getFoe, onFrostShellHit } from './systems/specialWeapons';
+import { foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -271,6 +271,8 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
       if (!ctx.tank.isPlayer) {
         decorateEnemyShell(run, ctx.tank, ctx.bullet);
+        // Frost tanks' cannon shells look like frost shells (they chill on hit, see onEnemyHitsPlayer)
+        if (ctx.weapon === WeaponType.Normal && getFoe(run, ctx.tank.id)?.variant === 'frost') tagFrostShell(run, ctx.bullet.id, 1);
         return;
       }
       if (ctx.weapon === WeaponType.Normal) applyShotFlags(ctx.tank.id, ctx.bullet);
@@ -595,6 +597,14 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       renderRoguelikePlayfield(engine, ctx.ctx, run, api.getLang());
+    });
+
+    // 22a. Frost shells (player Frost sub-weapon, enemy Frost tanks) use RlBullet.png (render only)
+    api.on('resolveBulletSprite', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active || frostShellLevel(run, ctx.bullet.id) <= 0) return;
+      ctx.sheet = 'RlBullet';
+      ctx.index = ctx.bullet.dir * 2 + ((ctx.bullet.animFrame >> 2) & 1);
     });
 
     // 22b. Enemy variant sprites (RlTank.png) & cloaked elites (render only)

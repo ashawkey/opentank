@@ -458,6 +458,23 @@
         0,
         248
       ]
+    },
+    "RlBullet": {
+      "index": 104,
+      "file": "RlBullet.png",
+      "width": 128,
+      "height": 16,
+      "patternWidth": 16,
+      "patternHeight": 16,
+      "cols": 8,
+      "rows": 1,
+      "count": 8,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
     }
   },
   "audio": [

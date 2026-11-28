@@ -692,8 +692,14 @@ export class Renderer {
       const spec = WEAPONS[b.weapon];
       const sheet = this.assets.sheets.get(spec.spriteName);
       const count = sheet?.meta.count ?? 4;
-      const frame = getBulletSpriteFrame(b.dir, b.animFrame, count);
-      this.assets.drawSprite(ctx, spec.spriteName, frame, b.x + OX, b.y + OY);
+      let sheetName: string = spec.spriteName;
+      let frame = getBulletSpriteFrame(b.dir, b.animFrame, count);
+      if (engine.hooks.has('resolveBulletSprite')) {
+        const spriteCtx = engine.hooks.emit('resolveBulletSprite', { engine, bullet: b, sheet: sheetName, index: frame });
+        sheetName = spriteCtx.sheet;
+        frame = spriteCtx.index;
+      }
+      this.assets.drawSprite(ctx, sheetName, frame, b.x + OX, b.y + OY);
     }
 
     // 10. Layer 1 Grass & Burned Grass (8..15 drawn OVER tanks & bullets!)

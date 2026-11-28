@@ -79,6 +79,14 @@ export interface ResolveTankSpriteContext {
   alpha: number;
 }
 
+/** Render-only: which sprite sheet cell draws a shell (must not touch simulation state) */
+export interface ResolveBulletSpriteContext {
+  engine: GameEngine;
+  bullet: BulletEntity;
+  sheet: string;
+  index: number;
+}
+
 export interface BeforeEnemyAiControlContext {
   engine: GameEngine;
   tank: TankEntity;
@@ -293,6 +301,7 @@ export interface EngineHookMap {
   onLoadSave: SaveSlotHookContext;
   afterRenderPlayfield: RenderHookContext;
   resolveTankSprite: ResolveTankSpriteContext;
+  resolveBulletSprite: ResolveBulletSpriteContext;
   beforeRenderHud: BeforeRenderHudContext;
   afterRenderHud: RenderHookContext;
 }

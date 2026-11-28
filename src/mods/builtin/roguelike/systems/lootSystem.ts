@@ -1,4 +1,4 @@
-import { AuxItem, CookieType, WEAPONS, WeaponType } from '../../../../data/constants';
+import { AuxItem, CookieType, WeaponType } from '../../../../data/constants';
 import type { TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { DelphiRng } from '../../../../engine/rng';
@@ -10,6 +10,7 @@ import {
   SUB_WEAPONS,
   getMainGunDef,
   getSubWeaponLevelText,
+  subAmmoBase,
 } from '../content/weapons';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
@@ -808,7 +809,8 @@ export function handleRoguelikeCookiePickup(
       case CookieType.MaxCaissonArmor: {
         // Special vault crates (relic / cursed / weapon...) are tracked by cookie id
         if (cookie === CRATE_COOKIE && openVaultCrate(engine, run, tank)) break;
-        addAmmo(WEAPONS[build.subWeapon].ammoBase);
+        // Virtual subs (Mortar / Arc / Frost) are not in the vanilla WEAPONS table
+        addAmmo(subAmmoBase(build.subWeapon));
         const gained = giveGold(40);
         const healed = heal(TREASURE_HEAL);
         const en = healed > 0 ? `VAULT CACHE +${gained}G +${healed} HULL` : `VAULT CACHE +${gained}G`;

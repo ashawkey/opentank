@@ -13,6 +13,7 @@ import { BASE_RELICS } from '../builtin/roguelike/content/relics/base';
 import { EXPANSION_RELICS } from '../builtin/roguelike/content/relics/expansion';
 import { advanceToNextAct } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
+import { SUB_WEAPONS } from '../builtin/roguelike/content/weapons';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { CHASSIS_TANK_SPRITE_COL } from '../builtin/roguelike/render/visualRegistry';
 import {
@@ -21,6 +22,7 @@ import {
   getRunState,
   grantRelicToBuild,
   maxAmmoFor,
+  switchSubWeapon,
   syncBuildCapacities,
 } from '../builtin/roguelike/state';
 import {
@@ -731,6 +733,19 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     b.hull = 1;
     handleRoguelikeCookiePickup(engine, run, pTank, CookieType.ArmorUp);
     expect(pTank.armor).toBe(1);
+  });
+
+  it('hidden vault-cache cookies (yellow treasure) refill ammo for every sub-weapon, including Mortar / Arc / Frost', () => {
+    const { engine, run, b, pTank } = bootRoguelike(209);
+    for (const w of SUB_WEAPONS) {
+      switchSubWeapon(b, w);
+      for (const cookie of [CookieType.MaxSpeedPower, CookieType.MaxCaissonArmor]) {
+        pTank.specialAmmo = 0;
+        b.specialAmmo = 0;
+        expect(() => handleRoguelikeCookiePickup(engine, run, pTank, cookie), `sub ${w}`).not.toThrow();
+        expect(pTank.specialAmmo, `sub ${w}`).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('Scorch Marker: hits on burning enemies deal +1', () => {

@@ -10,6 +10,7 @@ import { WeaponType } from '../../../../data/constants';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
 import { HEAT_MAX, WARDEN_TAUNT_PX } from '../systems/playerPassives';
+import { ARC_FX_MS, PLAYER_CHILL_MS } from '../systems/specialWeapons';
 import type { RunState } from '../types';
 import {
   BOMB_PALETTE,
@@ -32,6 +33,7 @@ import {
   rect,
   reticle,
   ring,
+  ringPoint,
   thickBrackets,
 } from './pixelDraw';
 
@@ -192,19 +194,38 @@ export function renderRoguelikePlayfield(
   }
 
   // Arc lightning FX (player = cyan, enemy = red)
+  // Arc bolts: a jagged pixel lightning bolt (re-rolled every 2 ticks, render-only jitter) with a
+  // cyan glow, white core and a spark burst on every tank it hit; fades over its lifetime
   for (const fx of run.arcFx ?? []) {
-    const col = fx.team > 0 ? '#a5f3fc' : '#fca5a5';
+    const glow = fx.team > 0 ? '#22d3ee' : '#f87171';
+    const pale = fx.team > 0 ? '#cffafe' : '#fecaca';
+    const fresh = fx.ttlMs > ARC_FX_MS * 0.5;
     for (let i = 0; i + 3 < fx.pts.length; i += 2) {
       const ax = fx.pts[i] + OX;
       const ay = fx.pts[i + 1] + OY;
       const bx = fx.pts[i + 2] + OX;
       const by = fx.pts[i + 3] + OY;
-      const mx = Math.round((ax + bx) / 2 + (((tick + i) & 3) - 1.5) * 4);
-      const my = Math.round((ay + by) / 2 - (((tick + i) & 3) - 1.5) * 4);
-      line(ctx, ax, ay, mx, my, col, { size: 2 });
-      line(ctx, mx, my, bx, by, col, { size: 2 });
-      line(ctx, ax, ay, mx, my, '#ffffff');
-      line(ctx, mx, my, bx, by, '#ffffff');
+      const len = Math.hypot(bx - ax, by - ay);
+      const segs = Math.max(2, Math.round(len / 10));
+      // Perpendicular unit vector for the zig-zag
+      const nx = len > 0 ? -(by - ay) / len : 0;
+      const ny = len > 0 ? (bx - ax) / len : 0;
+      const pts: [number, number][] = [[ax, ay]];
+      for (let k = 1; k < segs; k++) {
+        const h = ((((tick >> 1) + i * 7 + k * 13) * 2654435761) >>> 0) % 9;
+        const off = (h - 4) * 1.5;
+        pts.push([ax + ((bx - ax) * k) / segs + nx * off, ay + ((by - ay) * k) / segs + ny * off]);
+      }
+      pts.push([bx, by]);
+      for (let k = 0; k + 1 < pts.length; k++) line(ctx, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], glow, { size: 3 });
+      for (let k = 0; k + 1 < pts.length; k++) line(ctx, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], fresh ? '#ffffff' : pale);
+      // Impact sparks on the struck tank
+      if (fresh) {
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2 + (tick & 3) * 0.4;
+          rect(ctx, bx + Math.cos(a) * 7 - 1, by + Math.sin(a) * 7 - 1, 2, 2, k & 1 ? glow : '#ffffff');
+        }
+      }
     }
   }
 
@@ -264,6 +285,16 @@ export function renderRoguelikePlayfield(
     if (buffered > 0) label(ctx, `-${buffered}`, cx + 14, cy - 24, blink ? '#ffffff' : '#f87171', { size: 9, weight: 900 });
     // Warden taunt radius
     if (b.chassisId === 'warden') ring(ctx, cx, cy, WARDEN_TAUNT_PX, 'rgba(96,165,250,0.3)', { dash: 2, gap: 6, phase: tick >> 2 });
+
+    // Chilled by an enemy Frost tank: frost crystals around the hull + a pale-blue countdown
+    if ((b.chillMs ?? 0) > 0) {
+      for (let k = 0; k < 4; k++) {
+        const [fx, fy] = ringPoint(cx, cy, 17, k / 4 + tick / 96);
+        rect(ctx, fx - 1, fy, 3, 1, '#e0f7ff');
+        rect(ctx, fx, fy - 1, 1, 3, '#e0f7ff');
+      }
+      gauge(ctx, cx - 12, gy - 4, 24, 2, (b.chillMs ?? 0) / PLAYER_CHILL_MS, '#7dd3fc', { frame: false, back: 'rgba(0,0,0,0.6)' });
+    }
 
     // Timed mine-slow countdown bar (cyan/amber bar below reload bar while slowed)
     if (pt.slowed && (b.mineSlowMs ?? 0) > 0) {

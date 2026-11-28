@@ -980,8 +980,8 @@ export function handleBulletKill(
 ): void {
   delete run.ricochetCounts[String(bullet.id)];
   delete run.ricochetCounts[`split:${bullet.id}`];
-  if (bullet.team <= 0) return;
   onFrostShellKill(engine, run, bullet);
+  if (bullet.team <= 0) return;
 
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
   if (!owner) return;

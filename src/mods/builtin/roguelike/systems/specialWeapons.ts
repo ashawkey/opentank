@@ -63,8 +63,11 @@ export function pushDanger(run: RunState, d: Omit<DangerTelegraph, 'id' | 'maxTi
   (run.dangers ??= []).push({ ...d, id: run.nextLocalId++, maxTimerMs: d.timerMs });
 }
 
+/** Arc bolt FX lifetime (render only) */
+export const ARC_FX_MS = 260;
+
 function pushArcFx(run: RunState, pts: number[], team: number): void {
-  (run.arcFx ??= []).push({ pts, ttlMs: 160, team });
+  (run.arcFx ??= []).push({ pts, ttlMs: ARC_FX_MS, team });
 }
 
 function enemiesOf(engine: GameEngine, team: number): TankEntity[] {

@@ -311,6 +311,20 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(ice.armor).toBe(27);
     expect(getFoe(run, ice.id)?.stunMs ?? 0).toBeGreaterThan(0);
     expect(pTank.activeSlots).toBe(0);
+
+    // Frost shells draw with their own sprite (RlBullet.png); ordinary shells keep the vanilla sheet
+    pTank.fireCooldownMs = 0;
+    pTank.specialAmmo = 10;
+    engine.tryFireWeapon(pTank, WeaponType.Explose);
+    const frostShell = engine.bullets.find((x) => x.ownerId === pTank.id && !x.dead)!;
+    const sprite = (bl: typeof frostShell) => engine.hooks.emit('resolveBulletSprite', { engine, bullet: bl, sheet: 'B_Repid', index: 0 }).sheet;
+    expect(sprite(frostShell)).toBe('RlBullet');
+    pTank.fireCooldownMs = 0;
+    b.magReloading = false;
+    b.magAmmo = undefined;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    const plain = engine.bullets.find((x) => x.ownerId === pTank.id && !x.dead && x.weapon === WeaponType.Normal)!;
+    expect(sprite(plain)).toBe('B_Repid');
   });
 
   it('kills during a Shockwave never chain into more tactical drops; pickup relics raise their drop rate', () => {
