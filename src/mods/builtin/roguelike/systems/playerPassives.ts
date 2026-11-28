@@ -1,11 +1,10 @@
 import { DIR_DX, DIR_DY, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
-import type { GameEngine, PlayerInputState } from '../../../../engine/gameEngine';
+import type { GameEngine } from '../../../../engine/gameEngine';
 import { TOP_OFF_IDLE_MS, reloadMsToCooldown } from '../content/weapons';
-import { computeEffectiveBuildStats } from '../core/statPipeline';
+import { SPIN_UP_MAX_PCT, SPIN_UP_PCT_PER_SHOT, computeEffectiveBuildStats } from '../core/statPipeline';
 import { getPlayerBuild, getRelicStacks, hasRelic } from '../state';
 import type { PlayerBuildState, RunState } from '../types';
-import { isOnWater } from './specialWeapons';
 import { pushStrike } from './strikes';
 
 /**
@@ -14,6 +13,7 @@ import { pushStrike } from './strikes';
  * Magazine: `magAmmo` rounds; each shot waits `fireIntervalMs`; the last round starts a `magReloadMs`
  * reload (the engine's fireCooldownMs carries both timers). After TOP_OFF_IDLE_MS without firing a
  * partial magazine tops off one round at a time. Tempest replaces the magazine with barrel heat.
+ * Chassis rules here: Vanguard spin-up, Bastion buffer armor, Tempest heat, Scavenger gilded hull, Warden taunt.
  */
 
 export const QUICK_TOP_OFF_IDLE_MS = 400;
@@ -22,30 +22,19 @@ export const HAIR_TRIGGER_JAM_PCT = 25;
 /** Reload Shockwave: enemy shells destroyed within this radius */
 const RELOAD_SHOCK_PX = 2 * TILE_SIZE + 16;
 
-/** Vanguard Momentum / Frenzy */
-export const MOMENTUM_MAX = 6;
-export const FRENZY_MS = 6000;
+/** Vanguard Combo Overclock: the spin-up resets after this long without firing (outside a reload) */
+export const SPIN_UP_RESET_MS = 1000;
 /** Bastion buffered damage delay */
 export const BUFFER_DELAY_MS = 3000;
-/** Falcon charge */
-export const CHARGE_MAX_MS = 1500;
-export const CHARGE_TAP_MS = 250;
 /** Tempest heat */
 export const HEAT_MAX = 100;
 const HEAT_DRAIN_PER_S = 45;
 const HEAT_DRAIN_DELAY_MS = 300;
 const HEAT_SPEEDUP = 0.45;
-/** Phantom Skiff dive (max time under, then a forced surface cooldown) */
-export const DIVE_MAX_MS = 3000;
-export const DIVE_COOLDOWN_MS = 2000;
-export const SURFACE_SHOTS = 3;
-/** Scavenger: Gold paid instead of a Hull hit */
-export const GILDED_HULL_COST = 20;
-/** Warden fortress bombardment */
-export const WARDEN_BOMBARD_MS = 2500;
-export const WARDEN_RANGE_PX = 9 * TILE_SIZE;
-export const WARDEN_GUARD_PX = 5 * TILE_SIZE;
-const WARDEN_STRIKE_DAMAGE = 2;
+/** Scavenger Gilded Hull: Gold paid instead of Hull, per use within one battle (array length = uses per battle) */
+export const GILDED_HULL_COSTS: readonly number[] = [40, 80];
+/** Warden Taunt: enemies within this range hunt the Warden instead of the base */
+export const WARDEN_TAUNT_PX = 7 * TILE_SIZE;
 /** Bombard Beacon (Boss relic, ex Sentry Turret) */
 export const BEACON_MS = 3000;
 const BEACON_RANGE_PX = 12 * TILE_SIZE;
@@ -76,28 +65,18 @@ export function resetBattlePassives(engine: GameEngine, run: RunState, b: Player
   b.magReloading = false;
   b.magIdleMs = 0;
   b.magTopOffMs = 0;
-  b.momentum = 0;
-  b.frenzyMs = 0;
+  b.spinUpShots = 0;
+  b.spinIdleMs = 0;
   b.pendingDamage = [];
-  b.chargeMs = 0;
-  b.chargeHeld = false;
-  b.chargeRelease = false;
   b.heat = 0;
   b.overheatMs = 0;
-  b.submerged = false;
-  b.diveMs = 0;
-  b.surfaceShots = 0;
   b.chillMs = 0;
-  b.bombardCdMs = WARDEN_BOMBARD_MS;
+  b.gildedUses = 0;
   b.turretCdMs = BEACON_MS;
-  b.outpostX = tank ? tank.x + 16 : undefined;
-  b.outpostY = tank ? tank.y + 16 : undefined;
 }
 
 /** Fire-stats hook for the player main cannon. Returns the engine cooldownDelta, or null to cancel the shot. */
 export function computeMainCannonShot(engine: GameEngine, run: RunState, b: PlayerBuildState, tank: TankEntity, ctx: { bulletLife: number }): number | null {
-  if (b.submerged) return null; // Phantom Skiff cannot fire while diving
-  if (b.chassisId === 'falcon' && !b.chargeRelease) return null; // Falcon fires on release only
   const stats = computeEffectiveBuildStats(run, b, engine, tank, WeaponType.Normal);
   let noIntercept = false;
   // The engine only fires once fireCooldownMs has drained, so a pending reload is complete by now
@@ -108,19 +87,10 @@ export function computeMainCannonShot(engine: GameEngine, run: RunState, b: Play
   if (b.chassisId === 'tempest' ? (b.overheatMs ?? 0) > 0 : b.magReloading || Math.min(stats.magSize, b.magAmmo ?? stats.magSize) <= 0) return null;
 
   // The shot is committed from here on
-  if ((b.surfaceShots ?? 0) > 0) {
-    b.surfaceShots = (b.surfaceShots ?? 0) - 1;
-    ctx.bulletLife += 1;
-  }
-
-  // Falcon charge shot: +1 / +2 / +3 damage; a full charge cannot be intercepted; a tap is weak
-  if (b.chassisId === 'falcon') {
-    const ms = b.chargeMs ?? 0;
-    b.chargeRelease = false;
-    b.chargeMs = 0;
-    if (ms < CHARGE_TAP_MS) ctx.bulletLife = Math.max(1, ctx.bulletLife - 1);
-    else ctx.bulletLife += ms >= CHARGE_MAX_MS ? 3 : ms >= 1000 ? 2 : 1;
-    if (ms >= CHARGE_MAX_MS) noIntercept = true;
+  // Vanguard Combo Overclock: this shot counts toward the spin-up of the next ones
+  if (b.chassisId === 'vanguard') {
+    b.spinUpShots = Math.min(Math.ceil(SPIN_UP_MAX_PCT / SPIN_UP_PCT_PER_SHOT), (b.spinUpShots ?? 0) + 1);
+    b.spinIdleMs = 0;
   }
 
   // Tempest: barrel heat instead of a magazine
@@ -148,12 +118,6 @@ export function computeMainCannonShot(engine: GameEngine, run: RunState, b: Play
 
   // Hot First Round: the first round of a full magazine
   if (ammo === size) ctx.bulletLife += getRelicStacks(b, 'first_round');
-
-  // Vanguard Frenzy: rounds are not consumed
-  if ((b.frenzyMs ?? 0) > 0) {
-    pendingShotFlags.set(tank.id, { noIntercept, guard: 0 });
-    return reloadMsToCooldown(stats.fireIntervalMs);
-  }
 
   ammo -= hasRelic(b, 'salvo_core') ? 2 : 1;
   if (ammo <= 0) {
@@ -225,7 +189,7 @@ export function applyShotFlags(tankId: number, bullet: BulletEntity): void {
 }
 
 /** Per-50Hz-tick player passives (called for every live player tank) */
-export function updatePlayerPassives(engine: GameEngine, run: RunState, pt: TankEntity, b: PlayerBuildState, dt: number, input: PlayerInputState | undefined): void {
+export function updatePlayerPassives(engine: GameEngine, run: RunState, pt: TankEntity, b: PlayerBuildState, dt: number): void {
   const playing = engine.state === 'playing';
   const stats = computeEffectiveBuildStats(run, b, engine, pt, WeaponType.Normal);
 
@@ -250,16 +214,10 @@ export function updatePlayerPassives(engine: GameEngine, run: RunState, pt: Tank
 
   if ((b.chillMs ?? 0) > 0) b.chillMs = Math.max(0, (b.chillMs ?? 0) - dt);
 
-  // Vanguard Frenzy
-  if ((b.frenzyMs ?? 0) > 0) {
-    b.frenzyMs = Math.max(0, (b.frenzyMs ?? 0) - dt);
-    if (b.frenzyMs === 0) {
-      // Forced reload when the Frenzy ends
-      b.magAmmo = 0;
-      b.magReloading = true;
-      pt.fireCooldownMs = Math.max(pt.fireCooldownMs, reloadMsToCooldown(stats.magReloadMs));
-      float(engine, pt, 'RELOAD', '换弹');
-    }
+  // Vanguard spin-up decays after a pause in firing (the reload itself does not count as a pause)
+  if (b.chassisId === 'vanguard' && (b.spinUpShots ?? 0) > 0 && !b.magReloading) {
+    b.spinIdleMs = (b.spinIdleMs ?? 0) + dt;
+    if (b.spinIdleMs >= SPIN_UP_RESET_MS) b.spinUpShots = 0;
   }
 
   // Bastion buffered damage
@@ -283,75 +241,6 @@ export function updatePlayerPassives(engine: GameEngine, run: RunState, pt: Tank
     }
   }
 
-  // Falcon charge: hold the cannon to charge, release to fire (fires when the cannon is ready)
-  if (b.chassisId === 'falcon' && input) {
-    const held = input.fireNormal && !input.fireSpecial;
-    if (held && !b.chargeRelease) b.chargeMs = Math.min(CHARGE_MAX_MS, (b.chargeMs ?? 0) + dt);
-    if (!held && b.chargeHeld) b.chargeRelease = true;
-    b.chargeHeld = held;
-    if (b.chargeRelease && pt.fireCooldownMs <= 0 && engine.holdPlayerMs <= 0 && playing) {
-      if (!engine.tryFireWeapon(pt, WeaponType.Normal)) {
-        if (b.magReloading || b.submerged) {
-          // keep the charge queued until the cannon is ready
-        } else {
-          b.chargeRelease = false;
-          b.chargeMs = 0;
-        }
-      }
-    }
-  }
-
-  // Phantom Skiff dive
-  if (b.chassisId === 'amphibian') {
-    const onWater = isOnWater(engine, pt);
-    const wasUnder = !!b.submerged;
-    if ((b.diveMs ?? 0) < 0) b.diveMs = Math.min(0, (b.diveMs ?? 0) + dt);
-    if (onWater && (b.diveMs ?? 0) >= 0) {
-      b.submerged = true;
-      b.diveMs = (b.diveMs ?? 0) + dt;
-      if (b.diveMs >= DIVE_MAX_MS) {
-        b.submerged = false;
-        b.diveMs = -DIVE_COOLDOWN_MS;
-      }
-    } else {
-      b.submerged = false;
-      if ((b.diveMs ?? 0) > 0) b.diveMs = 0;
-    }
-    if (wasUnder && !b.submerged) {
-      b.surfaceShots = SURFACE_SHOTS;
-      float(engine, pt, 'SURFACE!', '上浮!');
-    }
-  }
-
-  // Pyromancer Heat Wave: own flames melt enemy shells passing through them
-  if (b.chassisId === 'pyromancer' && playing) {
-    const own = new Set<number>();
-    for (const f of engine.fires) if (!f.dead && f.team === pt.team) own.add(f.tileY * 64 + f.tileX);
-    if (own.size > 0) {
-      for (const bl of engine.bullets) {
-        if (bl.dead || bl.team !== 0) continue;
-        const tx = Math.floor((bl.x + 8) / TILE_SIZE);
-        const ty = Math.floor((bl.y + 8) / TILE_SIZE);
-        if (own.has(ty * 64 + tx)) engine.killBullet(bl, true);
-      }
-    }
-  }
-
-  // Warden fortress bombardment (from the base, or the forward outpost on flagless nodes)
-  if (b.chassisId === 'warden' && playing && engine.holdPlayerMs <= 0) {
-    b.bombardCdMs = (b.bombardCdMs ?? WARDEN_BOMBARD_MS) - dt;
-    if (b.bombardCdMs <= 0) {
-      const origin = getWardenOrigin(engine, run, b);
-      const target = origin ? nearestEnemyTo(engine, origin.x, origin.y, WARDEN_RANGE_PX) : null;
-      if (origin && target) {
-        pushStrike(run, { x: target.x + 16, y: target.y + 16, radiusPx: 22, timerMs: STRIKE_WARN_MS, team: pt.team, ownerId: pt.id, damage: WARDEN_STRIKE_DAMAGE });
-        b.bombardCdMs = WARDEN_BOMBARD_MS;
-      } else {
-        b.bombardCdMs = 400;
-      }
-    }
-  }
-
   // Bombard Beacon (Boss relic): artillery on the nearest enemy every 3s
   if (hasRelic(b, 'auto_turret') && playing && engine.holdPlayerMs <= 0) {
     b.turretCdMs = (b.turretCdMs ?? BEACON_MS) - dt;
@@ -367,11 +256,20 @@ export function updatePlayerPassives(engine: GameEngine, run: RunState, pt: Tank
   }
 }
 
-/** Center of the Warden's fortress: the base, or its forward outpost when the node has no base */
-export function getWardenOrigin(engine: GameEngine, run: RunState, b: PlayerBuildState): { x: number; y: number } | null {
-  if (!run.battleNoFlag && engine.flag.alive) return { x: engine.flag.x + 16, y: engine.flag.y + 16 };
-  if (b.outpostX === undefined || b.outpostY === undefined) return null;
-  return { x: b.outpostX, y: b.outpostY };
+/** The live Warden player tank that taunts this enemy (within WARDEN_TAUNT_PX, nearest first), if any */
+export function getWardenTaunter(engine: GameEngine, run: RunState, enemy: TankEntity): TankEntity | null {
+  let best: TankEntity | null = null;
+  let bestD = WARDEN_TAUNT_PX;
+  for (const t of engine.tanks) {
+    if (!t.isPlayer || t.dead || t.spawnAnimMs > 0) continue;
+    if (getPlayerBuild(run, t.playerNum as 1 | 2).chassisId !== 'warden') continue;
+    const d = Math.hypot(t.x - enemy.x, t.y - enemy.y);
+    if (d <= bestD) {
+      bestD = d;
+      best = t;
+    }
+  }
+  return best;
 }
 
 function nearestEnemyTo(engine: GameEngine, x: number, y: number, range: number): TankEntity | null {
@@ -400,20 +298,10 @@ function applyBufferedDamage(engine: GameEngine, pt: TankEntity, amount: number)
   }
 }
 
-/** Kill by this player: Vanguard Momentum, Bastion buffer cancel */
+/** Kill by this player: Bastion buffer cancel */
 export function onPlayerKill(engine: GameEngine, run: RunState, b: PlayerBuildState): void {
+  void run;
   const pt = tankOf(engine, b);
-  if (b.chassisId === 'vanguard' && (b.frenzyMs ?? 0) <= 0) {
-    b.momentum = (b.momentum ?? 0) + 1;
-    if (b.momentum >= MOMENTUM_MAX) {
-      b.momentum = 0;
-      b.frenzyMs = FRENZY_MS;
-      if (pt) {
-        refillMagazine(engine, run, b, pt);
-        float(engine, pt, 'FRENZY!', '狂袭!');
-      }
-    }
-  }
   if (b.chassisId === 'bastion' && b.pendingDamage && b.pendingDamage.length > 0) {
     const p = b.pendingDamage.find((x) => x.amount > 0);
     if (p) {
@@ -428,13 +316,12 @@ export function onPlayerKill(engine: GameEngine, run: RunState, b: PlayerBuildSt
  * Returns true when the damage was fully handled (cancelled / deferred).
  */
 export function interceptPlayerHullDamage(engine: GameEngine, run: RunState, b: PlayerBuildState, pt: TankEntity, damage: number): { handled: boolean; damage: number } {
-  if (b.chassisId === 'warden') {
-    const origin = getWardenOrigin(engine, run, b);
-    if (origin && Math.hypot(pt.x + 16 - origin.x, pt.y + 16 - origin.y) <= WARDEN_GUARD_PX) damage = Math.min(1, damage);
-  }
-  if (b.chassisId === 'scavenger' && b.gold >= GILDED_HULL_COST) {
-    b.gold -= GILDED_HULL_COST;
-    float(engine, pt, `-${GILDED_HULL_COST}G`, `-${GILDED_HULL_COST}G`);
+  void run;
+  const gildedCost = gildedHullCost(b);
+  if (gildedCost !== null && b.gold >= gildedCost) {
+    b.gold -= gildedCost;
+    b.gildedUses = (b.gildedUses ?? 0) + 1;
+    float(engine, pt, `-${gildedCost}G`, `-${gildedCost}G`);
     return { handled: true, damage };
   }
   if (b.chassisId === 'bastion') {
@@ -452,9 +339,10 @@ export function settleBufferedDamage(b: PlayerBuildState): void {
   if (total > 0) b.hull = Math.max(1, b.hull - total);
 }
 
-/** Falcon aim line length for the HUD (render helper) */
-export function chargeFraction(b: PlayerBuildState): number {
-  return Math.min(1, (b.chargeMs ?? 0) / CHARGE_MAX_MS);
+/** Scavenger Gilded Hull: Gold price of the next bought-off hit this battle, or null (not Scavenger / no uses left) */
+export function gildedHullCost(b: PlayerBuildState): number | null {
+  if (b.chassisId !== 'scavenger') return null;
+  return GILDED_HULL_COSTS[b.gildedUses ?? 0] ?? null;
 }
 
 export function buildForTank(run: RunState, t: TankEntity): PlayerBuildState {

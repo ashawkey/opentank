@@ -4,6 +4,7 @@ import type { GameEngine } from '../../../../engine/gameEngine';
 import { blockAt, canPlaceMineAt, placeMine, smashBricksAhead, spawnFireSquare } from '../content/bosses/common';
 import { getPlayerBuild, hasRelic } from '../state';
 import type { RunState } from '../types';
+import { frostShellLevel, tagFrostShell } from './specialWeapons';
 
 /** Queen's Crown: mine ring cadence (50Hz ticks) and offsets (tiles from the hull's center corner) */
 export const QUEEN_CROWN_TICKS = 300;
@@ -39,15 +40,18 @@ export function handleSignatureBulletSpawn(engine: GameEngine, run: RunState, ta
   if (!tank.isPlayer) return;
   const b = getPlayerBuild(run, tank.playerNum as 1 | 2);
   const copy = { team: bullet.team, ownerId: bullet.ownerId, powerLvl: bullet.powerLvl, life: bullet.life, speed: bullet.speed, accel: bullet.accel, maxSpeed: bullet.maxSpeed, lifetimeMs: bullet.lifetimeMs };
-  if (weapon !== WeaponType.Normal && hasRelic(b, 'sig_twin_coil')) {
-    engine.spawnBullet({
+  // Virtual subs: Mortar / Arc consume their carrier shell (nothing to twin); Frost twins its relabelled shell
+  if (weapon !== WeaponType.Normal && hasRelic(b, 'sig_twin_coil') && !bullet.dead) {
+    const twin = engine.spawnBullet({
       ...copy,
-      weapon,
+      weapon: bullet.weapon,
       dir: bullet.dir,
       x: bullet.x + DIR_DY[bullet.dir] * TWIN_COIL_OFFSET_PX,
       y: bullet.y + DIR_DX[bullet.dir] * TWIN_COIL_OFFSET_PX,
       perpSpread: bullet.perpSpread,
     });
+    const frost = frostShellLevel(run, bullet.id);
+    if (frost > 0) tagFrostShell(run, twin.id, frost);
   }
   if (weapon === WeaponType.Normal && hasRelic(b, 'sig_mirror_lens')) {
     const back = ((tank.dir + 2) & 3) as Direction;

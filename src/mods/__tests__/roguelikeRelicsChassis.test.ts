@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { AuxItem, CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
 import { createEnemyTank, TankEntity } from '../../engine/entities';
 import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
 import { GameEngine } from '../../engine/gameEngine';
@@ -7,7 +7,7 @@ import { DelphiRng } from '../../engine/rng';
 import { emptyInput } from '../../input/inputManager';
 import { ModHost } from '../modHost';
 import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
-import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
+import { CHASSIS_LIST, getChassisDef } from '../builtin/roguelike/content/chassis';
 import { RELICS, getRelicDef } from '../builtin/roguelike/content/relics';
 import { BASE_RELICS } from '../builtin/roguelike/content/relics/base';
 import { EXPANSION_RELICS } from '../builtin/roguelike/content/relics/expansion';
@@ -247,25 +247,32 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(createFreshRunState('warden', 4).flagMaxHp).toBe(3);
   });
 
-  it('Falcon: hold to charge, release to fire; a full charge hits harder and cannot be intercepted', () => {
+  it('Falcon: Long Shot damage grows with distance (2 tiles +1, 4 tiles +2, 8 tiles +3)', () => {
     const { engine, b, pTank, spawnEnemy } = bootRoguelike(101);
-    spawnEnemy(600, 40); // keeps the battle running
+    spawnEnemy(600, 40, 99); // keeps the battle running
     engine.holdEnemyMs = 1e9;
     b.chassisId = 'falcon';
-    b.magAmmo = undefined;
+    // Fires from the hull: the shell is alive next to the target when the hit lands
+    const hitAt = (tiles: number) => {
+      const e = spawnEnemy(pTank.x, pTank.y - tiles * 16, 20);
+      engine.bullets = [];
+      engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Up, team: 1, ownerId: pTank.id, x: e.x + 8, y: e.y + 8, speed: 1 });
+      engine.damageTank(e, 1, 1, pTank.id);
+      const dealt = 20 - e.armor;
+      e.dead = true;
+      engine.tanks = engine.tanks.filter((t) => !t.dead);
+      return dealt;
+    };
+    expect(hitAt(1)).toBe(1);
+    expect(hitAt(2)).toBe(2);
+    expect(hitAt(5)).toBe(3);
+    expect(hitAt(9)).toBe(4);
+    // The main cannon fires normally (no hold-to-charge)
     pTank.dir = Direction.Up;
-    const hold = { ...emptyInput(), fireNormal: true };
-    // Holding never fires
-    for (let i = 0; i < 80; i++) engine.stepFixedTick(FIXED_TICK_MS, hold, emptyInput());
-    expect(engine.bullets.some((x) => x.ownerId === pTank.id)).toBe(false);
-    // Release: one fully charged shell (+3 damage, unblockable)
-    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    const shell = engine.bullets.find((x) => x.ownerId === pTank.id)!;
-    expect(shell).toBeDefined();
-    expect(shell.noIntercept).toBe(true);
-    expect(shell.life).toBe(4); // base 1 + full charge 3
-    // Spotter Scope / Static Sniper are never offered to the Falcon
-    expect(getEligibleRelics(b, ['common', 'rare']).some((r) => r.id === 'spotter_scope' || r.id === 'static_sniper')).toBe(false);
+    pTank.fireCooldownMs = 0;
+    expect(engine.tryFireWeapon(pTank, WeaponType.Normal)).toBe(true);
+    // Spotter Scope is never offered to the Falcon
+    expect(getEligibleRelics(b, ['common', 'rare']).some((r) => r.id === 'spotter_scope')).toBe(false);
   });
 
   it('Tempest: no magazine; heat speeds up fire, full heat locks the cannon, heat drains when idle', () => {
@@ -290,57 +297,55 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     void run;
   });
 
-  it('Scavenger: Gilded Hull pays 20 Gold instead of Hull, and one extra Black Market relic slot', () => {
+  it('Scavenger: Gilded Hull buys off 2 hits per battle (40G, then 80G), and one extra Black Market relic slot', () => {
     const { engine, run, b, pTank } = bootRoguelike(110);
     b.chassisId = 'scavenger';
-    b.gold = 45;
-    pTank.invulnMs = 0;
+    resetBattlePassives(engine, run, b, pTank);
+    b.gold = 150;
     const hull = pTank.armor;
-    engine.damageTank(pTank, 1, 0, 0);
+    const hit = () => {
+      pTank.invulnMs = 0;
+      engine.damageTank(pTank, 1, 0, 0);
+    };
+    hit();
     expect(pTank.armor).toBe(hull);
-    expect(b.gold).toBe(25);
-    pTank.invulnMs = 0;
-    engine.damageTank(pTank, 1, 0, 0);
-    expect(b.gold).toBe(5);
-    pTank.invulnMs = 0;
-    engine.damageTank(pTank, 1, 0, 0);
+    expect(b.gold).toBe(110);
+    hit();
+    expect(pTank.armor).toBe(hull);
+    expect(b.gold).toBe(30);
+    // Out of uses this battle: Hull takes it even with Gold left
+    b.gold = 500;
+    hit();
     expect(pTank.armor).toBe(hull - 1);
-    void run;
+    expect(b.gold).toBe(500);
+    // A new battle refreshes the uses; can't afford the price -> Hull takes it
+    resetBattlePassives(engine, run, b, pTank);
+    b.gold = 39;
+    hit();
+    expect(pTank.armor).toBe(hull - 2);
+    expect(b.gold).toBe(39);
     const relicSlots = (r: RunState) => generateShopStock(r, new DelphiRng(5)).filter((i) => i.kind === 'relic').length;
     expect(relicSlots(createFreshRunState('scavenger', 0))).toBe(4);
     expect(relicSlots(createFreshRunState('vanguard', 0))).toBe(3);
   });
 
-  it('Warden: the base calls telegraphed strikes that ignore its own walls, and caps hits near it; Bulwark freezes', () => {
+  it('Warden: Taunt pulls enemies within 7 tiles onto the Warden instead of the base; Bulwark freezes', () => {
     const { engine, run, b, pTank, spawnEnemy } = bootRoguelike(103);
-    engine.flag.invulnMs = 1e9; // stray player shells must not count as strikes on the base
     b.chassisId = 'warden';
     resetBattlePassives(engine, run, b, pTank);
-    const fx = engine.flag.x + 16;
-    const fy = engine.flag.y + 16;
-    // Destructible walls only (tiles 56..63 animate on their own)
-    const walls = () => Array.from(engine.map.layer1).map((t) => (t >= 24 && t < 56 ? t : -1));
-    const wallsBefore = walls();
-    const e = spawnEnemy(engine.flag.x, engine.flag.y - 5 * 16, 10);
-    for (let i = 0; i < 200; i++) {
-      // Pinned and unable to shoot, so only strikes can touch anything
-      e.x = engine.flag.x;
-      e.y = engine.flag.y - 5 * 16;
-      e.fireCooldownMs = 1e6;
-      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    }
-    expect(e.armor).toBeLessThan(10);
-    // Strikes land from above: walls around the base are untouched (no engine explosion is spawned)
-    expect(walls()).toEqual(wallsBefore);
-    expect(engine.explosions.length).toBe(0);
-    expect(run.flagHp).toBe(run.flagMaxHp);
-    // Near the base, a 2-damage hit only costs 1 Hull
-    pTank.x = fx - 16;
-    pTank.y = fy - 16 - 3 * 16;
-    pTank.invulnMs = 0;
-    const hull = pTank.armor;
-    engine.damageTank(pTank, 2, 0, e.id);
-    expect(pTank.armor).toBe(hull - 1);
+    const near = spawnEnemy(pTank.x + 5 * 16, pTank.y, 10);
+    const far = spawnEnemy(pTank.x + 15 * 16, pTank.y, 10);
+    const taunted = (e: TankEntity) => engine.hooks.emit('beforeEnemyAiControl', { engine, tank: e, cancel: false }).cancel;
+    expect(taunted(near)).toBe(true);
+    expect(taunted(far)).toBe(false);
+    // Turns toward the Warden once lined up (same row, Warden to the left)
+    near.aiMoveDir = Direction.Up;
+    taunted(near);
+    expect(near.aiMoveDir).toBe(Direction.Left);
+    // Other chassis do not taunt
+    b.chassisId = 'vanguard';
+    expect(taunted(near)).toBe(false);
+    b.chassisId = 'warden';
 
     grantRelicToBuild(b, 'bulwark_generator', true, run);
     engine.holdEnemyMs = 0;
@@ -348,25 +353,29 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(engine.holdEnemyMs).toBeGreaterThanOrEqual(2000);
   });
 
-  it('Vanguard Frenzy, Bastion buffer, Pyromancer heat wave, Phantom Skiff dive', () => {
+  it('Vanguard spin-up, Bastion buffer, Pyromancer fireproof, Phantom Skiff amphibious', () => {
     const { engine, run, b, pTank, spawnEnemy, kill } = bootRoguelike(111);
     spawnEnemy(600, 40, 99); // keeps the battle running
     engine.holdEnemyMs = 1e9;
-    // Vanguard: 6 kills -> 6s Frenzy, magazine never runs out
+    // Vanguard: consecutive shots shorten the fire interval (capped at -30%); a 1s pause resets it
     b.chassisId = 'vanguard';
     resetBattlePassives(engine, run, b, pTank);
-    for (let i = 0; i < 6; i++) kill(spawnEnemy(160 + i * 8, 100));
-    expect(b.frenzyMs).toBeGreaterThan(5000);
-    const mag = b.magAmmo;
-    for (let i = 0; i < 6; i++) {
+    const interval = () => computeEffectiveBuildStats(run, b, engine, pTank, WeaponType.Normal).fireIntervalMs;
+    const base = interval();
+    pTank.fireCooldownMs = 0;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    expect(interval()).toBeLessThan(base);
+    for (let i = 0; i < 8; i++) {
       pTank.fireCooldownMs = 0;
+      b.magAmmo = 8;
       engine.tryFireWeapon(pTank, WeaponType.Normal);
     }
-    expect(b.magAmmo).toBe(mag);
+    expect(interval()).toBe(Math.round(base * 0.7));
+    for (let i = 0; i < 55; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(interval()).toBe(base);
 
     // Bastion: hull damage is buffered for 3s; a kill in that window cancels 1
     b.chassisId = 'bastion';
-    b.frenzyMs = 0;
     resetBattlePassives(engine, run, b, pTank);
     pTank.invulnMs = 0;
     const hull = pTank.armor;
@@ -379,28 +388,20 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     }
     expect(pTank.armor).toBe(hull - 1);
 
-    // Pyromancer: own flames melt enemy shells passing through
-    b.chassisId = 'pyromancer';
-    const [tx, ty] = tankTile(pTank);
-    pushFire(engine, tx + 4, ty);
-    const enemyShell = engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Left, team: 0, ownerId: 999, x: (tx + 4) * 16 - 8, y: ty * 16 - 8, speed: 1 });
-    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(enemyShell.dead).toBe(true);
-    engine.fires = [];
+    // Pyromancer: fireproof only (fire immunity is covered in roguelike.test.ts); no shell-melting rule
+    expect(JSON.stringify(getChassisDef('pyromancer').passiveDesc)).not.toMatch(/shell/i);
 
-    // Phantom Skiff: submerged on water (no cannon); surfacing empowers the next 3 shots
+    // Phantom Skiff: amphibious tracks only (starts with the AmphiTank core), fires normally on water
+    const skiff = createFreshRunState('amphibian', 0).players['1'];
+    expect(skiff.auxCores).toContain(AuxItem.AmphiTank);
     b.chassisId = 'amphibian';
-    resetBattlePassives(engine, run, b, pTank);
     const [px, py] = tankTile(pTank);
     for (let y = py - 1; y <= py + 1; y++) for (let x = px - 1; x <= px + 1; x++) engine.map.set0(x, y, 4);
     engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(b.submerged).toBe(true);
     pTank.fireCooldownMs = 0;
-    expect(engine.tryFireWeapon(pTank, WeaponType.Normal)).toBe(false);
-    for (let y = py - 1; y <= py + 1; y++) for (let x = px - 1; x <= px + 1; x++) engine.map.set0(x, y, -1);
-    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(b.submerged).toBe(false);
-    expect(b.surfaceShots).toBe(3);
+    b.magReloading = false;
+    b.magAmmo = 8;
+    expect(engine.tryFireWeapon(pTank, WeaponType.Normal)).toBe(true);
   });
 
   // ------------------------------------------------------------------ situational relics

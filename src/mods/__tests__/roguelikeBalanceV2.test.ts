@@ -239,24 +239,46 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(elite.armor).toBe(hp - 4);
   });
 
-  it('virtual sub-weapons: Mortar lobs a telegraphed strike over walls, Arc chains, Frost chills then freezes', () => {
+  it('virtual sub-weapons: Mortar auto-locks guided strikes, Arc chains, Frost chills then freezes; none leak bullet slots', () => {
     const { engine, run, b, pTank, spawnEnemy } = boot(304);
     expect(SUB_WEAPONS).toHaveLength(8);
     for (const w of [SUB_MORTAR, SUB_ARC, SUB_FROST]) expect(RL_GLYPH[['', '', '', '', '', '', 'sub_mortar', 'sub_arc', 'sub_frost'][w]]).toBeTypeOf('number');
     pTank.dir = Direction.Up;
 
-    // Mortar: strike lands ~7 tiles ahead after a delay, hurting the enemy there
+    // Mortar: locks the nearest enemy in ANY direction (here: behind), the guided shell follows it and lands
     switchSubWeapon(b, SUB_MORTAR);
     pTank.specialWeapon = WeaponType.Explose;
     pTank.specialAmmo = 10;
-    const target = spawnEnemy(pTank.x, pTank.y - 7 * 16, 10);
+    const target = spawnEnemy(pTank.x, pTank.y + 6 * 16, 10);
     pTank.fireCooldownMs = 0;
     expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
     expect(engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead)).toBe(false);
-    expect(run.blasts.some((bl) => bl.kind === 'bombard' && bl.team === 1)).toBe(true);
-    step(engine, 45);
-    expect(target.armor).toBeLessThan(10);
+    expect(pTank.activeSlots).toBe(0); // the discarded carrier shell must free its slot
+    expect(engine.explosions.length).toBe(0); // ...and must not detonate at the muzzle
+    expect(run.blasts.some((bl) => bl.kind === 'bombard' && bl.team === 1 && bl.trackId === target.id)).toBe(true);
+    target.x += 2 * 16; // it moves away: the shell follows
+    step(engine, 30);
+    expect(target.armor).toBe(8);
+    // Regression: the mortar keeps firing while it has ammo (the old carrier leaked bullet slots)
+    for (let i = 0; i < 9; i++) {
+      pTank.fireCooldownMs = 0;
+      expect(engine.tryFireWeapon(pTank, WeaponType.Explose), `shot ${i + 2}`).toBe(true);
+    }
+    expect(pTank.specialAmmo).toBe(0);
+    // Lv2 cluster: 3 shells spread over the 3 nearest enemies
+    b.subLevel = 2;
+    pTank.specialAmmo = 5;
+    run.blasts = [];
+    const near2 = spawnEnemy(pTank.x + 4 * 16, pTank.y, 10);
+    const near3 = spawnEnemy(pTank.x - 5 * 16, pTank.y, 10);
+    pTank.fireCooldownMs = 0;
+    engine.tryFireWeapon(pTank, WeaponType.Explose);
+    expect(new Set(run.blasts.map((bl) => bl.trackId))).toEqual(new Set([target.id, near2.id, near3.id]));
+    step(engine, 40);
     target.dead = true;
+    near2.dead = true;
+    near3.dead = true;
+    b.subLevel = 1;
 
     // Arc: instant chain to nearby enemies in front
     switchSubWeapon(b, SUB_ARC);
@@ -268,6 +290,8 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     engine.tryFireWeapon(pTank, WeaponType.Explose);
     expect(e1.armor).toBe(9);
     expect(e2.armor).toBe(9);
+    expect(pTank.activeSlots).toBe(0);
+    expect(engine.explosions.length).toBe(0);
     e1.dead = true;
     e2.dead = true;
 
@@ -275,14 +299,18 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     switchSubWeapon(b, SUB_FROST);
     b.subLevel = 1;
     const ice = spawnEnemy(pTank.x, pTank.y - 4 * 16, 30);
+    ice.fireCooldownMs = 1e6;
     for (let i = 0; i < 3; i++) {
+      ice.x = pTank.x;
+      ice.y = pTank.y - 4 * 16;
       pTank.fireCooldownMs = 0;
-      pTank.activeSlots = 0;
       pTank.specialAmmo = 10;
-      engine.tryFireWeapon(pTank, WeaponType.Explose);
+      expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
       for (let k = 0; k < 30 && engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead); k++) step(engine, 1);
     }
-    expect((getFoe(run, ice.id)?.stunMs ?? 0) > 0 || (getFoe(run, ice.id)?.chill ?? 0) > 0).toBe(true);
+    expect(ice.armor).toBe(27);
+    expect(getFoe(run, ice.id)?.stunMs ?? 0).toBeGreaterThan(0);
+    expect(pTank.activeSlots).toBe(0);
   });
 
   it('kills during a Shockwave never chain into more tactical drops; pickup relics raise their drop rate', () => {

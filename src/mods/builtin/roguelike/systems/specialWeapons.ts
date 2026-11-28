@@ -1,7 +1,7 @@
 import { DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { isIce, isWater } from '../../../../engine/tileMap';
+import { isIce } from '../../../../engine/tileMap';
 import { SUB_ARC, SUB_FROST, SUB_MORTAR, isVirtualSub } from '../content/weapons';
 import { getPlayerBuild, hasRelic } from '../state';
 import type { DangerTelegraph, FoeMeta, PlayerBuildState, RunState } from '../types';
@@ -16,8 +16,11 @@ import { pushStrike } from './strikes';
 
 export const ARC_RANGE_PX = 5 * TILE_SIZE;
 const ARC_CHAIN_PX = 4 * TILE_SIZE;
-export const MORTAR_RANGE_TILES = 7;
-const MORTAR_FLIGHT_MS = 700;
+/** Mortar: auto-locks the nearest enemy within this radius (any direction); the guided shell tracks it */
+export const MORTAR_RANGE_TILES = 9;
+const MORTAR_FLIGHT_MS = 500;
+/** Fallback landing point when nothing is in range */
+const MORTAR_BLIND_TILES = 6;
 const FROST_FREEZE_MS = [1500, 2000, 2000] as const;
 export const CHILL_STACK_SPEED_PCT = 20;
 const CHILL_MS = 3000;
@@ -143,33 +146,25 @@ function freezeGround(engine: GameEngine, cx: number, cy: number): void {
   }
 }
 
-/** Mortar aim point: 7 tiles ahead (Lv2+: snapped to the nearest enemy in a forward cone) */
-function mortarTarget(engine: GameEngine, tank: TankEntity, level: number): { x: number; y: number } {
+/** Mortar targets: up to `count` nearest enemies within range, any direction (nearest first) */
+function mortarTargets(engine: GameEngine, tank: TankEntity, count: number): TankEntity[] {
   const cx = tank.x + 16;
   const cy = tank.y + 16;
-  const dx = DIR_DX[tank.dir];
-  const dy = DIR_DY[tank.dir];
-  if (level >= 2) {
-    let best: TankEntity | null = null;
-    let bestD = (MORTAR_RANGE_TILES + 3) * TILE_SIZE;
-    for (const e of enemiesOf(engine, tank.team)) {
-      const ex = e.x + 16 - cx;
-      const ey = e.y + 16 - cy;
-      const fwd = ex * dx + ey * dy;
-      const side = Math.abs(ex * dy - ey * dx);
-      if (fwd < TILE_SIZE * 2 || side > fwd * 0.75) continue;
-      const d = Math.hypot(ex, ey);
-      if (d < bestD) {
-        bestD = d;
-        best = e;
-      }
-    }
-    if (best) return { x: best.x + 16, y: best.y + 16 };
-  }
-  return {
-    x: Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, cx + dx * MORTAR_RANGE_TILES * TILE_SIZE)),
-    y: Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, cy + dy * MORTAR_RANGE_TILES * TILE_SIZE)),
-  };
+  return enemiesOf(engine, tank.team)
+    .map((e) => ({ e, d: Math.hypot(e.x + 16 - cx, e.y + 16 - cy) }))
+    .filter((x) => x.d <= MORTAR_RANGE_TILES * TILE_SIZE)
+    .sort((a, b) => a.d - b.d || a.e.id - b.e.id)
+    .slice(0, count)
+    .map((x) => x.e);
+}
+
+/**
+ * Throws away the Explose carrier shell of a virtual sub-weapon. killBullet releases its bullet slot;
+ * it is relabelled first so the engine does not detonate a real Explose shell at the muzzle.
+ */
+function discardCarrier(engine: GameEngine, carrier: BulletEntity): void {
+  carrier.weapon = WeaponType.Rapid;
+  engine.killBullet(carrier, false);
 }
 
 /**
@@ -181,29 +176,36 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
   const level = Math.max(1, Math.min(3, b.subLevel));
   const bonus = hasRelic(b, 'hot_loaded_rounds') ? 1 : 0;
   if (b.subWeapon === SUB_MORTAR) {
-    carrier.dead = true;
-    engine.killBullet(carrier, false);
-    const target = mortarTarget(engine, tank, level);
+    discardCarrier(engine, carrier);
+    // Lv1: one guided shell on the nearest enemy; Lv2+: a 3-shell cluster on the 3 nearest (repeats if fewer)
+    const shells = level >= 2 ? 3 : 1;
+    const targets = mortarTargets(engine, tank, shells);
     const salvo = hasRelic(b, 'mortar_battery') ? 2 : 1;
-    for (let i = 0; i < salvo; i++) {
-      const off = i === 0 ? 0 : 20;
-      pushStrike(run, {
-        x: target.x + off * DIR_DY[tank.dir],
-        y: target.y + off * DIR_DX[tank.dir],
-        radiusPx: 26,
-        timerMs: MORTAR_FLIGHT_MS + i * 160,
-        team: tank.team,
-        ownerId: tank.id,
-        damage: 2 + bonus,
-        kind: 'bombard',
-        fire: level >= 3,
-      });
+    for (let s = 0; s < shells; s++) {
+      const t = targets.length > 0 ? targets[s % targets.length] : null;
+      // Nothing in range: blind-fire 6 tiles ahead so the shot is never wasted silently
+      const x = t ? t.x + 16 : Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, tank.x + 16 + DIR_DX[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
+      const y = t ? t.y + 16 : Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, tank.y + 16 + DIR_DY[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
+      for (let i = 0; i < salvo; i++) {
+        pushStrike(run, {
+          x,
+          y,
+          radiusPx: s === 0 ? 26 : 22,
+          timerMs: MORTAR_FLIGHT_MS + s * 120 + i * 200,
+          team: tank.team,
+          ownerId: tank.id,
+          damage: (s === 0 ? 2 + (level >= 3 ? 1 : 0) : 1) + bonus,
+          kind: 'bombard',
+          fire: level >= 3 && s === 0,
+          trackId: t?.id,
+        });
+      }
     }
     engine.playSfx('S_Explose');
     return true;
   }
   if (b.subWeapon === SUB_ARC) {
-    engine.killBullet(carrier, false);
+    discardCarrier(engine, carrier);
     const hops = level + 1;
     arcChain(engine, run, tank, tank.x + 16 + DIR_DX[tank.dir] * 14, tank.y + 16 + DIR_DY[tank.dir] * 14, tank.dir, ARC_RANGE_PX, hops, 1 + bonus, level >= 3 ? 500 : 0);
     return true;
@@ -217,10 +219,19 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
       carrier.speed = Math.trunc(carrier.speed * 1.3);
       carrier.maxSpeed = Math.trunc(carrier.maxSpeed * 1.3);
     }
-    (run.ricochetCounts ??= {})[`frost:${carrier.id}`] = level;
+    tagFrostShell(run, carrier.id, level);
     return true;
   }
   return false;
+}
+
+/** Marks a player shell as a Frost shell of the given level */
+export function tagFrostShell(run: RunState, bulletId: number, level: number): void {
+  (run.ricochetCounts ??= {})[`frost:${bulletId}`] = level;
+}
+
+export function frostShellLevel(run: RunState, bulletId: number): number {
+  return run.ricochetCounts?.[`frost:${bulletId}`] ?? 0;
 }
 
 /** A shell hit a tank: Frost shells chill it */
@@ -337,11 +348,4 @@ export function updateFoeTimers(run: RunState, dt: number): void {
       if (f.chillMs === 0) f.chill = 0;
     }
   }
-}
-
-/** True if (x, y) is on water (Phantom Skiff dive) */
-export function isOnWater(engine: GameEngine, tank: TankEntity): boolean {
-  const tx = Math.floor((tank.x + 16) / TILE_SIZE);
-  const ty = Math.floor((tank.y + 16) / TILE_SIZE);
-  return isWater(engine.map.get0(tx, ty));
 }

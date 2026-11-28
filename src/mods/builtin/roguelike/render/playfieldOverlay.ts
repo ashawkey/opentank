@@ -9,7 +9,7 @@ import { VETERAN_TRAITS } from '../content/veterans';
 import { WeaponType } from '../../../../data/constants';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
-import { CHARGE_MAX_MS, CHARGE_TAP_MS, HEAT_MAX, WARDEN_GUARD_PX, getWardenOrigin } from '../systems/playerPassives';
+import { HEAT_MAX, WARDEN_TAUNT_PX } from '../systems/playerPassives';
 import type { RunState } from '../types';
 import {
   BOMB_PALETTE,
@@ -233,7 +233,7 @@ export function renderRoguelikePlayfield(
     const cy = pt.y + 16 + OY;
 
     // Magazine under the hull: one pip per round; a yellow bar while the magazine reloads.
-    // Tempest shows barrel heat instead; Falcon shows its charge.
+    // Tempest shows barrel heat instead.
     const cd = pt.fireCooldownMs;
     const peak = reloadPeak.get(pt) ?? 0;
     const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
@@ -254,29 +254,16 @@ export function renderRoguelikePlayfield(
         const w = size * step - (step > 1 ? 1 : 0);
         const x0 = Math.round(cx - w / 2);
         rect(ctx, x0 - 1, gy - 1, w + 2, 4, 'rgba(0,0,0,0.6)');
-        const frenzy = (b.frenzyMs ?? 0) > 0;
-        for (let i = 0; i < size; i++) rect(ctx, x0 + i * step, gy, step > 1 ? 1 : 1, 2, i < ammo ? (frenzy ? '#f87171' : '#fde047') : '#3f3f46');
+        // Vanguard spin-up tints the loaded rounds orange
+        const hot = b.chassisId === 'vanguard' && (b.spinUpShots ?? 0) > 0;
+        for (let i = 0; i < size; i++) rect(ctx, x0 + i * step, gy, 1, 2, i < ammo ? (hot ? '#fb923c' : '#fde047') : '#3f3f46');
       }
-    }
-    if (b.chassisId === 'falcon' && (b.chargeMs ?? 0) > 0) {
-      const f = Math.min(1, (b.chargeMs ?? 0) / CHARGE_MAX_MS);
-      const full = (b.chargeMs ?? 0) >= CHARGE_MAX_MS;
-      gauge(ctx, cx - 12, gy - 4, 24, 2, f, full ? (blink ? '#ffffff' : '#e2e8f0') : (b.chargeMs ?? 0) >= CHARGE_TAP_MS ? '#94a3b8' : '#475569', { frame: false, back: 'rgba(0,0,0,0.6)' });
-      if (full) axisBeam(ctx, cx + DIR_DX[pt.dir] * 18, cy + DIR_DY[pt.dir] * 18, pt.dir, 182, 2, '#e2e8f0', { dash: 2, gap: 6, phase: tick >> 1 });
-    }
-    if (b.submerged) ring(ctx, cx, cy, 15, blink ? '#5eead4' : '#0d9488', { dash: 2, gap: 2, phase: tick });
-    // Vanguard momentum pips
-    if (b.chassisId === 'vanguard' && (b.momentum ?? 0) > 0 && (b.frenzyMs ?? 0) <= 0) {
-      for (let i = 0; i < (b.momentum ?? 0); i++) rect(ctx, cx - 11 + i * 4, cy - 21, 3, 2, '#facc15');
     }
     // Bastion buffered damage counter
     const buffered = (b.pendingDamage ?? []).reduce((n, p) => n + Math.max(0, p.amount), 0);
     if (buffered > 0) label(ctx, `-${buffered}`, cx + 14, cy - 24, blink ? '#ffffff' : '#f87171', { size: 9, weight: 900 });
-    // Warden fortress guard radius
-    if (b.chassisId === 'warden') {
-      const o = getWardenOrigin(engine, run, b);
-      if (o) ring(ctx, o.x + OX, o.y + OY, WARDEN_GUARD_PX, 'rgba(96,165,250,0.35)', { dash: 2, gap: 6, phase: tick >> 2 });
-    }
+    // Warden taunt radius
+    if (b.chassisId === 'warden') ring(ctx, cx, cy, WARDEN_TAUNT_PX, 'rgba(96,165,250,0.3)', { dash: 2, gap: 6, phase: tick >> 2 });
 
     // Timed mine-slow countdown bar (cyan/amber bar below reload bar while slowed)
     if (pt.slowed && (b.mineSlowMs ?? 0) > 0) {

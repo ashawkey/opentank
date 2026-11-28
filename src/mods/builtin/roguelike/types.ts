@@ -228,30 +228,17 @@ export interface PlayerBuildState {
   magReloading?: boolean;
   magIdleMs?: number;
   magTopOffMs?: number;
-  /** Vanguard: Momentum stacks (0..6) and remaining Frenzy ms */
-  momentum?: number;
-  frenzyMs?: number;
   /** Bastion: buffered Hull damage waiting to resolve */
   pendingDamage?: { amount: number; ms: number }[];
-  /** Falcon: ms the trigger has been held; previous-tick trigger state */
-  chargeMs?: number;
-  chargeHeld?: boolean;
-  chargeRelease?: boolean;
   /** Tempest: barrel heat 0..100 and remaining overheat lock ms */
   heat?: number;
   overheatMs?: number;
-  /** Phantom Skiff: submerged this tick, ms spent under water this dive, empowered shots left after surfacing */
-  submerged?: boolean;
-  diveMs?: number;
-  surfaceShots?: number;
+  /** Scavenger Gilded Hull: hits bought off with Gold this battle */
+  gildedUses?: number;
   /** Frost chill on the player (enemy Frost tanks): remaining ms */
   chillMs?: number;
-  /** Warden base bombardment / Bombard Beacon (auto_turret) timers */
-  bombardCdMs?: number;
+  /** Bombard Beacon (auto_turret) timer */
   turretCdMs?: number;
-  /** Warden forward outpost (flagless nodes): world px of the battle start position */
-  outpostX?: number;
-  outpostY?: number;
   specialAmmo: number;
   /** Main-cannon shots fired this run (drives Double-Tap Striker) */
   mainShotCount: number;
@@ -263,7 +250,7 @@ export interface PlayerBuildState {
   distMovedPx: number;
   /** Adrenaline Injector: remaining post-kill speed burst (optional for older saves) */
   speedBurstMs?: number;
-  /** Tempest chassis: consecutive main-cannon shots (reload ramp) and ms since the last one */
+  /** Vanguard Combo Overclock: consecutive main-cannon shots (fire-interval ramp) and ms since the last one */
   spinUpShots?: number;
   spinIdleMs?: number;
   /** Trail Dispenser: px driven since the last free mine */
@@ -324,6 +311,8 @@ export interface PendingBlastZone {
   damage?: number;
   /** Player mortar Lv3: leave fire on impact */
   fire?: boolean;
+  /** Player mortar: tank id the guided shell follows until it lands */
+  trackId?: number;
 }
 
 /** Delayed main-cannon follow-up shell (Twin Lv3 other barrel / Double-Tap Trigger) */

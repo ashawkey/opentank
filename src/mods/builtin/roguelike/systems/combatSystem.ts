@@ -12,7 +12,7 @@ import {
   WeaponType,
 } from '../../../../data/constants';
 import { createEnemyTank, MineEntity, TankEntity } from '../../../../engine/entities';
-import type { GameEngine, PlayerInputState } from '../../../../engine/gameEngine';
+import type { GameEngine } from '../../../../engine/gameEngine';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
 import { blockAt, blockBehind, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
@@ -36,7 +36,7 @@ import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
 import { onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
 import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
-import { isStrike, resolveStrike } from './strikes';
+import { isStrike, resolveStrike, trackStrike } from './strikes';
 
 /** Gold economy (scrap coins dropped on kill) */
 export const GOLD_PER_KILL = { normal: 4, red: 12, elite: 30, boss: 60 } as const;
@@ -306,7 +306,7 @@ function updateBossSummons(engine: GameEngine, run: RunState, dt: number): void 
 }
 
 /** Called every 50Hz tick during playing/stage_out */
-export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: number, inputs?: readonly [PlayerInputState, PlayerInputState]): void {
+export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: number): void {
   if (!run.active || run.phase !== 'in_battle') return;
 
   // 1. Scrap Coins magnet & pickup
@@ -363,7 +363,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
     updateExpansionPassives(engine, run, pt, b, dt);
-    updatePlayerPassives(engine, run, pt, b, dt, inputs?.[pt.playerNum - 1]);
+    updatePlayerPassives(engine, run, pt, b, dt);
 
     // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
     // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely
@@ -463,6 +463,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
   // 8. Update Pending Telegraph Blasts (Volatile Elites, Boss Airstrikes, Orbital Strikes)
   for (let i = run.blasts.length - 1; i >= 0; i--) {
     const bl = run.blasts[i];
+    trackStrike(engine, bl);
     bl.timerMs -= dt;
     if (bl.timerMs <= 0) {
       run.blasts.splice(i, 1);
@@ -587,8 +588,8 @@ function getHunterField(engine: GameEngine, targetTx: number, targetTy: number):
  * fire as soon as it shares a row or column with its target.
  * `aiTickCounter` (unused once vanilla control is cancelled) holds the remaining sidestep ticks.
  */
-export function runHunterAiControl(engine: GameEngine, tank: TankEntity): void {
-  const target = getNearestPlayer(engine, tank.x, tank.y);
+export function runHunterAiControl(engine: GameEngine, tank: TankEntity, forcedTarget?: TankEntity): void {
+  const target = forcedTarget ?? getNearestPlayer(engine, tank.x, tank.y);
   if (!target) {
     engine.commandTank(tank, 4);
     return;
@@ -1245,8 +1246,14 @@ export function runBossAiControl(engine: GameEngine, run: RunState, tank: TankEn
   return true;
 }
 
-/** Falcon chassis / Spotter Scope: hits from at least this far (px between tank centers) deal +1 */
+/** Spotter Scope: hits from at least this far (px between tank centers) deal +1 */
 export const LONG_SHOT_RANGE_PX = 8 * TILE_SIZE;
+/** Falcon Long Shot: [min distance px, bonus damage], farthest first (2 tiles +1, 4 tiles +2, 8 tiles +3) */
+export const FALCON_LONG_SHOT_STEPS: readonly (readonly [number, number])[] = [
+  [8 * TILE_SIZE, 3],
+  [4 * TILE_SIZE, 2],
+  [2 * TILE_SIZE, 1],
+];
 /** Recoil Barrier: damage dealt back to whoever hit your Shield */
 export const RECOIL_BARRIER_DAMAGE = 5;
 /** Bulwark Generator: enemy freeze when the base is hit */
@@ -1255,14 +1262,19 @@ export const BULWARK_FREEZE_MS = 2000;
 /** Extra damage from expansion chassis / relics on a player's hit on an enemy (Long Shot, Spotter Scope, Scorch Marker) */
 export function getExpansionBonusDamage(engine: GameEngine, b: PlayerBuildState, target: TankEntity, attackerId: number): number {
   let bonus = 0;
-  const longShot = (b.chassisId === 'falcon' ? 1 : 0) + (hasRelic(b, 'spotter_scope') ? 1 : 0);
-  if (longShot > 0) {
+  const falcon = b.chassisId === 'falcon';
+  const scope = hasRelic(b, 'spotter_scope');
+  if (falcon || scope) {
     const attacker = engine.tanks.find((t) => t.id === attackerId);
     // Only shell hits count (mines / fire placed far away don't): the hitting shell is still alive here
     const shellHit = engine.bullets.some(
       (bl) => !bl.dead && bl.ownerId === attackerId && Math.abs(bl.x + 8 - (target.x + 16)) <= 24 && Math.abs(bl.y + 8 - (target.y + 16)) <= 24
     );
-    if (attacker && shellHit && Math.hypot(attacker.x - target.x, attacker.y - target.y) >= LONG_SHOT_RANGE_PX) bonus += longShot;
+    if (attacker && shellHit) {
+      const d = Math.hypot(attacker.x - target.x, attacker.y - target.y);
+      if (falcon) bonus += FALCON_LONG_SHOT_STEPS.find(([px]) => d >= px)?.[1] ?? 0;
+      if (scope && d >= LONG_SHOT_RANGE_PX) bonus += 1;
+    }
   }
   if (hasRelic(b, 'scorch_marker') && isNearFire(engine, target.x, target.y)) bonus += 1;
   return bonus;

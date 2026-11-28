@@ -1,12 +1,12 @@
 import { WeaponType } from '../../../../data/constants';
-import { SUB_MORTAR } from './weapons';
+import { SUB_ARC, SUB_FROST, SUB_MORTAR } from './weapons';
 import type { ChassisDef, ChassisId } from '../types';
 
 /**
  * Shields are a scarce resource: only the fragile Phantom Skiff starts with any.
  * Everyone else must earn shields from relics (Shield Capacitor) during the run.
- * Every chassis passive changes a rule (combat/systems/chassisPassives.ts) that no relic reproduces;
- * relics that would duplicate it are listed in `excludeRelics`.
+ * Chassis passives live in systems/playerPassives.ts (plus Falcon's Long Shot in combatSystem.ts);
+ * relics that would duplicate a passive are listed in `excludeRelics`.
  */
 export const CHASSIS_LIST: readonly ChassisDef[] = [
   {
@@ -14,13 +14,13 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     name: { en: 'Vanguard', zh: '先锋号' },
     title: { en: 'Balanced Assault', zh: '均衡突击底盘' },
     description: {
-      en: 'Reliable frontline tank that snowballs a kill streak into an unstoppable assault.',
-      zh: '可靠的前线战车，能把连杀滚成势不可挡的狂袭。',
+      en: 'Reliable frontline tank whose cannon speeds up the longer it keeps firing.',
+      zh: '可靠的前线战车，主炮越打越快。',
     },
-    passiveName: { en: 'Momentum', zh: '战意' },
+    passiveName: { en: 'Combo Overclock', zh: '连击超频' },
     passiveDesc: {
-      en: 'Kills build Momentum; at 6 you enter a 6s Frenzy: the magazine never needs reloading and move speed +25%. Frenzy ends with a forced reload.',
-      zh: '击杀积累战意，满 6 层进入 6 秒狂袭：主炮无需换弹且移速 +25%；狂袭结束时强制换弹。',
+      en: 'Each consecutive main cannon shot cuts the fire interval by 6% (up to -30%); resets after 1s without firing (reloading does not reset it).',
+      zh: '主炮每连续射击一次，射击间隔 -6%（最多 -30%）；停火 1 秒后重置（换弹不会打断）。',
     },
     accentColor: '#facc15',
     visualKey: 'chassis_vanguard',
@@ -58,13 +58,13 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     name: { en: 'Pyromancer', zh: '纵火者' },
     title: { en: 'Wildfire Controller', zh: '焦土控场底盘' },
     description: {
-      en: 'Sets the battlefield ablaze and turns the flames into a wall that eats enemy fire.',
-      zh: '把战场化作火海，让烈焰成为吞噬敌弹的屏障。',
+      en: 'Sets the battlefield ablaze and fights unharmed inside the flames.',
+      zh: '把战场化作火海，并在烈焰中毫发无伤地作战。',
     },
-    passiveName: { en: 'Heat Wave', zh: '热浪' },
+    passiveName: { en: 'Fireproof', zh: '烈焰之躯' },
     passiveDesc: {
-      en: 'Immune to fire. Your own flames melt enemy shells that pass through them.',
-      zh: '免疫火焰；你点燃的火焰会熔毁穿过其中的敌方炮弹。',
+      en: 'Immune to fire damage.',
+      zh: '免疫火焰伤害。',
     },
     accentColor: '#fb923c',
     visualKey: 'chassis_pyromancer',
@@ -105,13 +105,13 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     name: { en: 'Phantom Skiff', zh: '幽灵舰' },
     title: { en: 'Shielded Glass Hull', zh: '护盾薄壳底盘' },
     description: {
-      en: 'Shielded glass hull that dives under water to dodge fire and surfaces with a vengeance.',
-      zh: '带护盾的薄壳战车，可潜入水下躲避炮火，上浮后猛烈还击。',
+      en: 'Shielded glass hull that cuts straight across rivers and lakes.',
+      zh: '带护盾的薄壳战车，可以直接横渡河流与湖泊。',
     },
-    passiveName: { en: 'Dive', zh: '潜航' },
+    passiveName: { en: 'Amphibious Tracks', zh: '两栖履带' },
     passiveDesc: {
-      en: 'Crosses water. On water you submerge: enemy shells pass overhead but you cannot fire the cannon. After surfacing, your next 3 cannon shots deal +1 damage.',
-      zh: '可以涉水；位于水面时下潜，敌弹从头顶飞过但无法开主炮；上浮后接下来 3 发主炮伤害 +1。',
+      en: 'Drives across water. Starts with 1 Shield.',
+      zh: '可以在水面上行驶；开局自带 1 层护盾。',
     },
     accentColor: '#2dd4bf',
     visualKey: 'chassis_amphibian',
@@ -131,10 +131,10 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
       en: 'Fragile railgun platform that punishes enemies from across the map.',
       zh: '脆弱的磁轨炮平台，从战场另一端精准点杀。',
     },
-    passiveName: { en: 'Charge Shot', zh: '蓄力狙击' },
+    passiveName: { en: 'Long Shot', zh: '远距狙杀' },
     passiveDesc: {
-      en: 'Hold the cannon to charge (up to 1.5s) and release to fire: +1..+3 damage; a full charge pierces every tank in its line and cannot be intercepted. Taps fire weak shells.',
-      zh: '按住主炮键蓄力（最多 1.5 秒），松开发射：伤害 +1~+3；满蓄弹贯穿整条直线上的坦克且无法被拦截。点按只发射弱弹。',
+      en: 'Shell hits deal more damage the farther the target: 2+ tiles +1, 4+ tiles +2, 8+ tiles +3.',
+      zh: '炮弹命中时距离越远伤害越高：2 格以上 +1，4 格以上 +2，8 格以上 +3。',
     },
     accentColor: '#e2e8f0',
     visualKey: 'chassis_falcon',
@@ -143,8 +143,8 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     baseShield: 0,
     speedBonusPct: 10,
     startingMain: 'railgun',
-    startingSub: WeaponType.Armor,
-    excludeRelics: ['spotter_scope', 'static_sniper'],
+    startingSub: SUB_FROST,
+    excludeRelics: ['spotter_scope'],
     startingRelics: [],
     tags: ['sniper', 'gun:railgun'],
   },
@@ -177,13 +177,13 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     name: { en: 'Scavenger Rig', zh: '拾荒者' },
     title: { en: 'Salvage Economy', zh: '回收经济底盘' },
     description: {
-      en: 'Scrap-hungry raider that spends gold to stay alive.',
-      zh: '嗜好废铁的掠夺者，用金币换取生存。',
+      en: 'Scrap-hungry raider that can buy its way out of trouble.',
+      zh: '嗜好废铁的掠夺者，关键时刻能花钱消灾。',
     },
     passiveName: { en: 'Gilded Hull', zh: '金甲' },
     passiveDesc: {
-      en: 'While you hold 20+ Gold, a Hull hit costs 20 Gold instead. Black Markets stock 1 extra relic.',
-      zh: '持有 ≥20 金币时，原本要扣车体的伤害改为扣 20 金币；黑市多上架 1 件遗物。',
+      en: 'Twice per battle, a Hull hit is paid with Gold instead: 40 Gold the first time, 80 the second (only if you can afford it). Black Markets stock 1 extra relic.',
+      zh: '每场战斗限 2 次：原本要扣车体的伤害改为支付金币，第 1 次 40 金币、第 2 次 80 金币（金币不足时照常扣车体）；黑市多上架 1 件遗物。',
     },
     accentColor: '#f59e0b',
     visualKey: 'chassis_scavenger',
@@ -192,7 +192,7 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     baseShield: 0,
     speedBonusPct: 15,
     startingMain: 'scatter',
-    startingSub: WeaponType.Explose,
+    startingSub: SUB_MORTAR,
     excludeRelics: ['coin_purse'],
     startingRelics: [],
     tags: ['economy', 'gun:scatter'],
@@ -202,13 +202,13 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     name: { en: 'Warden Bulwark', zh: '守望者' },
     title: { en: 'Base Defender', zh: '基地守护底盘' },
     description: {
-      en: 'Steadfast guardian that turns the base into an artillery post.',
-      zh: '坚定的守卫者，把基地变成炮兵阵地。',
+      en: 'Steadfast guardian that draws the enemy away from the base.',
+      zh: '坚定的守卫者，把敌军的火力从基地引到自己身上。',
     },
-    passiveName: { en: 'Fortress Base', zh: '要塞炮台' },
+    passiveName: { en: 'Taunt', zh: '嘲讽' },
     passiveDesc: {
-      en: 'Every 2.5s the base calls a telegraphed strike on the nearest enemy within 9 tiles (flagless nodes: a forward outpost at your start). Within 5 tiles of it, hits deal at most 1 damage.',
-      zh: '基地每 2.5 秒对 9 格内最近的敌军呼叫一次带预警的炮击（无基地节点则在出生点设前哨）；在其 5 格内时，单次受伤最多 1 点。',
+      en: 'Enemies within 7 tiles ignore the base and hunt you down. Base +1 HP.',
+      zh: '7 格内的敌军会放弃攻击基地，转而主动追击你。基地耐久 +1。',
     },
     accentColor: '#60a5fa',
     visualKey: 'chassis_warden',
@@ -217,10 +217,10 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     baseShield: 0,
     speedBonusPct: 0,
     startingMain: 'standard',
-    startingSub: SUB_MORTAR,
+    startingSub: SUB_ARC,
     excludeRelics: ['sandbag_wall'],
     startingRelics: [],
-    tags: ['base', 'mines'],
+    tags: ['base'],
   },
 ];
 

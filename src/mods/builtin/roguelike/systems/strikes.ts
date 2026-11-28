@@ -10,7 +10,7 @@ import type { PendingBlastZone, RunState } from '../types';
  */
 export function pushStrike(
   run: RunState,
-  opts: { x: number; y: number; radiusPx: number; timerMs: number; team: number; ownerId: number; damage: number; kind?: 'bombard' | 'mortar'; fire?: boolean }
+  opts: { x: number; y: number; radiusPx: number; timerMs: number; team: number; ownerId: number; damage: number; kind?: 'bombard' | 'mortar'; fire?: boolean; trackId?: number }
 ): void {
   run.blasts.push({
     id: run.nextLocalId++,
@@ -25,7 +25,20 @@ export function pushStrike(
     kind: opts.kind ?? 'bombard',
     damage: opts.damage,
     ...(opts.fire ? { fire: true } : {}),
+    ...(opts.trackId !== undefined ? { trackId: opts.trackId } : {}),
   });
+}
+
+/** Guided strikes (player Mortar) follow their target tank until they land */
+export function trackStrike(engine: GameEngine, bl: PendingBlastZone): void {
+  if (bl.trackId === undefined) return;
+  const t = engine.tanks.find((x) => x.id === bl.trackId && !x.dead);
+  if (!t) {
+    delete bl.trackId;
+    return;
+  }
+  bl.x = Math.round(t.x + 16);
+  bl.y = Math.round(t.y + 16);
 }
 
 export function isStrike(bl: PendingBlastZone): boolean {

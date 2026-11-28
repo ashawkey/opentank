@@ -73,45 +73,45 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     id: 'standard',
     name: { en: 'Standard Cannon', zh: '标准主炮' },
     levels: [
-      { en: '3-round magazine, single shell from the barrel center.', zh: '3 发弹匣，炮管中央发射单发炮弹。' },
-      { en: '4-round magazine, shells alternate left / right, faster cycling.', zh: '4 发弹匣，炮弹左右交替发射，射击更快。' },
-      { en: '5-round magazine, wave-pattern fire, damage +1 (pierces).', zh: '5 发弹匣，波浪式发射，伤害 +1（可贯穿）。' },
+      { en: '8-round magazine, single shell from the barrel center.', zh: '8 发弹匣，炮管中央发射单发炮弹。' },
+      { en: '10-round magazine, shells alternate left / right, faster cycling.', zh: '10 发弹匣，炮弹左右交替发射，射击更快。' },
+      { en: '12-round magazine, wave-pattern fire, damage +1 (pierces).', zh: '12 发弹匣，波浪式发射，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'twin',
     name: { en: 'Twin Cannon', zh: '双联主炮' },
     levels: [
-      { en: '2 parallel shells, 3-round magazine, long reload.', zh: '同时发射 2 发平行炮弹，3 发弹匣，换弹较慢。' },
+      { en: '2 parallel shells, 6-round magazine, long reload.', zh: '同时发射 2 发平行炮弹，6 发弹匣，换弹较慢。' },
       { en: '2 parallel shells, faster reload, range +15%.', zh: '同时发射 2 发平行炮弹，换弹加快，射程 +15%。' },
-      { en: '2 parallel shells, 4-round magazine, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，4 发弹匣，伤害 +1（可贯穿）。' },
+      { en: '2 parallel shells, 8-round magazine, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，8 发弹匣，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'scatter',
     name: { en: 'Scatter Cannon', zh: '霰弹主炮' },
     levels: [
-      { en: '3-shell fan, 2-round magazine, range -55%.', zh: '扇形发射 3 发炮弹，2 发弹匣，射程 -55%。' },
+      { en: '3-shell fan, 5-round magazine, range -55%.', zh: '扇形发射 3 发炮弹，5 发弹匣，射程 -55%。' },
       { en: 'Wider 3-shell fan, faster reload, range -45%.', zh: '更宽的 3 发扇形，换弹加快，射程 -45%。' },
-      { en: '5-shell wide fan, 3-round magazine, range -45%.', zh: '宽角扇形 5 发炮弹，3 发弹匣，射程 -45%。' },
+      { en: '5-shell wide fan, 6-round magazine, range -45%.', zh: '宽角扇形 5 发炮弹，6 发弹匣，射程 -45%。' },
     ],
   },
   {
     id: 'gatling',
     name: { en: 'Gatling Cannon', zh: '转轮机炮' },
     levels: [
-      { en: '12-round belt, very fast fire, long reload, range -30%.', zh: '12 发弹链，极快射速但换弹很慢，射程 -30%。' },
-      { en: '18-round belt, wave-pattern stream.', zh: '18 发弹链，波浪式连射。' },
-      { en: '24-round belt, spraying wave stream, range -25%.', zh: '24 发弹链，波浪扫射（带散布），射程 -25%。' },
+      { en: '20-round belt, very fast fire, long reload, range -30%.', zh: '20 发弹链，极快射速但换弹很慢，射程 -30%。' },
+      { en: '30-round belt, wave-pattern stream.', zh: '30 发弹链，波浪式连射。' },
+      { en: '40-round belt, spraying wave stream, range -25%.', zh: '40 发弹链，波浪扫射（带散布），射程 -25%。' },
     ],
   },
   {
     id: 'ricochet',
     name: { en: 'Ricochet Cannon', zh: '跳弹主炮' },
     levels: [
-      { en: 'Shells bounce off walls once, 3-round magazine.', zh: '炮弹撞墙后反弹 1 次，3 发弹匣。' },
+      { en: 'Shells bounce off walls once, 6-round magazine.', zh: '炮弹撞墙后反弹 1 次，6 发弹匣。' },
       { en: 'Bounce once, damage +1, shell speed & range +25%, faster reload.', zh: '反弹 1 次，伤害 +1，弹速与射程 +25%，换弹加快。' },
-      { en: 'Bounce twice, damage +1, alternating fire, range +50%, 4-round magazine.', zh: '反弹 2 次，伤害 +1，左右交替发射，射程 +50%，4 发弹匣。' },
+      { en: 'Bounce twice, damage +1, alternating fire, range +50%, 8-round magazine.', zh: '反弹 2 次，伤害 +1，左右交替发射，射程 +50%，8 发弹匣。' },
     ],
   },
   {
@@ -144,9 +144,9 @@ const fan = (spreads: readonly number[]): readonly ShellSpec[] =>
 
 type Levels = readonly [MainGunProfile, MainGunProfile, MainGunProfile];
 const P = (p: Partial<MainGunProfile>): MainGunProfile => ({
-  mag: 3,
-  intervalMs: 280,
-  reloadMs: 1600,
+  mag: 8,
+  intervalMs: 350,
+  reloadMs: 1800,
   bulletLife: 0,
   bulletSpeedPct: 0,
   rangePct: 0,
@@ -157,30 +157,32 @@ const P = (p: Partial<MainGunProfile>): MainGunProfile => ({
 });
 
 const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
+  // Standard Lv1 ~ the vanilla power-0 cannon (125 x (6 - speedLvl 1) = 625 units = ~420ms per shot):
+  // 8 rounds 400ms apart, then a 1.8s reload
   standard: [
-    P({ mag: 3, intervalMs: 280, reloadMs: 1600 }),
-    P({ mag: 4, intervalMs: 250, reloadMs: 1500, muzzle: 'alternate' }),
-    P({ mag: 5, intervalMs: 220, reloadMs: 1300, bulletLife: 1, muzzle: 'wave' }),
+    P({ mag: 8, intervalMs: 400, reloadMs: 1800 }),
+    P({ mag: 10, intervalMs: 360, reloadMs: 1700, muzzle: 'alternate' }),
+    P({ mag: 12, intervalMs: 320, reloadMs: 1500, bulletLife: 1, muzzle: 'wave' }),
   ],
   twin: [
-    P({ mag: 3, intervalMs: 300, reloadMs: 2300, shells: pair(5) }),
-    P({ mag: 3, intervalMs: 260, reloadMs: 1700, rangePct: 15, shells: pair(6) }),
-    P({ mag: 4, intervalMs: 240, reloadMs: 1800, bulletLife: 1, rangePct: 15, shells: pair(7) }),
+    P({ mag: 6, intervalMs: 460, reloadMs: 2100, shells: pair(5) }),
+    P({ mag: 6, intervalMs: 420, reloadMs: 1800, rangePct: 15, shells: pair(6) }),
+    P({ mag: 8, intervalMs: 400, reloadMs: 1900, bulletLife: 1, rangePct: 15, shells: pair(7) }),
   ],
   scatter: [
-    P({ mag: 2, intervalMs: 350, reloadMs: 1750, rangePct: -55, shells: fan([0, -7, 7]) }),
-    P({ mag: 2, intervalMs: 320, reloadMs: 1500, rangePct: -45, shells: fan([0, -11, 11]) }),
-    P({ mag: 3, intervalMs: 320, reloadMs: 1900, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
+    P({ mag: 5, intervalMs: 500, reloadMs: 2000, rangePct: -55, shells: fan([0, -7, 7]) }),
+    P({ mag: 5, intervalMs: 460, reloadMs: 1700, rangePct: -45, shells: fan([0, -11, 11]) }),
+    P({ mag: 6, intervalMs: 460, reloadMs: 2100, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
   ],
   gatling: [
-    P({ mag: 12, intervalMs: 130, reloadMs: 2700, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
-    P({ mag: 18, intervalMs: 100, reloadMs: 2700, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
-    P({ mag: 24, intervalMs: 80, reloadMs: 2700, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
+    P({ mag: 20, intervalMs: 160, reloadMs: 2800, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
+    P({ mag: 30, intervalMs: 130, reloadMs: 2800, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
+    P({ mag: 40, intervalMs: 110, reloadMs: 2800, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
   ],
   ricochet: [
-    P({ mag: 3, intervalMs: 320, reloadMs: 1750, bounces: 1 }),
-    P({ mag: 3, intervalMs: 300, reloadMs: 1450, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
-    P({ mag: 4, intervalMs: 280, reloadMs: 1600, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
+    P({ mag: 6, intervalMs: 420, reloadMs: 1900, bounces: 1 }),
+    P({ mag: 6, intervalMs: 390, reloadMs: 1600, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
+    P({ mag: 8, intervalMs: 360, reloadMs: 1800, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
   ],
   tungsten: [
     P({ mag: 1, intervalMs: 0, reloadMs: 1080, bulletLife: 2, bulletSpeedPct: -25 }),
@@ -257,7 +259,7 @@ export function subCarrierWeapon(w: SubWeaponId): WeaponType {
 
 /** Ammo base / fire cooldown (vanilla cooldown units, x (6 - speedLvl)) of the virtual subs */
 export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; cooldownBase: number }>> = {
-  [SUB_MORTAR]: { ammoBase: 12, cooldownBase: 420 },
+  [SUB_MORTAR]: { ammoBase: 12, cooldownBase: 360 },
   [SUB_ARC]: { ammoBase: 24, cooldownBase: 220 },
   [SUB_FROST]: { ammoBase: 20, cooldownBase: 260 },
 };
@@ -265,9 +267,12 @@ export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; c
 /** Sub-weapon level text. Level also maps 1:1 to vanilla powerLvl (Lv1 -> 1 ... Lv3 -> 3). */
 export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText, LocalizedText, LocalizedText]>> = {
   [SUB_MORTAR]: [
-    { en: 'Lobs a shell 7 tiles ahead over walls: 3x3 blast after 0.7s.', zh: '越过墙体抛射到前方 7 格，0.7 秒后 3×3 爆炸。' },
-    { en: 'Shells home onto the nearest enemy in a forward cone.', zh: '落点自动修正到前方锥形范围内最近的敌军。' },
-    { en: 'Impacts leave a 2s patch of fire.', zh: '落地后残留 2 秒火区。' },
+    {
+      en: 'Locks onto the nearest enemy within 9 tiles in any direction; the guided shell follows it and lands in 0.5s (3x3, 2 damage).',
+      zh: '锁定 9 格内任意方向最近的敌军，制导炮弹跟随目标，0.5 秒后落下（3×3，2 伤害）。',
+    },
+    { en: 'Cluster: 2 more shells lock onto the next nearest enemies (or the same target).', zh: '集束：额外 2 发炮弹锁定次近的敌军（没有则同一目标）。' },
+    { en: 'Main shell damage +1; impacts leave a 2s patch of fire.', zh: '主弹伤害 +1，落地后残留 2 秒火区。' },
   ],
   [SUB_ARC]: [
     { en: 'Instant arc to the nearest enemy within 5 tiles ahead, chains to 2 targets.', zh: '向前方 5 格内最近的敌军瞬发电弧，连锁 2 个目标。' },

@@ -116,11 +116,11 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(upgradeWeapon(b, 'main')).toBe(false);
     expect(b.mainLevel).toBe(3);
 
-    // Standard Lv3: 5-round magazine, 220ms interval, 1.3s reload & +1 damage/pierce, only on the main cannon
+    // Standard Lv3: 12-round magazine, 320ms interval, 1.5s reload & +1 damage/pierce, only on the main cannon
     const mainStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
-    expect(mainStats.magSize).toBe(5);
-    expect(mainStats.fireIntervalMs).toBe(220);
-    expect(mainStats.magReloadMs).toBe(1300);
+    expect(mainStats.magSize).toBe(12);
+    expect(mainStats.fireIntervalMs).toBe(320);
+    expect(mainStats.magReloadMs).toBe(1500);
     expect(mainStats.bulletLifeBonus).toBe(1);
     const subStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
     expect(subStats.fireCooldownMult).toBe(1);
@@ -160,7 +160,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     pTank.invulnMs = 1e9;
     const hold = { ...emptyInput(), fireNormal: true };
     /** Shot times (ms) over `ticks` ticks of holding the trigger from a fresh magazine */
-    const shotTimes = (level: number, ticks = 200) => {
+    const shotTimes = (level: number, ticks = 300) => {
       b.mainLevel = level;
       pTank.fireCooldownMs = 0;
       b.magAmmo = undefined;
@@ -174,12 +174,16 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       }
       return shots;
     };
-    // Standard Lv1: 3-round magazine (280ms interval), then a 1.6s reload
+    // Standard Lv1 (~ vanilla power-0 cannon): 8-round magazine (400ms interval), then a 1.8s reload
+    b.chassisId = 'bastion'; // no Vanguard spin-up
     const lv1 = shotTimes(1);
     const gaps = lv1.slice(1).map((t, i) => t - lv1[i]);
-    expect(gaps[0]).toBeLessThan(330);
-    expect(gaps[1]).toBeLessThan(330);
-    expect(gaps[2]).toBeGreaterThan(1500);
+    for (let i = 0; i < 7; i++) {
+      // (+-40ms: the 25Hz control cadence)
+      expect(gaps[i]).toBeGreaterThanOrEqual(360);
+      expect(gaps[i]).toBeLessThanOrEqual(440);
+    }
+    expect(gaps[7]).toBeGreaterThan(1700);
     expect(b.magReloading || (b.magAmmo ?? 0) > 0).toBe(true);
 
     // Reload and interval are separate stats: Quick-Release Breech only shortens the reload
@@ -200,8 +204,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     switchMainGun(b, 'gatling');
     b.mainLevel = 3;
     const gat = computeEffectiveBuildStats(run, createFreshRunState('tempest', 0).players['1'], undefined, undefined, WeaponType.Normal);
-    expect(gat.fireIntervalMs).toBeLessThanOrEqual(130);
-    expect(gat.magReloadMs).toBeGreaterThanOrEqual(2700);
+    expect(gat.magSize).toBe(20);
+    expect(gat.fireIntervalMs).toBeLessThanOrEqual(160);
+    expect(gat.magReloadMs).toBeGreaterThanOrEqual(2800);
 
     // Tactical top-off: a partial magazine refills after a pause without firing
     switchMainGun(b, 'standard');
@@ -209,9 +214,13 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     b.relics = {};
     b.magAmmo = 1;
     b.magReloading = false;
+    b.magIdleMs = 0;
+    b.magTopOffMs = 0;
     pTank.fireCooldownMs = 0;
-    for (let i = 0; i < 150; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(b.magAmmo).toBe(3);
+    for (let i = 0; i < 40; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.magAmmo).toBe(1); // still within the 0.8s idle window
+    for (let i = 0; i < 50; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.magAmmo).toBe(5); // then 1 round per 225ms (1.8s / 8)
   });
 
   it('Autoloader: every kill returns a round (finishing an empty-magazine reload with 1 round)', () => {
@@ -223,7 +232,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     enemy.spawnAnimMs = 0;
     engine.tanks.push(enemy);
     grantRelicToBuild(b, 'autoloader', true, run);
-    pTank.fireCooldownMs = 2400;
+    pTank.fireCooldownMs = 2700;
     b.magReloading = true;
     b.magAmmo = 0;
     enemy.armor = 1;
@@ -231,7 +240,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(enemy.dead).toBe(true);
     expect(b.magReloading).toBe(false);
     expect(b.magAmmo).toBe(1);
-    expect(pTank.fireCooldownMs).toBeLessThan(600);
+    expect(pTank.fireCooldownMs).toBeLessThanOrEqual(600);
   });
 
   it('makes move speed a run stat: wide chassis spread, speed relics, 2x cap, and unlimited Sapper mines', () => {

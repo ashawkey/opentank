@@ -56,7 +56,7 @@ import {
   onEnemyHitsPlayer,
   onEnemySpawn,
 } from './systems/foeSystem';
-import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, interceptPlayerHullDamage } from './systems/playerPassives';
+import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, getWardenTaunter, interceptPlayerHullDamage } from './systems/playerPassives';
 import { foeSpeedPct, getFoe, onFrostShellHit } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
@@ -316,6 +316,13 @@ export const ironProtocolMod: ModPlugin = {
       if (run.battleNodeType === 'blitz' || (run.battleNodeType === 'vault' && run.vault?.vars.hunt === 1)) {
         runHunterAiControl(engine, ctx.tank);
         ctx.cancel = true;
+        return;
+      }
+      // Warden Taunt: nearby enemies leave the base alone and hunt the Warden
+      const taunter = getWardenTaunter(engine, run, ctx.tank);
+      if (taunter) {
+        runHunterAiControl(engine, ctx.tank, taunter);
+        ctx.cancel = true;
       }
     });
 
@@ -340,11 +347,6 @@ export const ironProtocolMod: ModPlugin = {
         if (applyingBufferedDamage) {
           run.battlePerfect = false;
           ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
-          return;
-        }
-        // Phantom Skiff submerged: shells pass overhead
-        if (b.submerged && ctx.attackerTeam === 0 && engine.bullets.some((bl) => !bl.dead && bl.team === 0 && Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24)) {
-          ctx.cancel = true;
           return;
         }
         if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
@@ -387,7 +389,7 @@ export const ironProtocolMod: ModPlugin = {
           return;
         }
 
-        // Chassis rules: Gilded Hull pays gold, Buffer Armor defers, Fortress caps damage near the base
+        // Chassis rules: Gilded Hull pays gold, Buffer Armor defers
         const hull = interceptPlayerHullDamage(engine, run, b, ctx.tank, ctx.damage);
         ctx.damage = hull.damage;
         run.battlePerfect = false;
@@ -584,7 +586,7 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       if ((run.tacticalLockMs ?? 0) > 0) run.tacticalLockMs = Math.max(0, (run.tacticalLockMs ?? 0) - ctx.dt);
-      updateRoguelikeTick(engine, run, ctx.dt, [ctx.p1Input, ctx.p2Input]);
+      updateRoguelikeTick(engine, run, ctx.dt);
       updateSignatureRelics(engine, run);
     });
 
