@@ -1,7 +1,7 @@
 import { DIR_DX, DIR_DY, Direction, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { canPlaceMineAt, placeMine, smashBricksAhead } from '../content/bosses/common';
+import { blockAt, canPlaceMineAt, placeMine, smashBricksAhead, spawnFireSquare } from '../content/bosses/common';
 import { getPlayerBuild, hasRelic } from '../state';
 import type { RunState } from '../types';
 
@@ -63,9 +63,8 @@ export function handleSignatureKill(engine: GameEngine, run: RunState, tank: Tan
   const cy = tank.y + 16;
 
   if (hasRelic(b, 'sig_inferno_core')) {
-    const tx = Math.floor(cx / TILE_SIZE);
-    const ty = Math.floor(cy / TILE_SIZE);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) engine.spawnFire(tx + dx, ty + dy, attackerTeam, attackerId, 1);
+    const [tx, ty] = blockAt(cx, cy);
+    spawnFireSquare(engine, tx, ty, attackerTeam, attackerId, 1);
   }
 
   const attacker = engine.tanks.find((t) => t.id === attackerId && !t.dead);

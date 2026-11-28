@@ -128,12 +128,12 @@ export function foeSpeedPct(run: RunState, id: number): number {
   return Math.max(30, 100 - (f.chill ?? 0) * CHILL_STACK_SPEED_PCT);
 }
 
-/** Turns a 3x3 patch into ice (layer 0, only on plain ground) */
+/** Turns a 4x4 patch (centered on the tile corner nearest the impact, so it lines up with 2x2 hulls) into ice (layer 0, only on plain ground) */
 function freezeGround(engine: GameEngine, cx: number, cy: number): void {
-  const tx = Math.floor(cx / TILE_SIZE);
-  const ty = Math.floor(cy / TILE_SIZE);
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
+  const tx = Math.round(cx / TILE_SIZE);
+  const ty = Math.round(cy / TILE_SIZE);
+  for (let dy = -2; dy <= 1; dy++) {
+    for (let dx = -2; dx <= 1; dx++) {
       const x = tx + dx;
       const y = ty + dy;
       if (x < 1 || y < 1 || x > MAP_COLS - 2 || y > MAP_ROWS - 2) continue;

@@ -104,15 +104,17 @@ export function ringPoint(cx: number, cy: number, r: number, t: number): [number
   return [Math.round(cx) + p[0], Math.round(cy) + p[1]];
 }
 
-/** Filled pixel disc rendered as a checker dither (for telegraphed danger zones) */
-export function ditherDisc(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string, phase = 0): void {
+/** Filled pixel disc rendered as a checker dither (for telegraphed danger zones); `sparse` keeps every other row (25%) */
+export function ditherDisc(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string, phase = 0, sparse = false): void {
   const ox = Math.round(cx);
   const oy = Math.round(cy);
   const rr = Math.round(r);
   ctx.fillStyle = color;
   for (let dy = -rr; dy <= rr; dy++) {
+    if (sparse && ((dy + phase) & 1) === 1) continue;
     const span = Math.floor(Math.sqrt(rr * rr - dy * dy));
-    for (let dx = -span + (((dy + phase) & 1) ^ (span & 1)); dx <= span; dx += 2) {
+    const shift = sparse ? ((dy + phase) >> 1) & 1 : ((dy + phase) & 1) ^ (span & 1);
+    for (let dx = -span + shift; dx <= span; dx += 2) {
       ctx.fillRect(ox + dx, oy + dy, 1, 1);
     }
   }
@@ -156,6 +158,240 @@ export function line(
       y0 += sy;
     }
     i++;
+  }
+}
+
+/** Band pixels between two radii with their angle as a 0..1 turn fraction (cached per radii) */
+const bandCache = new Map<string, Float32Array>();
+function bandPixels(lo: number, hi: number): Float32Array {
+  const key = `${lo},${hi}`;
+  const cached = bandCache.get(key);
+  if (cached) return cached;
+  const out: number[] = [];
+  const R = Math.ceil(hi);
+  for (let dy = -R; dy <= R; dy++) {
+    for (let dx = -R; dx <= R; dx++) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 < lo * lo || d2 > hi * hi) continue;
+      out.push(dx, dy, Math.atan2(dy, dx) / (2 * Math.PI) + 1);
+    }
+  }
+  const arr = Float32Array.from(out);
+  bandCache.set(key, arr);
+  return arr;
+}
+
+/**
+ * Chunky segmented ring in the Cookie-border style: a `width`-px band with a 1px dark outline,
+ * optionally cut into `segments` dashes (`duty` = lit fraction, `phase` rotates by whole segments).
+ */
+export function chunkyRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+  opts: { width?: number; segments?: number; duty?: number; phase?: number; outline?: string | null } = {}
+): void {
+  const w = opts.width ?? 2;
+  const seg = opts.segments ?? 0;
+  const duty = opts.duty ?? 0.6;
+  const phase = opts.phase ?? 0;
+  const ox = Math.round(cx);
+  const oy = Math.round(cy);
+  const rIn = Math.max(0, Math.round(r) - w / 2);
+  const rOut = Math.round(r) + w / 2;
+  // Outline dashes run ~1px longer at each end
+  const pad = seg > 0 ? seg / (2 * Math.PI * Math.max(1, r)) : 0;
+  const pass = (color2: string, lo: number, hi: number, extra: number) => {
+    const px = bandPixels(lo, hi);
+    ctx.fillStyle = color2;
+    for (let i = 0; i < px.length; i += 3) {
+      if (seg > 0) {
+        const a = px[i + 2] * seg + phase;
+        const f = a - Math.floor(a);
+        if (f >= duty + extra && f <= 1 - extra) continue;
+      }
+      ctx.fillRect(ox + px[i], oy + px[i + 1], 1, 1);
+    }
+  };
+  if (opts.outline !== null) pass(opts.outline ?? '#000', Math.max(0, rIn - 1), rOut + 1, pad);
+  pass(color, rIn, rOut, 0);
+}
+
+/** Diagonal two-color hazard stripes (yellow/black construction tape) inside a rect; `phase` scrolls them */
+export function hazardStripes(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  a: string,
+  b: string,
+  phase = 0,
+  period = 8
+): void {
+  x = Math.round(x);
+  y = Math.round(y);
+  w = Math.round(w);
+  h = Math.round(h);
+  rect(ctx, x, y, w, h, b);
+  ctx.fillStyle = a;
+  const half = period >> 1;
+  for (let j = 0; j < h; j++) {
+    // Start of the first lit run on this row
+    let i = (((-(j + phase)) % period) + period) % period;
+    if (i >= half) i -= period;
+    for (; i < w; i += period) {
+      const s = Math.max(0, i);
+      const e = Math.min(w, i + half);
+      if (e > s) ctx.fillRect(x + s, y + j, e - s, 1);
+    }
+  }
+}
+
+/**
+ * Axis-aligned outlined band from (x, y) running `len` px toward `dir` (0 up, 1 right, 2 down, 3 left),
+ * `w` px thick and centered on the axis. `dash`/`gap` cut it into blocks; `phase` marches them outward.
+ */
+export function axisBeam(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  dir: number,
+  len: number,
+  w: number,
+  color: string,
+  opts: { dash?: number; gap?: number; phase?: number; outline?: string | null } = {}
+): void {
+  const dx = dir === 1 ? 1 : dir === 3 ? -1 : 0;
+  const dy = dir === 2 ? 1 : dir === 0 ? -1 : 0;
+  const dash = opts.dash ?? 0;
+  const period = dash + (opts.gap ?? 0);
+  const segs: [number, number][] = [];
+  if (dash <= 0 || period <= dash) {
+    segs.push([0, len]);
+  } else {
+    const off = ((Math.floor(opts.phase ?? 0) % period) + period) % period;
+    for (let s = off - period; s < len; s += period) {
+      const a = Math.max(0, s);
+      const b = Math.min(len, s + dash);
+      if (b > a) segs.push([a, b]);
+    }
+  }
+  const x0 = Math.round(x);
+  const y0 = Math.round(y);
+  const half = Math.floor(w / 2);
+  const box = (a: number, b: number, grow: number): [number, number, number, number] => {
+    const p0 = dx !== 0 ? x0 + dx * a : y0 + dy * a;
+    const p1 = dx !== 0 ? x0 + dx * b : y0 + dy * b;
+    const lo = Math.min(p0, p1) - grow;
+    const span = Math.abs(p1 - p0) + grow * 2;
+    return dx !== 0 ? [lo, y0 - half - grow, span, w + grow * 2] : [x0 - half - grow, lo, w + grow * 2, span];
+  };
+  if (opts.outline !== null) {
+    ctx.fillStyle = opts.outline ?? '#000';
+    for (const [a, b] of segs) ctx.fillRect(...box(a, b, 1));
+  }
+  ctx.fillStyle = color;
+  for (const [a, b] of segs) ctx.fillRect(...box(a, b, 0));
+}
+
+/** Outlined `t`-px-thick corner brackets (lock-on frame) */
+export function thickBrackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, len = 7, t = 2): void {
+  x = Math.round(x);
+  y = Math.round(y);
+  const arms = (grow: number): [number, number, number, number][] => [
+    [x - grow, y - grow, len + grow * 2, t + grow * 2],
+    [x - grow, y - grow, t + grow * 2, len + grow * 2],
+    [x + w - len - grow, y - grow, len + grow * 2, t + grow * 2],
+    [x + w - t - grow, y - grow, t + grow * 2, len + grow * 2],
+    [x - grow, y + h - t - grow, len + grow * 2, t + grow * 2],
+    [x - grow, y + h - len - grow, t + grow * 2, len + grow * 2],
+    [x + w - len - grow, y + h - t - grow, len + grow * 2, t + grow * 2],
+    [x + w - t - grow, y + h - len - grow, t + grow * 2, len + grow * 2],
+  ];
+  ctx.fillStyle = '#000';
+  for (const a of arms(1)) ctx.fillRect(...a);
+  ctx.fillStyle = color;
+  for (const a of arms(0)) ctx.fillRect(...a);
+}
+
+/** Outlined 4-arm target reticle with an open center (arms from `gap` to `gap + 3` px out) */
+export function reticle(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: string, gap = 2): void {
+  cx = Math.round(cx);
+  cy = Math.round(cy);
+  const arms = (g: number): [number, number, number, number][] => [
+    [cx - gap - 4 - g, cy - 1 - g, 4 + g * 2, 2 + g * 2],
+    [cx + gap + 1 - g, cy - 1 - g, 4 + g * 2, 2 + g * 2],
+    [cx - 1 - g, cy - gap - 4 - g, 2 + g * 2, 4 + g * 2],
+    [cx - 1 - g, cy + gap + 1 - g, 2 + g * 2, 4 + g * 2],
+  ];
+  ctx.fillStyle = '#000';
+  for (const a of arms(1)) ctx.fillRect(...a);
+  ctx.fillStyle = color;
+  for (const a of arms(0)) ctx.fillRect(...a);
+}
+
+/** 8x9 outlined chevron pointing right (C = fill, X = outline) */
+const CHEVRON_ROWS = [
+  'XXX.....',
+  'XCCX....',
+  '.XCCX...',
+  '..XCCX..',
+  '...XCCX.',
+  '..XCCX..',
+  '.XCCX...',
+  'XCCX....',
+  'XXX.....',
+] as const;
+
+/** Outlined chevron centered on (cx, cy) pointing toward `dir` (0 up, 1 right, 2 down, 3 left) */
+export function chevron(ctx: CanvasRenderingContext2D, cx: number, cy: number, dir: number, color: string, outline = '#000'): void {
+  const W = CHEVRON_ROWS[0].length;
+  const H = CHEVRON_ROWS.length;
+  const horiz = dir === 1 || dir === 3;
+  const x0 = Math.round(cx) - ((horiz ? W : H) >> 1);
+  const y0 = Math.round(cy) - ((horiz ? H : W) >> 1);
+  for (const pass of ['X', 'C'] as const) {
+    ctx.fillStyle = pass === 'X' ? outline : color;
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        if (CHEVRON_ROWS[j][i] !== pass) continue;
+        const [px, py] = dir === 1 ? [i, j] : dir === 3 ? [W - 1 - i, j] : dir === 2 ? [j, i] : [j, W - 1 - i];
+        ctx.fillRect(x0 + px, y0 + py, 1, 1);
+      }
+    }
+  }
+}
+
+/** 7x10 falling bomb (nose down), drawn over airstrike / mortar telegraphs */
+export const BOMB_ROWS = [
+  'XX.X.XX',
+  'XCXCXCX',
+  '.XXCXX.',
+  '.XCWCX.',
+  'XCWCCDX',
+  'XCWCCDX',
+  'XCCCCDX',
+  '.XCCDX.',
+  '..XDX..',
+  '...X...',
+] as const;
+export const BOMB_PALETTE = { X: '#000', C: '#6b7280', W: '#d4d4d8', D: '#3f3f46' } as const;
+
+/** Checker-dithered ellipse (drop shadows) */
+export function ditherEllipse(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number, color: string): void {
+  const ox = Math.round(cx);
+  const oy = Math.round(cy);
+  rx = Math.max(1, Math.round(rx));
+  ry = Math.max(1, Math.round(ry));
+  ctx.fillStyle = color;
+  for (let dy = -ry; dy <= ry; dy++) {
+    const span = Math.floor(rx * Math.sqrt(1 - (dy * dy) / (ry * ry)));
+    for (let dx = -span; dx <= span; dx++) {
+      if (((dx + dy) & 1) === 0) ctx.fillRect(ox + dx, oy + dy, 1, 1);
+    }
   }
 }
 

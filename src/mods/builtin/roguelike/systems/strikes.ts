@@ -1,5 +1,5 @@
-import { TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
+import { blockAt, spawnFireCross } from '../content/bosses/common';
 import type { PendingBlastZone, RunState } from '../types';
 
 /**
@@ -47,10 +47,7 @@ export function resolveStrike(engine: GameEngine, run: RunState, bl: PendingBlas
   engine.spawnFx('_B_32B', bl.x, bl.y);
   engine.playSfx('ExploseShort1');
   if (bl.fire) {
-    const tx = Math.floor(bl.x / TILE_SIZE);
-    const ty = Math.floor(bl.y / TILE_SIZE);
-    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-      engine.spawnFire(tx + dx, ty + dy, bl.team, bl.ownerId, 1, 2000);
-    }
+    const [tx, ty] = blockAt(bl.x, bl.y);
+    spawnFireCross(engine, tx, ty, bl.team, bl.ownerId, 1, 2000);
   }
 }

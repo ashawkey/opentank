@@ -1,7 +1,7 @@
 import { AuxItem, DIFFICULTIES, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank } from '../../../../../engine/entities';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { ring } from '../../render/pixelDraw';
+import { chunkyRing, ring } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
   bossAirstrike,
@@ -9,6 +9,7 @@ import {
   bossCdFactor,
   bossFloat,
   bossShell,
+  blockAt,
   bossVars,
   createBossMeta,
   damagePylons,
@@ -187,19 +188,23 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
   },
   tick({ engine, run }, bm, dt) {
     if (engine.state !== 'playing') return;
-    // The center frost shard (its straight Rapid shell) glazes a lane of ground as it flies
+    // The center frost shard (its straight Rapid shell) glazes a 2-tile-wide (hull-wide) lane as it flies
     for (const b of engine.bullets) {
       if (b.dead || b.ownerId !== bm.tankId || b.weapon !== WeaponType.Rapid || b.perpSpread !== 0) continue;
-      freezeGround(engine, Math.floor((b.x + 8) / TILE_SIZE), Math.floor((b.y + 8) / TILE_SIZE));
+      const [bx, by] = blockAt(b.x + 8, b.y + 8);
+      for (let oy = 0; oy <= 1; oy++) for (let ox = 0; ox <= 1; ox++) freezeGround(engine, bx + ox, by + oy);
     }
-    // Frost bombs freeze a disc of ground as they land (blasts tick after boss ticks this frame)
+    // Frost bombs freeze a disc of ground as they land (blasts tick after boss ticks this frame).
+    // The disc is centered on a tile corner (even width) so it lines up with 2x2 hulls.
     for (const bl of run.blasts) {
       if (bl.ownerId !== bm.tankId || bl.timerMs > dt) continue;
-      const cx = Math.floor(bl.x / TILE_SIZE);
-      const cy = Math.floor(bl.y / TILE_SIZE);
-      for (let dy = -FROST_RADIUS_TILES; dy <= FROST_RADIUS_TILES; dy++) {
-        for (let dx = -FROST_RADIUS_TILES; dx <= FROST_RADIUS_TILES; dx++) {
-          if (dx * dx + dy * dy <= FROST_RADIUS_TILES * FROST_RADIUS_TILES + 1) freezeGround(engine, cx + dx, cy + dy);
+      const [bx, by] = blockAt(bl.x, bl.y);
+      for (let dy = -FROST_RADIUS_TILES; dy <= FROST_RADIUS_TILES + 1; dy++) {
+        for (let dx = -FROST_RADIUS_TILES; dx <= FROST_RADIUS_TILES + 1; dx++) {
+          // Offsets of the tile centers from the corner, doubled to stay in integers
+          const ex = 2 * dx - 1;
+          const ey = 2 * dy - 1;
+          if (ex * ex + ey * ey <= 26) freezeGround(engine, bx + dx, by + dy);
         }
       }
     }
@@ -248,10 +253,10 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
     }
   },
   renderOverlay(ctx, { run }, bm, ox, oy, tick) {
-    // Frost bombs get an icy inner ring on top of the generic red telegraph
+    // Frost bombs get an icy segmented inner rim on top of the generic red telegraph
     for (const bl of run.blasts) {
       if (bl.ownerId !== bm.tankId) continue;
-      ring(ctx, bl.x + ox, bl.y + oy, bl.radiusPx - 4, '#cffafe', { dash: 2, gap: 3, phase: -(tick >> 1) });
+      chunkyRing(ctx, bl.x + ox, bl.y + oy, bl.radiusPx - 5, '#cffafe', { width: 1, segments: 12, duty: 0.5, phase: -(tick >> 2) / 4, outline: '#0e4a5c' });
     }
   },
 };

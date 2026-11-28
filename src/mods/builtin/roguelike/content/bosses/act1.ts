@@ -4,7 +4,7 @@ import type { TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { dither, rect, ring, ringPoint } from '../../render/pixelDraw';
+import { chevron, chunkyRing, dither, hazardStripes, rect, ringPoint } from '../../render/pixelDraw';
 import type { BossRuntimeMeta } from '../../types';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
@@ -174,21 +174,23 @@ export const MINEFIELD_QUEEN: BossBehavior = {
       const sx = m.x + 8 + ox;
       const sy = m.y + 8 + oy;
       if (v.detMs > 0) {
-        ring(ctx, sx, sy, 6 + ((tick >> 1) & 3), blink ? '#ffffff' : '#ff4040');
+        chunkyRing(ctx, sx, sy, 6 + ((tick >> 1) & 3), blink ? '#ffffff' : '#ff4040', { width: 1 });
       } else if (m.alpha <= 0) {
         rect(ctx, sx - 1, sy, 3, 1, '#7f1d1d');
         rect(ctx, sx, sy - 1, 1, 3, '#7f1d1d');
       }
     }
-    // Pattern preview: pulsing target rings on every tile that will receive a mine
+    // Pattern preview: a chunky target ring + reticle on every tile that will receive a mine
     if (v.patKind >= 0) {
       const urgent = v.patMs < 450;
+      const hot = urgent && blink ? '#ffffff' : '#f87171';
       for (const [tx, ty] of queenPatternTiles(v.patKind, v.patX, v.patY)) {
         if (!canPlaceQueenMine(engine, tx, ty)) continue;
         const sx = tx * TILE_SIZE + 16 + ox;
         const sy = ty * TILE_SIZE + 16 + oy;
-        ring(ctx, sx, sy, 6, urgent && blink ? '#ffffff' : '#f87171', { dash: 2, gap: 1, phase: tick >> 1 });
-        rect(ctx, sx - 1, sy - 1, 3, 3, '#b91c1c');
+        chunkyRing(ctx, sx, sy, 8, hot, { segments: 4, duty: 0.55, phase: (tick >> 2) / 4 });
+        rect(ctx, sx - 2, sy - 2, 4, 4, '#000');
+        rect(ctx, sx - 1, sy - 1, 2, 2, hot);
       }
     }
   },
@@ -398,19 +400,17 @@ export const SIEGE_CRUSHER: BossBehavior = {
       const w = horiz ? len : 32;
       const h = horiz ? 32 : len;
       const hot = v.modeMs < 350 && blink ? '#ffffff' : '#facc15';
-      dither(ctx, x0 + ox, y0 + oy, w, h, 'rgba(250,204,21,0.45)', tick >> 2);
-      rect(ctx, x0 + ox, y0 + oy, horiz ? w : 1, horiz ? 1 : h, hot);
-      rect(ctx, x0 + ox + (horiz ? 0 : 31), y0 + oy + (horiz ? 31 : 0), horiz ? w : 1, horiz ? 1 : h, hot);
+      // Construction-tape lane edges (yellow / black hazard stripes) around a sparse dithered band
+      dither(ctx, x0 + ox, y0 + oy + (horiz ? 4 : 0), horiz ? w : 32, horiz ? 24 : h, 'rgba(250,204,21,0.35)', tick >> 2);
       const sgn = dir === Direction.Right || dir === Direction.Down ? 1 : -1;
+      const scroll = -(tick >> 1) * sgn;
+      hazardStripes(ctx, x0 + ox, y0 + oy, horiz ? w : 4, horiz ? 4 : h, hot, '#000', scroll);
+      hazardStripes(ctx, x0 + ox + (horiz ? 0 : 28), y0 + oy + (horiz ? 28 : 0), horiz ? w : 4, horiz ? 4 : h, hot, '#000', scroll);
       for (let s = ((tick >> 1) % 16); s < len; s += 16) {
         const along = sgn > 0 ? s : len - s;
         const cx = horiz ? x0 + along : gx + 16;
         const cy = horiz ? gy + 16 : y0 + along;
-        // 9px chevron pointing along the lane
-        for (let k = -4; k <= 4; k++) {
-          const back = Math.abs(k) * sgn;
-          rect(ctx, (horiz ? cx - back : cx + k) + ox, (horiz ? cy + k : cy - back) + oy, 1, 1, hot);
-        }
+        chevron(ctx, cx + ox, cy + oy, dir, hot);
       }
     } else if (v.mode === CRUSH_STUN) {
       // Dazed: three stars orbit the hull

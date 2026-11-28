@@ -12,19 +12,27 @@ import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
 import { CHARGE_MAX_MS, CHARGE_TAP_MS, HEAT_MAX, WARDEN_GUARD_PX, getWardenOrigin } from '../systems/playerPassives';
 import type { RunState } from '../types';
 import {
+  BOMB_PALETTE,
+  BOMB_ROWS,
   COIN_PALETTE,
   COIN_ROWS,
   GOLD,
   SHIELD_PIP_EMPTY,
   SHIELD_PIP_ROWS,
+  axisBeam,
   box,
+  chevron,
+  chunkyRing,
   ditherDisc,
+  ditherEllipse,
   gauge,
   label,
   line,
   pattern,
   rect,
+  reticle,
   ring,
+  thickBrackets,
 } from './pixelDraw';
 
 const OX = -TILE_SIZE;
@@ -47,6 +55,49 @@ function dangerMark(ctx: CanvasRenderingContext2D, x: number, y: number, urgent:
   }
   rect(ctx, x - 1, y - 4, 3, 5, '#3a0000');
   rect(ctx, x - 1, y + 2, 3, 2, '#3a0000');
+}
+
+/** Telegraph palettes: rim / timing ring color, pale highlight, dithered ground tint */
+interface BlastPalette {
+  hot: string;
+  pale: string;
+  ground: string;
+}
+const BLAST_RED: BlastPalette = { hot: '#ff3c3c', pale: '#ffc0c0', ground: 'rgba(200,0,0,0.6)' };
+const BLAST_GOLD: BlastPalette = { hot: '#fbbf24', pale: '#fef08a', ground: 'rgba(160,110,0,0.55)' };
+const BLAST_ICE: BlastPalette = { hot: '#7dd3fc', pale: '#e0f7ff', ground: 'rgba(14,116,144,0.6)' };
+
+/**
+ * Area strike telegraph: sparse dithered ground, chunky segmented rim that crawls, an outlined
+ * timing ring closing in on the open reticle, and (when `bomb`) a falling bomb above its dithered shadow.
+ */
+function strikeZone(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  radius: number,
+  timerMs: number,
+  maxTimerMs: number,
+  pal: BlastPalette,
+  tick: number,
+  bomb: boolean
+): void {
+  const left = Math.max(0, timerMs / Math.max(1, maxTimerMs));
+  const urgent = timerMs < 300;
+  const flash = urgent && ((tick >> 1) & 1) === 1;
+  const hot = flash ? '#ffffff' : pal.hot;
+  ditherDisc(ctx, sx, sy, radius, pal.ground, tick >> 2, !urgent);
+  const segments = Math.max(8, Math.round(radius / 3) & ~1);
+  chunkyRing(ctx, sx, sy, radius, hot, { segments, duty: 0.6, phase: (tick >> 2) / 4 });
+  const inner = Math.round((radius - 3) * left);
+  if (inner >= 6) chunkyRing(ctx, sx, sy, inner, flash ? '#ffffff' : pal.pale, { width: 1 });
+  reticle(ctx, sx, sy, hot, urgent ? 1 : 3);
+  if (bomb && left > 0.08) {
+    // Shadow grows as the bomb drops from 40px above onto the reticle
+    const fall = left * left;
+    ditherEllipse(ctx, sx, sy + 1, 2 + Math.round(5 * (1 - fall)), 1 + Math.round(2 * (1 - fall)), 'rgba(0,0,0,0.75)');
+    pattern(ctx, BOMB_ROWS, BOMB_PALETTE, sx - 3, sy - 12 - Math.round(40 * fall));
+  }
 }
 
 /** 5x5 corner bracket used for target locks (top-left orientation; mirrored for others) */
@@ -98,19 +149,13 @@ export function renderRoguelikePlayfield(
     if (c.value >= 30) pattern(ctx, COIN_ROWS, COIN_PALETTE, c.x + OX - 1, c.y + OY - 7 - bob);
   }
 
-  // 2. Telegraphed blasts: dithered danger disc + shrinking marching ring + center cross
+  // 2. Telegraphed blasts, drawn like Tank.exe sprites: sparse dithered ground, chunky outlined
+  //    segmented rim, a closing timing ring, an open reticle and a falling bomb with a growing shadow
   for (const bl of run.blasts) {
-    const sx = bl.x + OX;
-    const sy = bl.y + OY;
-    const progress = 1 - Math.max(0, bl.timerMs / bl.maxTimerMs);
     const friendly = bl.team > 0;
-    const hot = friendly ? (bl.kind === 'bombard' ? '#fbbf24' : '#7dd3fc') : '#ff4040';
-    const dark = friendly ? (bl.kind === 'bombard' ? 'rgba(120,80,0,0.45)' : 'rgba(14,116,144,0.55)') : 'rgba(160,0,0,0.5)';
-    ditherDisc(ctx, sx, sy, bl.radiusPx, dark, tick >> 2);
-    ring(ctx, sx, sy, bl.radiusPx, hot, { dash: 3, gap: 2, phase: tick >> 1 });
-    ring(ctx, sx, sy, Math.max(3, Math.round(bl.radiusPx * (1 - progress))), progress > 0.7 && blink ? '#ffffff' : hot);
-    rect(ctx, sx - 3, sy, 7, 1, hot);
-    rect(ctx, sx, sy - 3, 1, 7, hot);
+    const pal = friendly ? (bl.kind === 'bombard' ? BLAST_GOLD : BLAST_ICE) : BLAST_RED;
+    strikeZone(ctx, bl.x + OX, bl.y + OY, bl.radiusPx, bl.timerMs, bl.maxTimerMs, pal, tick, bl.kind !== 'volatile');
+    if (bl.kind === 'volatile') dangerMark(ctx, bl.x + OX, bl.y + OY, bl.timerMs < 300, ((tick >> 1) & 1) === 1);
   }
 
   // 2b. Unblockable enemy attacks (mortar impact zones, arc discharge range, phase blink destinations):
@@ -122,28 +167,28 @@ export function renderRoguelikePlayfield(
     const urgent = d.timerMs < 300;
     const fast = ((tick >> 1) & 1) === 1;
     if (d.kind === 'mortar') {
-      ditherDisc(ctx, sx, sy, d.radiusPx, 'rgba(200,0,0,0.5)', tick >> 2);
-      ring(ctx, sx, sy, d.radiusPx, urgent && fast ? '#ffffff' : '#ff3030', { dash: 3, gap: 2, phase: tick >> 1 });
-      ring(ctx, sx, sy, Math.max(3, Math.round(d.radiusPx * (1 - progress))), '#ffb0b0');
-      // Incoming shell shadow shrinking onto the target
-      rect(ctx, sx - 1, sy - Math.round(30 * (1 - progress)) - 1, 3, 3, '#ffe0e0');
-      dangerMark(ctx, sx, sy, urgent, fast);
+      strikeZone(ctx, sx, sy, d.radiusPx, d.timerMs, d.maxTimerMs, BLAST_RED, tick, true);
+      dangerMark(ctx, sx + d.radiusPx - 4, sy - d.radiusPx + 4, urgent, fast);
     } else if (d.kind === 'arc') {
-      ring(ctx, sx, sy, d.radiusPx, urgent && fast ? '#ffffff' : '#ff3030', { dash: 4, gap: 3, phase: -(tick >> 1) });
-      ring(ctx, sx, sy, Math.max(4, Math.round(d.radiusPx * progress)), 'rgba(255,80,80,0.8)');
-      dangerMark(ctx, sx + 24, sy - 8, urgent, fast);
+      const hot = urgent && fast ? '#ffffff' : BLAST_RED.hot;
+      ditherDisc(ctx, sx, sy, d.radiusPx, BLAST_RED.ground, tick >> 2, true);
+      chunkyRing(ctx, sx, sy, d.radiusPx, hot, { segments: 16, duty: 0.55, phase: -(tick >> 2) / 4 });
+      // Charge ring grows out from the hull toward the rim, with spark ticks riding on it
+      const r = Math.max(6, Math.round(d.radiusPx * progress));
+      chunkyRing(ctx, sx, sy, r, BLAST_RED.pale, { width: 1, segments: 8, duty: 0.35, phase: (tick >> 1) / 8 });
+      dangerMark(ctx, sx + 24, sy - 10, urgent, fast);
     } else if (d.kind === 'phase') {
-      brackets(ctx, sx - 18, sy - 18, 36, 36, urgent && fast ? '#ffffff' : '#ff3030', 6);
+      const o = urgent ? 0 : Math.round(6 * (1 - progress));
+      thickBrackets(ctx, sx - 17 - o, sy - 17 - o, 34 + o * 2, 34 + o * 2, urgent && fast ? '#ffffff' : BLAST_RED.hot, 8);
       dangerMark(ctx, sx, sy, urgent, fast);
     }
   }
-  // Heavy enemy shells (survive one interception) and unblockable bolts glow red
+  // Heavy enemy shells (survive one interception) and unblockable bolts: a spinning chunky red halo
   for (const bl of engine.bullets) {
     if (bl.dead || bl.team !== 0 || (!bl.guard && !bl.noIntercept)) continue;
     const bx = Math.round(bl.x + 8 + OX);
     const by = Math.round(bl.y + 8 + OY);
-    ring(ctx, bx, by, 6, blink ? '#ffffff' : '#ff3030');
-    ring(ctx, bx, by, 7, 'rgba(120,0,0,0.7)');
+    chunkyRing(ctx, bx, by, 7, blink ? '#ffffff' : BLAST_RED.hot, { segments: 4, duty: 0.6, phase: (tick >> 1) / 4 });
   }
 
   // Arc lightning FX (player = cyan, enemy = red)
@@ -163,20 +208,21 @@ export function renderRoguelikePlayfield(
     }
   }
 
-  // 3. Sniper lasers (boss railgun & veteran snipers): dashed red guide, solid red + white core just before firing
+  // 3. Sniper lasers (boss railgun & veteran snipers): a dashed block lane marching out of the barrel,
+  //    snapping to a solid outlined beam with a flashing white core just before firing
   for (const ls of run.lasers) {
-    const sx = ls.x + OX;
-    const sy = ls.y + OY;
-    const ex = sx + DIR_DX[ls.dir] * 640;
-    const ey = sy + DIR_DY[ls.dir] * 640;
+    const sx = ls.x + OX + DIR_DX[ls.dir] * 18;
+    const sy = ls.y + OY + DIR_DY[ls.dir] * 18;
     const urgent = ls.timerMs < 350;
     if (urgent) {
-      line(ctx, sx, sy, ex, ey, '#ff4040', { size: 3 });
-      line(ctx, sx, sy, ex, ey, blink ? '#ffffff' : '#ffd0d0', { size: 1 });
+      axisBeam(ctx, sx, sy, ls.dir, 640, 6, BLAST_RED.hot);
+      axisBeam(ctx, sx, sy, ls.dir, 640, 2, blink ? '#ffffff' : BLAST_RED.pale, { outline: null });
     } else {
-      line(ctx, sx, sy, ex, ey, '#ff4040', { dash: 6, gap: 4, phase: -(tick >> 1) });
+      axisBeam(ctx, sx, sy, ls.dir, 640, 2, BLAST_RED.hot, { dash: 8, gap: 6, phase: tick >> 1 });
+      // Muzzle chevron points down the lane
+      chevron(ctx, sx + DIR_DX[ls.dir] * 2, sy + DIR_DY[ls.dir] * 2, ls.dir, blink ? BLAST_RED.pale : BLAST_RED.hot);
     }
-    dangerMark(ctx, sx + 24, sy - 8, urgent, ((tick >> 1) & 1) === 1);
+    dangerMark(ctx, ls.x + OX + 24, ls.y + OY - 10, urgent, ((tick >> 1) & 1) === 1);
   }
 
   // 4. Players: shield bubble (native Tank_T style arcs), sniper lock, Moon-shield front plate
@@ -216,7 +262,7 @@ export function renderRoguelikePlayfield(
       const f = Math.min(1, (b.chargeMs ?? 0) / CHARGE_MAX_MS);
       const full = (b.chargeMs ?? 0) >= CHARGE_MAX_MS;
       gauge(ctx, cx - 12, gy - 4, 24, 2, f, full ? (blink ? '#ffffff' : '#e2e8f0') : (b.chargeMs ?? 0) >= CHARGE_TAP_MS ? '#94a3b8' : '#475569', { frame: false, back: 'rgba(0,0,0,0.6)' });
-      if (full) line(ctx, cx, cy, cx + DIR_DX[pt.dir] * 200, cy + DIR_DY[pt.dir] * 200, 'rgba(226,232,240,0.55)', { dash: 2, gap: 3, phase: -(tick >> 1) });
+      if (full) axisBeam(ctx, cx + DIR_DX[pt.dir] * 18, cy + DIR_DY[pt.dir] * 18, pt.dir, 182, 2, '#e2e8f0', { dash: 2, gap: 6, phase: tick >> 1 });
     }
     if (b.submerged) ring(ctx, cx, cy, 15, blink ? '#5eead4' : '#0d9488', { dash: 2, gap: 2, phase: tick });
     // Vanguard momentum pips

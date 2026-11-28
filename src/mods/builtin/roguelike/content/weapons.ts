@@ -277,7 +277,7 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
   [SUB_FROST]: [
     { en: 'Frost shell: each hit chills (-20% speed), 3 chills freeze for 1.5s.', zh: '冰霜弹：每次命中叠 1 层寒冷（-20% 移速），3 层冻结 1.5 秒。' },
     { en: 'Freeze lasts 2s, shell speed +30%.', zh: '冻结 2 秒，弹速 +30%。' },
-    { en: 'Impacts freeze a 3x3 patch of ground into ice.', zh: '命中点生成 3×3 冰面。' },
+    { en: 'Impacts freeze a 4x4 patch of ground into ice.', zh: '命中点生成 4×4 冰面。' },
   ],
   [WeaponType.Rapid]: [
     { en: 'Fast tracer stream.', zh: '高速曳光弹连射。' },

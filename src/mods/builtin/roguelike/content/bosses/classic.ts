@@ -10,6 +10,7 @@ import {
   enrageThreshold,
   placePylons,
   spawnBossTank,
+  spawnFireBlock,
   steerBoss,
   updatePylons,
 } from './common';
@@ -187,10 +188,10 @@ export const OMEGA_CORE: BossBehavior = {
       bm.phase = 3;
       bm.enraged = true;
       bossFloat(engine, tank, 'PHASE 3: OVERLOAD!', '三阶段：终极过载!');
-      // Light perimeter fire ring!
-      for (let tx = 2; tx <= 39; tx += 3) {
-        engine.spawnFire(tx, 2, 0, tank.id, 3, 18000);
-        engine.spawnFire(tx, 29, 0, tank.id, 3, 18000);
+      // Light perimeter fire ring! (hull-sized 2x2 blocks with 4-tile gaps)
+      for (let tx = 2; tx <= 38; tx += 6) {
+        spawnFireBlock(engine, tx, 2, 0, tank.id, 3, 18000);
+        spawnFireBlock(engine, tx, 28, 0, tank.id, 3, 18000);
       }
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);

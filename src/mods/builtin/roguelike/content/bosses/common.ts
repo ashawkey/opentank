@@ -101,6 +101,53 @@ export function smashBricksAhead(engine: GameEngine, tank: TankEntity, dir: Dire
   return n;
 }
 
+/** Top-left internal tile of the 2x2 (tank-sized) block centered on pixel (x, y), snapped to the nearest tile corner */
+export function blockAt(x: number, y: number): [number, number] {
+  return [Math.round(x / TILE_SIZE) - 1, Math.round(y / TILE_SIZE) - 1];
+}
+
+/** Top-left internal tile of the 2x2 block right behind a hull (opposite its facing) */
+export function blockBehind(tank: TankEntity): [number, number] {
+  const [bx, by] = blockAt(tank.x + 16, tank.y + 16);
+  return [bx - DIR_DX[tank.dir] * 2, by - DIR_DY[tank.dir] * 2];
+}
+
+/** Fire on the 2x2 block with top-left internal tile (tx, ty), so trails match the 2-tile-wide hulls */
+export function spawnFireBlock(
+  engine: GameEngine,
+  tx: number,
+  ty: number,
+  team: number,
+  ownerId: number,
+  level: number,
+  lifeMs?: number
+): void {
+  for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++) engine.spawnFire(tx + dx, ty + dy, team, ownerId, level, lifeMs);
+}
+
+/**
+ * Fire on a 2-tile-wide cross: the 2x2 block at (tx, ty) plus one 2x2 block on each side.
+ * `withCenter = false` leaves only the 4 arms (a ring around a hull-sized block).
+ */
+export function spawnFireCross(
+  engine: GameEngine,
+  tx: number,
+  ty: number,
+  team: number,
+  ownerId: number,
+  level: number,
+  lifeMs?: number,
+  withCenter = true
+): void {
+  if (withCenter) spawnFireBlock(engine, tx, ty, team, ownerId, level, lifeMs);
+  for (let d = 0; d < 4; d++) spawnFireBlock(engine, tx + DIR_DX[d] * 2, ty + DIR_DY[d] * 2, team, ownerId, level, lifeMs);
+}
+
+/** Fire on the 4x4 square centered on a hull-sized block (top-left internal tile (tx, ty)) */
+export function spawnFireSquare(engine: GameEngine, tx: number, ty: number, team: number, ownerId: number, level: number): void {
+  for (let dy = -1; dy <= 2; dy++) for (let dx = -1; dx <= 2; dx++) engine.spawnFire(tx + dx, ty + dy, team, ownerId, level);
+}
+
 /** Turns open ground (no wall, no water / ice) at internal tile coords into ice */
 export function freezeGround(engine: GameEngine, tx: number, ty: number): boolean {
   if (tx < 1 || ty < 1 || tx > MAP_COLS - 2 || ty > MAP_ROWS - 2) return false;

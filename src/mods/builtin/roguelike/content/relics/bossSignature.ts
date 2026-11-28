@@ -10,7 +10,7 @@ export const BOSS_SIGNATURE_RELICS: readonly RelicDef[] = [
     id: 'sig_inferno_core',
     rarity: 'boss',
     name: { en: 'Inferno Core', zh: '焦土核心' },
-    description: { en: 'Every kill sets a 3x3 blaze on the wreck, but Max Hull -1.', zh: '每次击杀在残骸处燃起 3×3 烈火，但车体上限 -1。' },
+    description: { en: 'Every kill sets a 4x4 blaze on the wreck, but Max Hull -1.', zh: '每次击杀在残骸处燃起 4×4 烈火，但车体上限 -1。' },
     visualKey: 'relic_sig_inferno_core',
     modifiers: { maxHullFlat: -1 },
     tags: ['fire'],

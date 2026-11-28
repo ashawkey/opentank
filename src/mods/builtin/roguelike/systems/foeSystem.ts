@@ -5,6 +5,7 @@ import { hasActLaw } from '../content/actLaws';
 import { ELITE_AFFIX_LIST } from '../content/affixes';
 import { FOE_VARIANTS, FOE_VARIANT_LIST, VETERAN_TRAITS, VETERAN_TRAIT_LIST, variantChance, veteranChances } from '../content/veterans';
 import type { EliteAffixId, EliteRuntimeMeta, RunState, VeteranTraitId } from '../types';
+import { blockBehind, spawnFireBlock } from '../content/bosses/common';
 import { getNearestPlayer } from './aiUtil';
 import { chillPlayer, ensureFoe, getFoe, isFoeStunned, pushDanger, stunFoe, updateDangers, updateFoeTimers, updateFoeVariant } from './specialWeapons';
 
@@ -319,11 +320,10 @@ function updateEliteAbilities(engine: GameEngine, run: RunState, tank: TankEntit
       }
     }
   }
-  // Scorch: flames behind it while moving
+  // Scorch: a hull-wide (2x2) patch of flames behind it while moving
   if (em.affixes.includes('scorch') && tank.speed > 0 && engine.tickCount % 10 === 0) {
-    const tx = Math.floor((tank.x + 16) / TILE_SIZE) - DIR_DX[tank.dir] * 2;
-    const ty = Math.floor((tank.y + 16) / TILE_SIZE) - DIR_DY[tank.dir] * 2;
-    engine.spawnFire(tx, ty, 0, tank.id, 0, 2500);
+    const [tx, ty] = blockBehind(tank);
+    spawnFireBlock(engine, tx, ty, 0, tank.id, 0, 2500);
   }
 }
 

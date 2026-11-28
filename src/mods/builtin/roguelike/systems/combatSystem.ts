@@ -14,6 +14,7 @@ import {
 import { createEnemyTank, MineEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine, PlayerInputState } from '../../../../engine/gameEngine';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
+import { blockAt, blockBehind, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
 import { getMainGunProfile, getMuzzleSway, subAmmoBase, subCarrierWeapon } from '../content/weapons';
@@ -382,17 +383,14 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
 
   }
 
-  // 3b. Mine Lv3: landing launched enemies leave a ring of friendly fire
+  // 3b. Mine Lv3: landing launched enemies leave a ring of friendly fire (4 hull-sized blocks around them)
   for (const ft of engine.flyingTanks) {
     if (ft.dead || ft.tank.isPlayer || ft.attackerTeam <= 0) continue;
     const owner = getPlayerBuild(run, ft.attackerTeam as 1 | 2);
     if (owner.subWeapon !== WeaponType.Mine || owner.subLevel < 3) continue;
     if (ft.vz < 0 && ft.z + (ft.vz * dt) / 1000 <= 2) {
-      const tx = Math.floor((ft.x + 16) / TILE_SIZE);
-      const ty = Math.floor((ft.y + 16) / TILE_SIZE);
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        engine.spawnFire(tx + dx, ty + dy, ft.attackerTeam, ft.attackerId, 1);
-      }
+      const [tx, ty] = blockAt(ft.x + 16, ft.y + 16);
+      spawnFireCross(engine, tx, ty, ft.attackerTeam, ft.attackerId, 1, undefined, false);
     }
   }
 
@@ -701,9 +699,8 @@ function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEnti
   }
 
   if (hasRelic(b, 'boss_afterburner') && playing && moved > 0 && engine.tickCount % AFTERBURNER_TICKS === 0) {
-    const tx = Math.floor((pt.x + 16) / TILE_SIZE) - DIR_DX[pt.dir] * 2;
-    const ty = Math.floor((pt.y + 16) / TILE_SIZE) - DIR_DY[pt.dir] * 2;
-    engine.spawnFire(tx, ty, pt.team, pt.id, 0);
+    const [tx, ty] = blockBehind(pt);
+    spawnFireBlock(engine, tx, ty, pt.team, pt.id, 0);
   }
 
   if (hasRelic(b, 'boss_ammo_printer') && playing && engine.tickCount % AMMO_PRINTER_TICKS === 0) {
