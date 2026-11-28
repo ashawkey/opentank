@@ -116,9 +116,11 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(upgradeWeapon(b, 'main')).toBe(false);
     expect(b.mainLevel).toBe(3);
 
-    // Standard Lv3: -50% reload & +1 damage/pierce, only on the main cannon
+    // Standard Lv3: 5-round magazine, 220ms interval, 1.3s reload & +1 damage/pierce, only on the main cannon
     const mainStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
-    expect(mainStats.fireCooldownMult).toBeCloseTo(0.5);
+    expect(mainStats.magSize).toBe(5);
+    expect(mainStats.fireIntervalMs).toBe(220);
+    expect(mainStats.magReloadMs).toBe(1300);
     expect(mainStats.bulletLifeBonus).toBe(1);
     const subStats = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
     expect(subStats.fireCooldownMult).toBe(1);
@@ -149,7 +151,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(b2.maxHull).toBe(6);
   });
 
-  it('makes main-cannon reload the fire-rate limit: slow at Lv1, near-seamless at Standard Lv3, relics stack', () => {
+  it('fires the main cannon in magazines: short interval inside a magazine, then a long reload; stats are separate', () => {
     const { engine } = bootRoguelike(777);
     const run = getRunState(engine);
     const b = run.players['1'];
@@ -157,31 +159,62 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
     pTank.invulnMs = 1e9;
     const hold = { ...emptyInput(), fireNormal: true };
-    const avgGapMs = (level: number) => {
+    /** Shot times (ms) over `ticks` ticks of holding the trigger from a fresh magazine */
+    const shotTimes = (level: number, ticks = 200) => {
       b.mainLevel = level;
       pTank.fireCooldownMs = 0;
+      b.magAmmo = undefined;
+      b.magReloading = false;
       const shots: number[] = [];
       let seen = new Set(engine.bullets.map((x) => x.id));
-      for (let i = 0; i < 250; i++) {
+      for (let i = 0; i < ticks; i++) {
         engine.stepFixedTick(FIXED_TICK_MS, hold, emptyInput());
         if (engine.bullets.some((x) => x.ownerId === pTank.id && !seen.has(x.id))) shots.push(i * FIXED_TICK_MS);
         seen = new Set(engine.bullets.map((x) => x.id));
       }
-      return (shots[shots.length - 1] - shots[0]) / (shots.length - 1);
+      return shots;
     };
-    const lv1 = avgGapMs(1);
-    const lv3 = avgGapMs(3);
-    expect(lv1).toBeGreaterThan(740); // 800ms base reload (quantized to the 25Hz control tick)
-    expect(lv3).toBeLessThan(420); // Standard Lv3 -50% -> ~400ms, no bullet-slot stalls
+    // Standard Lv1: 3-round magazine (280ms interval), then a 1.6s reload
+    const lv1 = shotTimes(1);
+    const gaps = lv1.slice(1).map((t, i) => t - lv1[i]);
+    expect(gaps[0]).toBeLessThan(330);
+    expect(gaps[1]).toBeLessThan(330);
+    expect(gaps[2]).toBeGreaterThan(1500);
+    expect(b.magReloading || (b.magAmmo ?? 0) > 0).toBe(true);
+
+    // Reload and interval are separate stats: Quick-Release Breech only shortens the reload
+    const base = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
     grantRelicToBuild(b, 'quick_breech');
-    expect(avgGapMs(3)).toBeLessThan(lv3 - 40); // reload relics still matter on top of Lv3 (-18%)
-    // Boss reload is its own multiplicative layer: Chrono-Trigger scales reload x0.65
-    const before = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult;
+    const qb = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
+    expect(qb.magReloadMs).toBe(Math.round(base.magReloadMs * 0.75));
+    expect(qb.fireIntervalMs).toBe(base.fireIntervalMs);
+    // Extended Drum adds rounds; Chrono-Trigger scales the interval x0.7 and adds 2 rounds
+    grantRelicToBuild(b, 'extended_drum');
+    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).magSize).toBe(base.magSize + 2);
     grantRelicToBuild(b, 'boss_hyper_overclock', true, run);
-    expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).fireCooldownMult).toBeCloseTo(before * 0.65);
+    const chrono = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
+    expect(chrono.fireIntervalMs).toBe(Math.round(base.fireIntervalMs * 0.7));
+    expect(chrono.magSize).toBe(base.magSize + 4);
+
+    // Gatling: long belt, very short interval, long reload
+    switchMainGun(b, 'gatling');
+    b.mainLevel = 3;
+    const gat = computeEffectiveBuildStats(run, createFreshRunState('tempest', 0).players['1'], undefined, undefined, WeaponType.Normal);
+    expect(gat.fireIntervalMs).toBeLessThanOrEqual(130);
+    expect(gat.magReloadMs).toBeGreaterThanOrEqual(2700);
+
+    // Tactical top-off: a partial magazine refills after a pause without firing
+    switchMainGun(b, 'standard');
+    b.mainLevel = 1;
+    b.relics = {};
+    b.magAmmo = 1;
+    b.magReloading = false;
+    pTank.fireCooldownMs = 0;
+    for (let i = 0; i < 150; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.magAmmo).toBe(3);
   });
 
-  it('Autoloader: every kill instantly finishes the reload', () => {
+  it('Autoloader: every kill returns a round (finishing an empty-magazine reload with 1 round)', () => {
     const { engine } = bootRoguelike(778);
     const run = getRunState(engine);
     const b = run.players['1'];
@@ -190,11 +223,15 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     enemy.spawnAnimMs = 0;
     engine.tanks.push(enemy);
     grantRelicToBuild(b, 'autoloader', true, run);
-    pTank.fireCooldownMs = 900;
+    pTank.fireCooldownMs = 2400;
+    b.magReloading = true;
+    b.magAmmo = 0;
     enemy.armor = 1;
     engine.damageTank(enemy, 5, pTank.team, pTank.id);
     expect(enemy.dead).toBe(true);
-    expect(pTank.fireCooldownMs).toBe(0);
+    expect(b.magReloading).toBe(false);
+    expect(b.magAmmo).toBe(1);
+    expect(pTank.fireCooldownMs).toBeLessThan(600);
   });
 
   it('makes move speed a run stat: wide chassis spread, speed relics, 2x cap, and unlimited Sapper mines', () => {
@@ -202,12 +239,12 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const speedOf = (id: Parameters<typeof createFreshRunState>[0]) =>
       computeEffectiveBuildStats(run, createFreshRunState(id, 0).players['1']).maxSpeedMult;
     expect(speedOf('sapper')).toBeCloseTo(1.35);
-    expect(speedOf('bastion')).toBeCloseTo(0.75);
+    expect(speedOf('bastion')).toBeCloseTo(0.8);
 
     const b = run.players['1'];
     grantRelicToBuild(b, 'turbo_tracks');
     grantRelicToBuild(b, 'boss_overdrive_engine');
-    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.8);
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.75);
     b.speedBurstMs = 1000;
     grantRelicToBuild(b, 'adrenaline_injector');
     expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBe(2); // capped
@@ -243,6 +280,8 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const fire = () => {
       engine.bullets = [];
       pTank.fireCooldownMs = 0;
+      b.magAmmo = undefined;
+      b.magReloading = false;
       engine.tryFireWeapon(pTank, WeaponType.Normal);
       return engine.bullets.filter((x) => x.ownerId === pTank.id);
     };
@@ -291,7 +330,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     grantRelicToBuild(b, 'quick_breech');
     const after = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal);
     expect(after.rangeMult).toBeCloseTo(before.rangeMult + 0.35);
-    expect(after.fireCooldownMult).toBeLessThan(before.fireCooldownMult);
+    expect(after.magReloadMs).toBeLessThan(before.magReloadMs);
     const sub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid);
     expect(sub.fireCooldownMult).toBe(1);
     expect(sub.rangeMult).toBe(1);
@@ -687,8 +726,8 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(engine.floatingTexts.length).toBe(1);
     expect(engine.floatingTexts[0].payload).toEqual({
       kind: 'localized',
-      en: 'EMP FREEZE 10s',
-      zh: '电磁冻结 10秒',
+      en: 'EMP FREEZE 8s',
+      zh: '电磁冻结 8秒',
     });
 
     // Verify beforeRenderHud cancels vanilla HUD while Roguelike run is active
@@ -731,22 +770,23 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     engine.spawnCookieAt(100, 100, CookieType.HoldEnemy, 5000);
     expect(engine.cookies.map((c) => c.cookieType)).toEqual([CookieType.Caisson, CookieType.HoldEnemy]);
 
-    // (5) Pickup buffs: Aegis 10s (+5s relic), EMP Freeze 10s (+5s relic), Shockwave 5 dmg (+5 relic)
+    // (5) Pickup buffs: Aegis 8s (+3s relic), EMP Freeze 8s (+3s relic), Shockwave 4 dmg (+3 relic)
     pTank.invulnMs = 0;
     engine.applyCookieEffect(pTank, CookieType.Helmet);
-    expect(pTank.invulnMs).toBe(10000);
+    expect(pTank.invulnMs).toBe(8000);
     grantRelicToBuild(b, 'aegis_extender', true, run);
     pTank.invulnMs = 0;
     engine.applyCookieEffect(pTank, CookieType.Helmet);
-    expect(pTank.invulnMs).toBe(15000);
+    expect(pTank.invulnMs).toBe(11000);
 
     engine.holdEnemyMs = 0;
     engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
-    expect(engine.holdEnemyMs).toBe(10000);
+    expect(engine.holdEnemyMs).toBe(8000);
     grantRelicToBuild(b, 'cryo_capacitor', true, run);
     engine.holdEnemyMs = 0;
     engine.applyCookieEffect(pTank, CookieType.HoldEnemy);
-    expect(engine.holdEnemyMs).toBe(15000);
+    expect(engine.holdEnemyMs).toBe(11000);
+    engine.holdEnemyMs = 0;
 
     grantRelicToBuild(b, 'shockwave_amplifier', true, run);
     const dummy = engine.tanks.find((t) => !t.isPlayer && !t.dead);
@@ -756,8 +796,44 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       dummy.maxArmor = 20;
       dummy.armor = 20;
       engine.applyCookieEffect(pTank, CookieType.Bomb);
-      expect(dummy.armor).toBe(10);
+      expect(dummy.armor).toBe(13);
     }
+
+    // (5b) Tactical drops: ~13% of drops, none while a Shockwave / Freeze lock is active
+    const tacticalShare = (boosts?: Parameters<typeof rollRoguelikeDrop>[2]) => {
+      const r = new DelphiRng(7);
+      let n = 0;
+      for (let i = 0; i < 4000; i++) {
+        const c = rollRoguelikeDrop(r, 0, boosts);
+        if (c === CookieType.HoldEnemy || c === CookieType.Helmet || c === CookieType.Bomb) n++;
+      }
+      return n / 4000;
+    };
+    expect(tacticalShare()).toBeGreaterThan(0.1);
+    expect(tacticalShare()).toBeLessThan(0.17);
+    expect(tacticalShare({ noTactical: true })).toBe(0);
+    // Each matching relic doubles its own cookie's drop rate (several relics simply stack independently)
+    const shareOf = (cookie: CookieType, boosts?: Parameters<typeof rollRoguelikeDrop>[2]) => {
+      const r = new DelphiRng(8);
+      let n = 0;
+      for (let i = 0; i < 8000; i++) if (rollRoguelikeDrop(r, 0, boosts) === cookie) n++;
+      return n / 8000;
+    };
+    for (const [cookie, key] of [
+      [CookieType.HoldEnemy, 'cryo'],
+      [CookieType.Helmet, 'aegis'],
+      [CookieType.Bomb, 'shockwave'],
+    ] as const) {
+      const base = shareOf(cookie);
+      const boosted = shareOf(cookie, { [key]: true });
+      expect(boosted, key).toBeGreaterThan(base * 1.6);
+      expect(boosted, key).toBeLessThan(base * 2.4);
+    }
+    const all = { cryo: true, aegis: true, shockwave: true };
+    expect(tacticalShare(all)).toBeLessThan(0.3);
+    expect(tacticalShare({ ...all, noTactical: true })).toBe(0);
+    // Shockwave kills cannot chain into more tactical drops
+    expect(run.tacticalLockMs ?? 0).toBeGreaterThan(0);
 
     // (6) Yellow Heart repairs 1 Hull; hidden treasure caches repair 2 Hull (capped at max)
     pTank.armor = 1;

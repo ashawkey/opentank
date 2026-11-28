@@ -1,8 +1,8 @@
-import { AuxItem, WEAPONS, WeaponType } from '../../../data/constants';
+import { AuxItem, WeaponType } from '../../../data/constants';
 import type { GameEngine } from '../../../engine/gameEngine';
 import { getChassisDef } from './content/chassis';
 import { getRelicDef, getRelicMaxStacks } from './content/relics';
-import { MAX_WEAPON_LEVEL, getMaxSpecialAmmo } from './content/weapons';
+import { MAX_WEAPON_LEVEL, getMaxSpecialAmmo, subAmmoBase } from './content/weapons';
 import {
   ChassisId,
   MainGunId,
@@ -11,6 +11,7 @@ import {
   ROGUELIKE_MOD_ID,
   RUN_STATE_VERSION,
   RunState,
+  SubWeaponId,
   WeaponSlot,
 } from './types';
 
@@ -23,8 +24,8 @@ export function createPlayerMenuState(): PlayerMenuState {
 }
 
 /** Sub-weapon ammo granted by an Ammo Crate (Caisson) pickup or Bandolier at battle start */
-export function ammoCookieRefillFor(weapon: WeaponType): number {
-  return Math.max(4, Math.round(WEAPONS[weapon].ammoBase * 0.4));
+export function ammoCookieRefillFor(weapon: SubWeaponId): number {
+  return Math.max(4, Math.round(subAmmoBase(weapon) * 0.4));
 }
 
 /** Extended Magazine: +50% max sub-weapon ammo per stack */
@@ -34,10 +35,14 @@ export const EXTENDED_MAG_PCT = 50;
 export const MINE_SATCHEL_PCT = 100;
 export const AMMO_PRINTER_MAX_PCT = -50;
 
-export function maxAmmoFor(weapon: WeaponType, build?: PlayerBuildState): number {
-  const base = getMaxSpecialAmmo(WEAPONS[weapon].ammoBase);
+/** Depot sub-weapon mastery: +50% max ammo */
+export const SUB_MASTERY_AMMO_PCT = 50;
+
+export function maxAmmoFor(weapon: SubWeaponId, build?: PlayerBuildState): number {
+  const base = getMaxSpecialAmmo(subAmmoBase(weapon));
   if (!build) return base;
   let pct = 100 + getRelicStacks(build, 'extended_mag') * EXTENDED_MAG_PCT;
+  if (build.subMastery) pct += SUB_MASTERY_AMMO_PCT;
   if (weapon === WeaponType.Mine) pct += getRelicStacks(build, 'mine_satchel') * MINE_SATCHEL_PCT;
   if (hasRelic(build, 'boss_ammo_printer')) pct += AMMO_PRINTER_MAX_PCT;
   return Math.max(1, Math.floor((base * pct) / 100));
@@ -67,7 +72,7 @@ export function createPlayerBuildFromChassis(
     mainLevel: 1,
     subWeapon: c.startingSub,
     subLevel: 1,
-    specialAmmo: WEAPONS[c.startingSub].ammoBase,
+    specialAmmo: subAmmoBase(c.startingSub),
     mainShotCount: 0,
     gold: STARTING_GOLD,
     relics: {},
@@ -255,11 +260,12 @@ export function upgradeWeapon(build: PlayerBuildState, slot: WeaponSlot): boolea
 /** Swapping keeps the slot's level (you upgrade the mount, not the gun). */
 export function switchMainGun(build: PlayerBuildState, gun: MainGunId): void {
   build.mainGun = gun;
+  build.magAmmo = undefined; // refilled to the new gun's magazine at the next battle
 }
 
-export function switchSubWeapon(build: PlayerBuildState, weapon: WeaponType): void {
+export function switchSubWeapon(build: PlayerBuildState, weapon: SubWeaponId): void {
   build.subWeapon = weapon;
-  build.specialAmmo = WEAPONS[weapon].ammoBase;
+  build.specialAmmo = subAmmoBase(weapon);
 }
 
 export function repairHull(build: PlayerBuildState, amount: number): number {

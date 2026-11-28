@@ -45,6 +45,7 @@ import {
   formatUnlockLabel,
   loadMetaProfile,
 } from '../builtin/roguelike/systems/metaProgression';
+import { resetBattlePassives } from '../builtin/roguelike/systems/playerPassives';
 import { STORAGE_ROGUELIKE_META, type ChassisId, type RunState } from '../builtin/roguelike/types';
 
 const NEW_CHASSIS: readonly ChassisId[] = ['falcon', 'tempest', 'scavenger', 'warden'];
@@ -86,8 +87,11 @@ function bootRoguelike(seed: number) {
     e.armor = 1;
     engine.damageTank(e, 5, 1, pTank.id);
   };
+  /** One main-cannon shot from a ready (full-magazine) cannon */
   const fireMain = () => {
     pTank.fireCooldownMs = 0;
+    b.magReloading = false;
+    if ((b.magAmmo ?? 1) <= 0) b.magAmmo = undefined;
     engine.tryFireWeapon(pTank, WeaponType.Normal);
     return engine.bullets[engine.bullets.length - 1];
   };
@@ -121,8 +125,8 @@ function clearAround(engine: GameEngine, t: TankEntity, r = 3): void {
   for (let y = ty - r; y <= ty + r; y++) for (let x = tx - r; x <= tx + r; x++) engine.map.set1(x, y, -1, false);
 }
 
-const mainReload = (run: RunState, b: RunState['players']['1'], engine?: GameEngine, tank?: TankEntity) =>
-  computeEffectiveBuildStats(run, b, engine, tank, WeaponType.Normal).fireCooldownMult;
+const mainStats = (run: RunState, b: RunState['players']['1'], engine?: GameEngine, tank?: TankEntity) =>
+  computeEffectiveBuildStats(run, b, engine, tank, WeaponType.Normal);
 
 describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
   beforeAll(() => {
@@ -223,7 +227,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     const expected: Record<string, { gun: string; hull: number; relics: string[] }> = {
       falcon: { gun: 'railgun', hull: 4, relics: [] },
       tempest: { gun: 'gatling', hull: 5, relics: [] },
-      scavenger: { gun: 'scatter', hull: 5, relics: ['scrap_magnet'] },
+      scavenger: { gun: 'scatter', hull: 4, relics: [] },
       warden: { gun: 'standard', hull: 6, relics: [] },
     };
     for (const id of NEW_CHASSIS) {
@@ -243,70 +247,160 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(createFreshRunState('warden', 4).flagMaxHp).toBe(3);
   });
 
-  it('Falcon: hits from 8+ tiles deal +1 damage (Spotter Scope stacks the same rule)', () => {
+  it('Falcon: hold to charge, release to fire; a full charge hits harder and cannot be intercepted', () => {
     const { engine, b, pTank, spawnEnemy } = bootRoguelike(101);
+    spawnEnemy(600, 40); // keeps the battle running
+    engine.holdEnemyMs = 1e9;
     b.chassisId = 'falcon';
-    const hit = (dist: number) => {
-      const e = spawnEnemy(pTank.x, pTank.y - dist, 10);
-      engine.bullets = [];
-      engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Up, team: 1, ownerId: pTank.id, x: e.x + 8, y: e.y + 8 });
-      engine.damageTank(e, 1, 1, pTank.id);
-      e.dead = true;
-      return 10 - e.armor;
-    };
-    expect(hit(9 * 16)).toBe(2);
-    expect(hit(3 * 16)).toBe(1);
-    grantRelicToBuild(b, 'spotter_scope');
-    expect(hit(9 * 16)).toBe(3);
-    b.chassisId = 'vanguard';
-    expect(hit(9 * 16)).toBe(2);
-    // Mines / fire (no shell at the target) never count as long shots
-    const e = spawnEnemy(pTank.x, pTank.y - 9 * 16, 10);
-    engine.bullets = [];
-    engine.damageTank(e, 1, 1, pTank.id);
-    expect(10 - e.armor).toBe(1);
+    b.magAmmo = undefined;
+    pTank.dir = Direction.Up;
+    const hold = { ...emptyInput(), fireNormal: true };
+    // Holding never fires
+    for (let i = 0; i < 80; i++) engine.stepFixedTick(FIXED_TICK_MS, hold, emptyInput());
+    expect(engine.bullets.some((x) => x.ownerId === pTank.id)).toBe(false);
+    // Release: one fully charged shell (+3 damage, unblockable)
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    const shell = engine.bullets.find((x) => x.ownerId === pTank.id)!;
+    expect(shell).toBeDefined();
+    expect(shell.noIntercept).toBe(true);
+    expect(shell.life).toBe(4); // base 1 + full charge 3
+    // Spotter Scope / Static Sniper are never offered to the Falcon
+    expect(getEligibleRelics(b, ['common', 'rare']).some((r) => r.id === 'spotter_scope' || r.id === 'static_sniper')).toBe(false);
   });
 
-  it('Tempest: consecutive shots ramp reload down to -30%, reset after 1s without firing', () => {
+  it('Tempest: no magazine; heat speeds up fire, full heat locks the cannon, heat drains when idle', () => {
     const { engine, run, b, pTank, fireMain } = bootRoguelike(102);
     b.chassisId = 'tempest';
     b.mainGun = 'gatling';
-    const r0 = mainReload(run, b);
     fireMain();
-    expect(b.spinUpShots).toBe(1);
-    expect(mainReload(run, b)).toBeCloseTo(r0 * 0.95);
-    for (let i = 0; i < 10; i++) fireMain();
-    expect(mainReload(run, b)).toBeCloseTo(r0 * 0.7);
+    expect(b.heat ?? 0).toBeGreaterThan(0);
+    const firstGap = pTank.fireCooldownMs;
+    for (let i = 0; i < 8; i++) fireMain();
+    // Hotter barrels cycle faster
+    expect(pTank.fireCooldownMs).toBeLessThan(firstGap);
+    for (let i = 0; i < 60 && (b.overheatMs ?? 0) <= 0; i++) fireMain();
+    expect(b.overheatMs ?? 0).toBeGreaterThan(0);
     pTank.fireCooldownMs = 0;
-    for (let i = 0; i < 51; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(b.spinUpShots).toBe(0);
-    expect(mainReload(run, b)).toBeCloseTo(r0);
+    const n = engine.bullets.length;
+    engine.tryFireWeapon(pTank, WeaponType.Normal);
+    expect(engine.bullets.length).toBe(n); // locked
+    for (let i = 0; i < 200; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.overheatMs).toBe(0);
+    expect(b.heat).toBe(0);
+    void run;
   });
 
-  it('Scavenger: Gold +25% and one extra Black Market relic slot', () => {
-    const run = createFreshRunState('scavenger', 0);
-    const b = run.players['1'];
-    expect(computeEffectiveBuildStats(run, b).goldMult).toBeCloseTo(1.25);
+  it('Scavenger: Gilded Hull pays 20 Gold instead of Hull, and one extra Black Market relic slot', () => {
+    const { engine, run, b, pTank } = bootRoguelike(110);
+    b.chassisId = 'scavenger';
+    b.gold = 45;
+    pTank.invulnMs = 0;
+    const hull = pTank.armor;
+    engine.damageTank(pTank, 1, 0, 0);
+    expect(pTank.armor).toBe(hull);
+    expect(b.gold).toBe(25);
+    pTank.invulnMs = 0;
+    engine.damageTank(pTank, 1, 0, 0);
+    expect(b.gold).toBe(5);
+    pTank.invulnMs = 0;
+    engine.damageTank(pTank, 1, 0, 0);
+    expect(pTank.armor).toBe(hull - 1);
+    void run;
     const relicSlots = (r: RunState) => generateShopStock(r, new DelphiRng(5)).filter((i) => i.kind === 'relic').length;
-    expect(relicSlots(run)).toBe(4);
+    expect(relicSlots(createFreshRunState('scavenger', 0))).toBe(4);
     expect(relicSlots(createFreshRunState('vanguard', 0))).toBe(3);
   });
 
-  it('Warden: each base hit instantly reloads the cannon; Bulwark Generator freezes enemies', () => {
-    const { engine, run, b, pTank } = bootRoguelike(103);
+  it('Warden: the base calls telegraphed strikes that ignore its own walls, and caps hits near it; Bulwark freezes', () => {
+    const { engine, run, b, pTank, spawnEnemy } = bootRoguelike(103);
+    engine.flag.invulnMs = 1e9; // stray player shells must not count as strikes on the base
     b.chassisId = 'warden';
+    resetBattlePassives(engine, run, b, pTank);
+    const fx = engine.flag.x + 16;
+    const fy = engine.flag.y + 16;
+    // Destructible walls only (tiles 56..63 animate on their own)
+    const walls = () => Array.from(engine.map.layer1).map((t) => (t >= 24 && t < 56 ? t : -1));
+    const wallsBefore = walls();
+    const e = spawnEnemy(engine.flag.x, engine.flag.y - 5 * 16, 10);
+    for (let i = 0; i < 200; i++) {
+      // Pinned and unable to shoot, so only strikes can touch anything
+      e.x = engine.flag.x;
+      e.y = engine.flag.y - 5 * 16;
+      e.fireCooldownMs = 1e6;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(e.armor).toBeLessThan(10);
+    // Strikes land from above: walls around the base are untouched (no engine explosion is spawned)
+    expect(walls()).toEqual(wallsBefore);
+    expect(engine.explosions.length).toBe(0);
+    expect(run.flagHp).toBe(run.flagMaxHp);
+    // Near the base, a 2-damage hit only costs 1 Hull
+    pTank.x = fx - 16;
+    pTank.y = fy - 16 - 3 * 16;
+    pTank.invulnMs = 0;
+    const hull = pTank.armor;
+    engine.damageTank(pTank, 2, 0, e.id);
+    expect(pTank.armor).toBe(hull - 1);
+
     grantRelicToBuild(b, 'bulwark_generator', true, run);
-    const hp0 = run.flagHp;
-    pTank.fireCooldownMs = 600;
     engine.holdEnemyMs = 0;
     engine.hooks.emit('beforeFlagDestroy', { engine, flag: engine.flag, cancel: false });
-    expect(run.flagHp).toBe(hp0 - 1);
-    expect(pTank.fireCooldownMs).toBe(0);
     expect(engine.holdEnemyMs).toBeGreaterThanOrEqual(2000);
+  });
+
+  it('Vanguard Frenzy, Bastion buffer, Pyromancer heat wave, Phantom Skiff dive', () => {
+    const { engine, run, b, pTank, spawnEnemy, kill } = bootRoguelike(111);
+    spawnEnemy(600, 40, 99); // keeps the battle running
+    engine.holdEnemyMs = 1e9;
+    // Vanguard: 6 kills -> 6s Frenzy, magazine never runs out
     b.chassisId = 'vanguard';
-    pTank.fireCooldownMs = 600;
-    engine.hooks.emit('beforeFlagDestroy', { engine, flag: engine.flag, cancel: false });
-    expect(pTank.fireCooldownMs).toBe(600);
+    resetBattlePassives(engine, run, b, pTank);
+    for (let i = 0; i < 6; i++) kill(spawnEnemy(160 + i * 8, 100));
+    expect(b.frenzyMs).toBeGreaterThan(5000);
+    const mag = b.magAmmo;
+    for (let i = 0; i < 6; i++) {
+      pTank.fireCooldownMs = 0;
+      engine.tryFireWeapon(pTank, WeaponType.Normal);
+    }
+    expect(b.magAmmo).toBe(mag);
+
+    // Bastion: hull damage is buffered for 3s; a kill in that window cancels 1
+    b.chassisId = 'bastion';
+    b.frenzyMs = 0;
+    resetBattlePassives(engine, run, b, pTank);
+    pTank.invulnMs = 0;
+    const hull = pTank.armor;
+    engine.damageTank(pTank, 2, 0, 0);
+    expect(pTank.armor).toBe(hull);
+    kill(spawnEnemy(200, 100));
+    for (let i = 0; i < 160; i++) {
+      pTank.invulnMs = Math.max(pTank.invulnMs, 0);
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(pTank.armor).toBe(hull - 1);
+
+    // Pyromancer: own flames melt enemy shells passing through
+    b.chassisId = 'pyromancer';
+    const [tx, ty] = tankTile(pTank);
+    pushFire(engine, tx + 4, ty);
+    const enemyShell = engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Left, team: 0, ownerId: 999, x: (tx + 4) * 16 - 8, y: ty * 16 - 8, speed: 1 });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(enemyShell.dead).toBe(true);
+    engine.fires = [];
+
+    // Phantom Skiff: submerged on water (no cannon); surfacing empowers the next 3 shots
+    b.chassisId = 'amphibian';
+    resetBattlePassives(engine, run, b, pTank);
+    const [px, py] = tankTile(pTank);
+    for (let y = py - 1; y <= py + 1; y++) for (let x = px - 1; x <= px + 1; x++) engine.map.set0(x, y, 4);
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.submerged).toBe(true);
+    pTank.fireCooldownMs = 0;
+    expect(engine.tryFireWeapon(pTank, WeaponType.Normal)).toBe(false);
+    for (let y = py - 1; y <= py + 1; y++) for (let x = px - 1; x <= px + 1; x++) engine.map.set0(x, y, -1);
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(b.submerged).toBe(false);
+    expect(b.surfaceShots).toBe(3);
   });
 
   // ------------------------------------------------------------------ situational relics
@@ -323,16 +417,16 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
 
     grantRelicToBuild(b, 'run_and_gun');
     pTank.speed = 0;
-    const still = mainReload(run, b, engine, pTank);
+    const still = mainStats(run, b, engine, pTank).fireIntervalMs;
     pTank.speed = 500;
-    expect(mainReload(run, b, engine, pTank)).toBeCloseTo(still * 0.85);
+    expect(mainStats(run, b, engine, pTank).fireIntervalMs).toBe(Math.round(still * 0.8));
     pTank.speed = 0;
 
     grantRelicToBuild(b, 'tandem_link');
-    const alone = mainReload(run, b, engine, pTank);
+    const alone = mainStats(run, b, engine, pTank).magReloadMs;
     const partner = { ...pTank, id: 4242, playerNum: 2 as const, x: pTank.x + 32 };
     engine.tanks.push(partner);
-    expect(mainReload(run, b, engine, pTank)).toBeCloseTo(alone * 0.8 / 1, 5);
+    expect(mainStats(run, b, engine, pTank).magReloadMs).toBe(Math.round(alone * 0.75));
     partner.dead = true;
 
     grantRelicToBuild(b, 'minefield_dividend');
@@ -388,9 +482,13 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     const e = spawnEnemy(160, 160, 8);
     b.shield = 1;
     pTank.fireCooldownMs = 600;
+    b.magAmmo = 0;
+    b.magReloading = true;
     engine.damageTank(pTank, 1, 0, e.id);
     expect(b.shield).toBe(0);
     expect(pTank.fireCooldownMs).toBe(0);
+    expect(b.magReloading).toBe(false);
+    expect(b.magAmmo).toBe(mainStats(run, b).magSize);
     expect(e.armor).toBe(3);
 
     grantRelicToBuild(b, 'momentum_barrier');
@@ -446,11 +544,10 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     for (let i = 0; i < 6; i++) fireMain();
     expect(pTank.specialAmmo).toBe(1);
 
+    // Hair Trigger: x0.6 fire interval
+    const interval = mainStats(getRunState(engine), b).fireIntervalMs;
     grantRelicToBuild(b, 'cursed_hair_trigger');
-    b.mainShotCount = 0;
-    const shots = Array.from({ length: 8 }, () => fireMain());
-    expect(shots.slice(0, 7).every((s) => !s.dead)).toBe(true);
-    expect(shots[7].dead).toBe(true);
+    expect(mainStats(getRunState(engine), b).fireIntervalMs).toBe(Math.round(interval * 0.6));
     delete b.relics['cursed_hair_trigger'];
     delete b.relics['shell_recycler'];
 
@@ -475,8 +572,11 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     kill(spawnEnemy(160, 100));
     expect(pTank.fireCooldownMs).toBe(500); // standard gun: no effect
     b.mainGun = 'railgun';
+    b.magReloading = true;
+    b.magAmmo = 0;
     kill(spawnEnemy(160, 100));
     expect(pTank.fireCooldownMs).toBe(0);
+    expect(b.magReloading).toBe(false);
   });
 
   it('kill relics: Tax Collector, Streak Bounty, Gambler\'s Die, Leech Rounds, Minelord, Buddy Beacon', () => {
@@ -537,7 +637,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(ammoCookieRefillFor(WeaponType.Rapid)).toBe(20);
     expect(b.specialAmmo).toBe(50 + 20);
     expect(b.specialAmmo).toBeLessThan(maxAmmoFor(WeaponType.Rapid, b));
-    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.5);
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.45);
 
     // Different sub-weapons get different Bandolier refill amounts matching Caisson cookie
     b.subWeapon = WeaponType.Armor;

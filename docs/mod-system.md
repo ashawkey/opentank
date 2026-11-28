@@ -19,7 +19,7 @@
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `src/mods/hooks.ts` | `HookRegistry` 实现与 19 个 Hook 上下文类型定义（`EngineHookMap`） |
+| `src/mods/hooks.ts` | `HookRegistry` 实现与 33 个 Hook 上下文类型定义（`EngineHookMap`） |
 | `src/mods/index.ts` | Mod 模块统一导出入口 |
 | `src/mods/modHost.ts` | `ModHost`：Mod 注册、启用/禁用、依赖、加载顺序、UI Overlay 与战役注册（`api.registerBattle`） |
 | `src/mods/externalMods.ts` | 桌面版外部 Mod 加载：扫描 `mods/`、校验 `manifest.json`、导入入口模块 |
@@ -94,6 +94,7 @@ engine.hooks.clear();
 | :--- | :--- | :--- | :--- |
 | `onTankSpawn` | 玩家坦克或敌军坦克生成并加入 `engine.tanks` 后 | `engine`, `tank`, `isPlayer`, `playerProfile?` | 可直接修改 `tank.armor`、`tank.maxArmor`、`tank.specialWeapon`、`tank.specialAmmo`、`tank.auxItem`、`tank.isRed` 等 |
 | `computeTankMovementStats` | 25Hz 控制帧计算加速/减速/转向速度时 | `engine`, `tank`, `maxSpeed`, `accel` | 可乘算/加算修改 `ctx.maxSpeed` 和 `ctx.accel`（最终自动取整并下限保护） |
+| `computeEnemyAiParams` | 原版敌军 AI 每个 25Hz 控制帧读取难度参数前 | `engine`, `tank`, `aiDecisionPeriod`, `fireDelayBonus` | 可按战区 / 光环调整单辆敌车的决策与开火节奏（`aiDecisionPeriod` 下限 4） |
 | `computeFireStats` | `tryFireWeapon()` 发射子弹前（非地雷武器） | `engine`, `tank`, `weapon`, `maxSlots`, `slotCost`, `cooldownDelta`, `bulletLife`, `bulletSpeed`, `bulletAccel`, `bulletMaxSpeed`, `bulletLifetimeMs`, `consumeAmmo`, `cancel` | 可修改射速冷却、子弹耐久/速度/射程、弹槽上限、免耗弹，或设 `ctx.cancel = true` 禁止开火 |
 
 ### 4.4 战斗、伤害与击杀
@@ -120,6 +121,7 @@ engine.hooks.clear();
 | `onExportSave` | `exportSaveSlot()` 构造完 `SaveSlotData` 后 | `engine`, `slot` | 可向 `slot.modData` 补充或转换存档字段 |
 | `onLoadSave` | `loadSaveSlot()` 恢复完 `players` 与 `modData` 后、`beginStage()` 前 | `engine`, `slot` | 可执行 Mod 存档版本迁移或重建运行时缓存 |
 | `afterRenderPlayfield` | `Renderer` 绘制完战场地图与所有实体后 | `engine`, `ctx` (`CanvasRenderingContext2D`), `renderer` | 可绘制 Boss 血条、范围提示、自定义粒子 |
+| `resolveTankSprite` | `Renderer` 绘制每辆坦克本体前（仅渲染） | `engine`, `tank`, `row`, `sheet`, `index`, `alpha` | 可替换贴图表与格子（如 `RlTank.png` 新敌车外形）或调整透明度（隐形）；不得修改仿真状态 |
 | `afterRenderHud` | `Renderer` 绘制完原版 HUD 后（`playing` / `stage_out` 状态） | `engine`, `ctx`, `renderer` | 可绘制金币、遗物图标、层数等自定义 HUD |
 
 ---
@@ -344,7 +346,7 @@ export default {
 
 * **已完成（Phase 1 - Hook 基础层）**
   * `HookRegistry` 确定性事件与管线钩子
-  * 19 个覆盖关卡、仿真、数值、战斗、掉落、存档与渲染的 Hook 点
+  * 33 个覆盖关卡、仿真、数值、战斗、掉落、存档与渲染的 Hook 点
   * `engine.modData` 持久化、重开关卡回滚与帧同步哈希集成
   * `ModHost` 启用/禁用/依赖/加载顺序管理，桌面版 `mods/` + `manifest.json` 外部 Mod 加载
 * **规划中（后续阶段）**

@@ -347,13 +347,16 @@ describe('Iron Protocol treasure vault variants', () => {
     expect(sfxCalls.some((s) => s.name === 'Reware')).toBe(false);
     expect(sfxCalls.some((s) => s.name === 'GetCookie')).toBe(true);
 
-    // Timed mine slow: L1=10s, L2=15s, L3=20s
+    // Timed mine slow: L1=10s, L2=15s, L3=20s (enemies frozen and base invulnerable, so the battle lasts ~45s)
     const cases: [number, number][] = [
       [1, 10000],
       [2, 15000],
       [3, 20000],
     ];
+    engine.flag.invulnMs = 1e9;
+    engine.holdEnemyMs = 1e9;
     for (const [level, expectedMs] of cases) {
+      engine.bullets = [];
       const tank = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
       tank.slowed = false;
       tank.invulnMs = 0;

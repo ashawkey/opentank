@@ -698,6 +698,26 @@ const CSS_TEXT = `
 }
 .rl-wait-banner.warn { color: #fca5a5; animation: none; }
 .rl-wait-banner.done { color: var(--rl-jade); animation: none; }
+.rl-law-row {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+}
+.rl-law-label { font-size: 9.5px; font-weight: 900; color: var(--rl-dim); letter-spacing: 0.05em; margin-right: 2px; }
+.rl-law-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 2px 5px;
+  color: var(--law);
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid var(--law);
+  text-shadow: 1px 1px 0 #000;
+  cursor: help;
+}
 .rl-vote {
   position: absolute;
   top: -9px;

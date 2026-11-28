@@ -1,6 +1,7 @@
 import { AuxItem, WeaponType } from '../../../data/constants';
 import type { ModApi, ModPlugin } from '../../modHost';
-import { MAIN_CANNON_RELOAD_MS, reloadMsToCooldown } from './content/weapons';
+import { FOE_VARIANTS } from './content/veterans';
+import { VIRTUAL_SUB_SPECS, isVirtualSub } from './content/weapons';
 import { CoopFlow, isHeldPhase } from './core/coopFlow';
 import { findSectorNode, generateSectorMap } from './core/runDirector';
 import { computeEffectiveBuildStats } from './core/statPipeline';
@@ -36,7 +37,27 @@ import {
   runHunterAiControl,
   updateRoguelikeTick,
 } from './systems/combatSystem';
-import { HEART_DROP_PCT, HEART_DROP_RELIC_PCT, handleRoguelikeCookiePickup, isShockwaveDamageActive, rollRoguelikeDrop, sanitizeRoguelikeCookie } from './systems/lootSystem';
+import {
+  HEART_DROP_PCT,
+  HEART_DROP_RELIC_PCT,
+  handleRoguelikeCookiePickup,
+  isShockwaveDamageActive,
+  rollRoguelikeDrop,
+  sanitizeRoguelikeCookie,
+} from './systems/lootSystem';
+import {
+  adjustEnemyAi,
+  adjustEnemyFire,
+  anyEliteWith,
+  decorateEnemyShell,
+  enemyAiOverride,
+  interceptEnemyHit,
+  isCloakHidden,
+  onEnemyHitsPlayer,
+  onEnemySpawn,
+} from './systems/foeSystem';
+import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, interceptPlayerHullDamage } from './systems/playerPassives';
+import { foeSpeedPct, getFoe, onFrostShellHit } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -184,12 +205,7 @@ export const ironProtocolMod: ModPlugin = {
     api.on('onTankSpawn', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      if (!ctx.isPlayer) {
-        const hpScale = 1 + (run.act - 1) * 0.25 + (run.protocol >= 2 ? 0.15 : 0);
-        const scaledHp = Math.max(1, Math.round(ctx.tank.maxArmor * hpScale));
-        ctx.tank.maxArmor = scaledHp;
-        ctx.tank.armor = scaledHp;
-      }
+      if (!ctx.isPlayer) onEnemySpawn(engine, run, ctx.tank);
     });
 
     // 9. Movement Stats (Player Build + Enemy Protocol/Elite Haste)
@@ -205,19 +221,20 @@ export const ironProtocolMod: ModPlugin = {
         if (run.protocol >= 7) {
           ctx.maxSpeed = Math.trunc(ctx.maxSpeed * 1.1);
         }
-        const elite = run.elites.find((e) => e.tankId === ctx.tank.id);
-        if (elite?.affixes.includes('haste')) {
-          ctx.maxSpeed = Math.trunc(ctx.maxSpeed * 1.35);
-          ctx.accel = Math.trunc(ctx.accel * 1.4);
-        }
+        // Frost chill / stun
+        const pct = foeSpeedPct(run, ctx.tank.id);
+        if (pct < 100) ctx.maxSpeed = Math.trunc((ctx.maxSpeed * pct) / 100);
       }
     });
 
     // 10. Weapon Fire Stats (main-gun profile, cooldown, damage/pierce, shell speed)
     api.on('computeFireStats', (ctx) => {
-      if (!ctx.tank.isPlayer) return;
       const run = getRunState(engine);
       if (!run.active) return;
+      if (!ctx.tank.isPlayer) {
+        adjustEnemyFire(run, ctx.tank, ctx);
+        return;
+      }
       const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
       const stats = computeEffectiveBuildStats(run, b, engine, ctx.tank, ctx.weapon);
 
@@ -229,13 +246,22 @@ export const ironProtocolMod: ModPlugin = {
         // travel distance = vanilla distance * rangeMult (speed only changes time-to-target)
         ctx.bulletAccel = Math.trunc(ctx.bulletAccel * stats.bulletSpeedMult);
         ctx.bulletLifetimeMs = Math.max(120, Math.round((ctx.bulletLifetimeMs * stats.rangeMult) / stats.bulletSpeedMult));
-        // Main cannon: reload is the ONLY fire-rate limit, so shells neither use nor wait for bullet slots
-        ctx.cooldownDelta = reloadMsToCooldown(MAIN_CANNON_RELOAD_MS * stats.fireCooldownMult);
+        // Main cannon: the magazine (fire interval / reload) is the only fire-rate limit, so shells
+        // neither use nor wait for bullet slots
+        const delta = computeMainCannonShot(engine, run, b, ctx.tank, ctx);
+        if (delta === null) {
+          ctx.cancel = true;
+          return;
+        }
+        ctx.cooldownDelta = delta;
         ctx.slotCost = 0;
         ctx.maxSlots = Number.MAX_SAFE_INTEGER;
       } else {
-        ctx.cooldownDelta = Math.max(50, Math.trunc(ctx.cooldownDelta * stats.fireCooldownMult));
-        if (ctx.weapon === WeaponType.Rapid && b.subLevel >= 3) ctx.maxSlots += 16;
+        // Virtual subs (Mortar / Arc / Frost) use their own cadence on the Explose carrier slot
+        const virt = isVirtualSub(b.subWeapon) && ctx.weapon === WeaponType.Explose ? VIRTUAL_SUB_SPECS[b.subWeapon] : null;
+        const base = virt ? virt.cooldownBase * (6 - ctx.tank.speedLvl) : ctx.cooldownDelta;
+        ctx.cooldownDelta = Math.max(50, Math.trunc(base * stats.fireCooldownMult));
+        if (ctx.weapon === WeaponType.Rapid && b.subWeapon === WeaponType.Rapid && b.subLevel >= 3) ctx.maxSlots += 16;
       }
     });
 
@@ -243,6 +269,11 @@ export const ironProtocolMod: ModPlugin = {
     api.on('afterBulletSpawn', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
+      if (!ctx.tank.isPlayer) {
+        decorateEnemyShell(run, ctx.tank, ctx.bullet);
+        return;
+      }
+      if (ctx.weapon === WeaponType.Normal) applyShotFlags(ctx.tank.id, ctx.bullet);
       handleAfterBulletSpawn(engine, run, ctx.tank, ctx.bullet.id, ctx.weapon);
       handleSignatureBulletSpawn(engine, run, ctx.tank, ctx.bullet, ctx.weapon);
     });
@@ -271,11 +302,28 @@ export const ironProtocolMod: ModPlugin = {
         ctx.cancel = true;
         return;
       }
+      const override = enemyAiOverride(engine, run, ctx.tank);
+      if (override === 'cancel') {
+        ctx.cancel = true;
+        return;
+      }
+      if (override === 'hunter') {
+        runHunterAiControl(engine, ctx.tank);
+        ctx.cancel = true;
+        return;
+      }
       // Blitz hunters; vault variants may set vars.hunt = 1 (e.g. Scattered Caches)
       if (run.battleNodeType === 'blitz' || (run.battleNodeType === 'vault' && run.vault?.vars.hunt === 1)) {
         runHunterAiControl(engine, ctx.tank);
         ctx.cancel = true;
       }
+    });
+
+    // 14b. Act-tiered enemy AI cadence + Commander aura
+    api.on('computeEnemyAiParams', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active) return;
+      adjustEnemyAi(engine, run, ctx.tank, ctx);
     });
 
     // 15. Damage Pipeline (fire immunity, Shield, Hull, integer bonus damage, boss cap)
@@ -288,6 +336,18 @@ export const ironProtocolMod: ModPlugin = {
 
         // Remove vanilla hit-downgrade / aux-strip punishment in Roguelike mode
         ctx.skipGroundSideEffects = true;
+        // Bastion's buffered damage landing: already filtered when it was buffered
+        if (applyingBufferedDamage) {
+          run.battlePerfect = false;
+          ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
+          return;
+        }
+        // Phantom Skiff submerged: shells pass overhead
+        if (b.submerged && ctx.attackerTeam === 0 && engine.bullets.some((bl) => !bl.dead && bl.team === 0 && Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24)) {
+          ctx.cancel = true;
+          return;
+        }
+        if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
 
         // Fire immunity (updateFires sets fireDmgCooldownMs to 1500 or 750 right before damageTank)
         if (
@@ -327,10 +387,12 @@ export const ironProtocolMod: ModPlugin = {
           return;
         }
 
+        // Chassis rules: Gilded Hull pays gold, Buffer Armor defers, Fortress caps damage near the base
+        const hull = interceptPlayerHullDamage(engine, run, b, ctx.tank, ctx.damage);
+        ctx.damage = hull.damage;
         run.battlePerfect = false;
         ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
-        // Warden passive: taking hull damage also reloads the cannon immediately
-        if (b.chassisId === 'warden' && ctx.tank.fireCooldownMs > 0) ctx.tank.fireCooldownMs = 0;
+        if (hull.handled) ctx.cancel = true;
         return;
       }
 
@@ -343,6 +405,15 @@ export const ironProtocolMod: ModPlugin = {
       // Enemy taking damage from a Player
       if (ctx.attackerTeam === 1 || ctx.attackerTeam === 2) {
         const b = getPlayerBuild(run, ctx.attackerTeam);
+        if (!isShockwaveDamageActive && interceptEnemyHit(engine, run, ctx.tank, ctx.damage, ctx.attackerId)) {
+          ctx.cancel = true;
+          return;
+        }
+        for (const bl of engine.bullets) {
+          if (!bl.dead && bl.ownerId === ctx.attackerId && Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24) {
+            onFrostShellHit(run, bl.id, ctx.tank);
+          }
+        }
         let dmg = ctx.damage;
         if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
           dmg += 2 * getRelicStacks(b, 'static_sniper');
@@ -424,7 +495,8 @@ export const ironProtocolMod: ModPlugin = {
       run.flagHp = Math.max(0, run.flagHp - 1);
       run.battlePerfect = false;
       engine.playSfx('ExploseShort1');
-      if (!run.flagAutoGuardUsed && anyPlayerHasRelic(engine, run, 'flag_auto_iron')) {
+      // Iron Bastion relic (and Protocol 4's Act 1 safety net): the first base hit raises steel walls
+      if (!run.flagAutoGuardUsed && (anyPlayerHasRelic(engine, run, 'flag_auto_iron') || (run.protocol >= 4 && run.act === 1))) {
         run.flagAutoGuardUsed = true;
         engine.guardFlag(false);
       }
@@ -477,13 +549,16 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
       const builds = getActivePlayerBuilds(engine, run);
       const beacon = Math.max(...builds.map((b) => getRelicStacks(b, 'medic_beacon')));
-      const heartPct = anyPlayerHasRelic(engine, run, 'boss_leech_rounds') ? 0 : HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
-      const boosts = {
+      const heartPct =
+        anyPlayerHasRelic(engine, run, 'boss_leech_rounds') || anyEliteWith(engine, run, 'nullify') ? 0 : HEART_DROP_PCT + beacon * HEART_DROP_RELIC_PCT;
+      // Kills during / right after a Shockwave or EMP Freeze never drop tactical cookies (no drop chains)
+      const locked = (run.tacticalLockMs ?? 0) > 0 || engine.holdEnemyMs > 0;
+      ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct, {
         cryo: builds.some((b) => hasRelic(b, 'cryo_capacitor')),
         aegis: builds.some((b) => hasRelic(b, 'aegis_extender')),
         shockwave: builds.some((b) => hasRelic(b, 'shockwave_amplifier')),
-      };
-      ctx.cookieType = rollRoguelikeDrop(engine.rng, heartPct, boosts);
+        noTactical: locked,
+      });
       ctx.lifeMs = 15000;
     });
 
@@ -508,7 +583,8 @@ export const ironProtocolMod: ModPlugin = {
     api.on('beforeTick', (ctx) => {
       const run = getRunState(engine);
       if (!run.active) return;
-      updateRoguelikeTick(engine, run, ctx.dt);
+      if ((run.tacticalLockMs ?? 0) > 0) run.tacticalLockMs = Math.max(0, (run.tacticalLockMs ?? 0) - ctx.dt);
+      updateRoguelikeTick(engine, run, ctx.dt, [ctx.p1Input, ctx.p2Input]);
       updateSignatureRelics(engine, run);
     });
 
@@ -517,6 +593,23 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       renderRoguelikePlayfield(engine, ctx.ctx, run, api.getLang());
+    });
+
+    // 22b. Enemy variant sprites (RlTank.png) & cloaked elites (render only)
+    api.on('resolveTankSprite', (ctx) => {
+      if (ctx.tank.isPlayer) return;
+      const run = getRunState(engine);
+      if (!run.active || run.phase !== 'in_battle') return;
+      if (isCloakHidden(engine, run, ctx.tank)) {
+        ctx.alpha = 0.12;
+        return;
+      }
+      const variant = getFoe(run, ctx.tank.id)?.variant;
+      if (!variant) return;
+      // Heavy hull for tougher archetypes, red hull for drop carriers
+      const heavy = ctx.tank.maxArmor >= 3 ? 2 : 0;
+      ctx.sheet = 'RlTank';
+      ctx.index = ctx.row * 12 + FOE_VARIANTS[variant].col + heavy + (ctx.tank.isRed ? 1 : 0);
     });
 
     api.on('beforeRenderHud', (ctx) => {

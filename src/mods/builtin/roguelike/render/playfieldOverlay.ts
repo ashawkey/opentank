@@ -5,7 +5,11 @@ import { resolveLocalizedText } from '../../../modHost';
 import { ELITE_AFFIXES } from '../content/affixes';
 import { getBossBehavior } from '../content/bosses';
 import { getActiveVault } from '../content/vaults';
+import { VETERAN_TRAITS } from '../content/veterans';
+import { WeaponType } from '../../../../data/constants';
+import { computeEffectiveBuildStats } from '../core/statPipeline';
 import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
+import { CHARGE_MAX_MS, CHARGE_TAP_MS, HEAT_MAX, WARDEN_GUARD_PX, getWardenOrigin } from '../systems/playerPassives';
 import type { RunState } from '../types';
 import {
   COIN_PALETTE,
@@ -28,6 +32,22 @@ const OY = -TILE_SIZE;
 
 /** Render-only: full length of each player's current reload (fireCooldownMs peaks right after a shot) */
 const reloadPeak = new WeakMap<object, number>();
+
+/** Sekiro-style danger glyph: a red diamond "危" mark that flashes faster as the attack lands */
+function dangerMark(ctx: CanvasRenderingContext2D, x: number, y: number, urgent: boolean, blink: boolean): void {
+  const c = urgent && blink ? '#ffffff' : '#ff2020';
+  // 15px diamond with a dark rim and a "!" cut-out
+  for (let i = 0; i <= 7; i++) {
+    rect(ctx, x - i, y - 7 + i, 1 + i * 2, 1, '#3a0000');
+    rect(ctx, x - i, y + 7 - i, 1 + i * 2, 1, '#3a0000');
+  }
+  for (let i = 0; i <= 6; i++) {
+    rect(ctx, x - i, y - 6 + i, 1 + i * 2, 1, c);
+    rect(ctx, x - i, y + 6 - i, 1 + i * 2, 1, c);
+  }
+  rect(ctx, x - 1, y - 4, 3, 5, '#3a0000');
+  rect(ctx, x - 1, y + 2, 3, 2, '#3a0000');
+}
 
 /** 5x5 corner bracket used for target locks (top-left orientation; mirrored for others) */
 function brackets(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, color: string, len = 5): void {
@@ -84,8 +104,8 @@ export function renderRoguelikePlayfield(
     const sy = bl.y + OY;
     const progress = 1 - Math.max(0, bl.timerMs / bl.maxTimerMs);
     const friendly = bl.team > 0;
-    const hot = friendly ? '#7dd3fc' : '#ff4040';
-    const dark = friendly ? 'rgba(14,116,144,0.55)' : 'rgba(160,0,0,0.5)';
+    const hot = friendly ? (bl.kind === 'bombard' ? '#fbbf24' : '#7dd3fc') : '#ff4040';
+    const dark = friendly ? (bl.kind === 'bombard' ? 'rgba(120,80,0,0.45)' : 'rgba(14,116,144,0.55)') : 'rgba(160,0,0,0.5)';
     ditherDisc(ctx, sx, sy, bl.radiusPx, dark, tick >> 2);
     ring(ctx, sx, sy, bl.radiusPx, hot, { dash: 3, gap: 2, phase: tick >> 1 });
     ring(ctx, sx, sy, Math.max(3, Math.round(bl.radiusPx * (1 - progress))), progress > 0.7 && blink ? '#ffffff' : hot);
@@ -93,7 +113,57 @@ export function renderRoguelikePlayfield(
     rect(ctx, sx, sy - 3, 1, 7, hot);
   }
 
-  // 3. Boss sniper laser: dashed red guide that turns solid white just before firing
+  // 2b. Unblockable enemy attacks (mortar impact zones, arc discharge range, phase blink destinations):
+  //     red warning zones with a flashing danger mark, like Sekiro's red-glow perilous attacks
+  for (const d of run.dangers ?? []) {
+    const sx = d.x + OX;
+    const sy = d.y + OY;
+    const progress = 1 - Math.max(0, d.timerMs / d.maxTimerMs);
+    const urgent = d.timerMs < 300;
+    const fast = ((tick >> 1) & 1) === 1;
+    if (d.kind === 'mortar') {
+      ditherDisc(ctx, sx, sy, d.radiusPx, 'rgba(200,0,0,0.5)', tick >> 2);
+      ring(ctx, sx, sy, d.radiusPx, urgent && fast ? '#ffffff' : '#ff3030', { dash: 3, gap: 2, phase: tick >> 1 });
+      ring(ctx, sx, sy, Math.max(3, Math.round(d.radiusPx * (1 - progress))), '#ffb0b0');
+      // Incoming shell shadow shrinking onto the target
+      rect(ctx, sx - 1, sy - Math.round(30 * (1 - progress)) - 1, 3, 3, '#ffe0e0');
+      dangerMark(ctx, sx, sy, urgent, fast);
+    } else if (d.kind === 'arc') {
+      ring(ctx, sx, sy, d.radiusPx, urgent && fast ? '#ffffff' : '#ff3030', { dash: 4, gap: 3, phase: -(tick >> 1) });
+      ring(ctx, sx, sy, Math.max(4, Math.round(d.radiusPx * progress)), 'rgba(255,80,80,0.8)');
+      dangerMark(ctx, sx + 24, sy - 8, urgent, fast);
+    } else if (d.kind === 'phase') {
+      brackets(ctx, sx - 18, sy - 18, 36, 36, urgent && fast ? '#ffffff' : '#ff3030', 6);
+      dangerMark(ctx, sx, sy, urgent, fast);
+    }
+  }
+  // Heavy enemy shells (survive one interception) and unblockable bolts glow red
+  for (const bl of engine.bullets) {
+    if (bl.dead || bl.team !== 0 || (!bl.guard && !bl.noIntercept)) continue;
+    const bx = Math.round(bl.x + 8 + OX);
+    const by = Math.round(bl.y + 8 + OY);
+    ring(ctx, bx, by, 6, blink ? '#ffffff' : '#ff3030');
+    ring(ctx, bx, by, 7, 'rgba(120,0,0,0.7)');
+  }
+
+  // Arc lightning FX (player = cyan, enemy = red)
+  for (const fx of run.arcFx ?? []) {
+    const col = fx.team > 0 ? '#a5f3fc' : '#fca5a5';
+    for (let i = 0; i + 3 < fx.pts.length; i += 2) {
+      const ax = fx.pts[i] + OX;
+      const ay = fx.pts[i + 1] + OY;
+      const bx = fx.pts[i + 2] + OX;
+      const by = fx.pts[i + 3] + OY;
+      const mx = Math.round((ax + bx) / 2 + (((tick + i) & 3) - 1.5) * 4);
+      const my = Math.round((ay + by) / 2 - (((tick + i) & 3) - 1.5) * 4);
+      line(ctx, ax, ay, mx, my, col, { size: 2 });
+      line(ctx, mx, my, bx, by, col, { size: 2 });
+      line(ctx, ax, ay, mx, my, '#ffffff');
+      line(ctx, mx, my, bx, by, '#ffffff');
+    }
+  }
+
+  // 3. Sniper lasers (boss railgun & veteran snipers): dashed red guide, solid red + white core just before firing
   for (const ls of run.lasers) {
     const sx = ls.x + OX;
     const sy = ls.y + OY;
@@ -106,6 +176,7 @@ export function renderRoguelikePlayfield(
     } else {
       line(ctx, sx, sy, ex, ey, '#ff4040', { dash: 6, gap: 4, phase: -(tick >> 1) });
     }
+    dangerMark(ctx, sx + 24, sy - 8, urgent, ((tick >> 1) & 1) === 1);
   }
 
   // 4. Players: shield bubble (native Tank_T style arcs), sniper lock, Moon-shield front plate
@@ -115,16 +186,50 @@ export function renderRoguelikePlayfield(
     const cx = pt.x + 16 + OX;
     const cy = pt.y + 16 + OY;
 
-    // Reload gauge: thin bar under the hull while the cannon is reloading
+    // Magazine under the hull: one pip per round; a yellow bar while the magazine reloads.
+    // Tempest shows barrel heat instead; Falcon shows its charge.
     const cd = pt.fireCooldownMs;
     const peak = reloadPeak.get(pt) ?? 0;
     const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
-    if (cd > 0) {
+    if (b.chassisId === 'tempest') {
+      const heat = (b.heat ?? 0) / HEAT_MAX;
+      const locked = (b.overheatMs ?? 0) > 0;
+      gauge(ctx, cx - 12, gy, 24, 2, locked ? 1 : heat, locked ? (blink ? '#ffffff' : '#ef4444') : heat > 0.7 ? '#f97316' : '#facc15', { frame: false, back: 'rgba(0,0,0,0.6)' });
+    } else if (b.magReloading && cd > 0) {
       if (cd > peak) reloadPeak.set(pt, cd);
       const full = Math.max(cd, peak);
       gauge(ctx, cx - 12, gy, 24, 2, 1 - cd / full, '#fde047', { frame: false, back: 'rgba(0,0,0,0.6)' });
-    } else if (peak) {
-      reloadPeak.delete(pt);
+    } else {
+      if (peak) reloadPeak.delete(pt);
+      const size = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).magSize;
+      const ammo = Math.min(size, b.magAmmo ?? size);
+      if (size > 1) {
+        const step = size > 12 ? 1 : 2;
+        const w = size * step - (step > 1 ? 1 : 0);
+        const x0 = Math.round(cx - w / 2);
+        rect(ctx, x0 - 1, gy - 1, w + 2, 4, 'rgba(0,0,0,0.6)');
+        const frenzy = (b.frenzyMs ?? 0) > 0;
+        for (let i = 0; i < size; i++) rect(ctx, x0 + i * step, gy, step > 1 ? 1 : 1, 2, i < ammo ? (frenzy ? '#f87171' : '#fde047') : '#3f3f46');
+      }
+    }
+    if (b.chassisId === 'falcon' && (b.chargeMs ?? 0) > 0) {
+      const f = Math.min(1, (b.chargeMs ?? 0) / CHARGE_MAX_MS);
+      const full = (b.chargeMs ?? 0) >= CHARGE_MAX_MS;
+      gauge(ctx, cx - 12, gy - 4, 24, 2, f, full ? (blink ? '#ffffff' : '#e2e8f0') : (b.chargeMs ?? 0) >= CHARGE_TAP_MS ? '#94a3b8' : '#475569', { frame: false, back: 'rgba(0,0,0,0.6)' });
+      if (full) line(ctx, cx, cy, cx + DIR_DX[pt.dir] * 200, cy + DIR_DY[pt.dir] * 200, 'rgba(226,232,240,0.55)', { dash: 2, gap: 3, phase: -(tick >> 1) });
+    }
+    if (b.submerged) ring(ctx, cx, cy, 15, blink ? '#5eead4' : '#0d9488', { dash: 2, gap: 2, phase: tick });
+    // Vanguard momentum pips
+    if (b.chassisId === 'vanguard' && (b.momentum ?? 0) > 0 && (b.frenzyMs ?? 0) <= 0) {
+      for (let i = 0; i < (b.momentum ?? 0); i++) rect(ctx, cx - 11 + i * 4, cy - 21, 3, 2, '#facc15');
+    }
+    // Bastion buffered damage counter
+    const buffered = (b.pendingDamage ?? []).reduce((n, p) => n + Math.max(0, p.amount), 0);
+    if (buffered > 0) label(ctx, `-${buffered}`, cx + 14, cy - 24, blink ? '#ffffff' : '#f87171', { size: 9, weight: 900 });
+    // Warden fortress guard radius
+    if (b.chassisId === 'warden') {
+      const o = getWardenOrigin(engine, run, b);
+      if (o) ring(ctx, o.x + OX, o.y + OY, WARDEN_GUARD_PX, 'rgba(96,165,250,0.35)', { dash: 2, gap: 6, phase: tick >> 2 });
     }
 
     // Timed mine-slow countdown bar (cyan/amber bar below reload bar while slowed)
@@ -200,6 +305,23 @@ export function renderRoguelikePlayfield(
     box(ctx, sx, sy - 7, 32, 4, '#000');
     const tag = em.affixes.map((a) => resolveLocalizedText(ELITE_AFFIXES[a].shortTag, lang)).join('·');
     label(ctx, tag, sx + 16, sy - 19, primary.color, { size: 9, align: 'center', weight: 900 });
+  }
+
+  // 6b. Veterans and weapon variants: small trait tags (tank shape already shows the weapon)
+  if (run.foes) {
+    for (const t of engine.tanks) {
+      if (t.isPlayer || t.dead || t.spawnAnimMs > 0) continue;
+      const f = run.foes[String(t.id)];
+      if (!f) continue;
+      const sx = Math.round(t.x + OX);
+      const sy = Math.round(t.y + OY);
+      if (f.traits.length > 0 && !run.elites.some((e) => e.tankId === t.id)) {
+        const tag = f.traits.map((tr) => resolveLocalizedText(VETERAN_TRAITS[tr].shortTag, lang)).join('·');
+        label(ctx, tag, sx + 16, sy - 11, VETERAN_TRAITS[f.traits[0]].color, { size: 8, align: 'center', weight: 900 });
+      }
+      if ((f.stunMs ?? 0) > 0) ring(ctx, sx + 16, sy + 16, 14, blink ? '#e0f7ff' : '#7dd3fc', { dash: 2, gap: 3, phase: tick });
+      else if ((f.chill ?? 0) > 0) for (let i = 0; i < (f.chill ?? 0); i++) rect(ctx, sx + 10 + i * 4, sy + 34, 3, 2, '#7dd3fc');
+    }
   }
 
   // 7. Bosses: twin tether, large lock brackets, pylons

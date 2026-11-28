@@ -1,0 +1,298 @@
+import { describe, expect, it } from 'vitest';
+import { DelphiRng } from '../../engine/rng';
+import { ACT_LAWS } from '../builtin/roguelike/content/actLaws';
+import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
+import { MARKET_VARIANTS, drawMarketVariant, getActiveMarket } from '../builtin/roguelike/content/markets';
+import { RELICS, getRelicDef, getRelicMaxStacks } from '../builtin/roguelike/content/relics';
+import { advanceToNextAct, generateSectorMap } from '../builtin/roguelike/core/runDirector';
+import { createFreshRunState, createPlayerBuildFromChassis, grantRelicToBuild, maxAmmoFor } from '../builtin/roguelike/state';
+import {
+  DEPOT_CHOICES,
+  DEPOT_SUPPLY_GOLD,
+  applyDepotChoice,
+  describeDepotChoice,
+  getDepotChoices,
+  getDepotRepairAmount,
+} from '../builtin/roguelike/systems/depotSystem';
+import {
+  SHOP_PRICES,
+  applyOffer,
+  describeOffer,
+  generateShopStock,
+  getRelicSellPrice,
+  getShopPriceMult,
+} from '../builtin/roguelike/systems/lootSystem';
+import type { WeaponType } from '../../data/constants';
+import type { MarketVariantId, RunState } from '../builtin/roguelike/types';
+
+/** Puts the run on a shop node of the given market variant */
+function atMarket(run: RunState, variant: MarketVariantId): RunState {
+  run.sectorMap = {
+    act: run.act,
+    floors: 12,
+    nodes: [{ id: 'shop', act: run.act, floor: 3, col: 2, type: 'shop', nextIds: [], visited: false, envTag: variant }],
+  };
+  run.currentNodeId = 'shop';
+  return run;
+}
+
+function maxedRun(): RunState {
+  const run = createFreshRunState('vanguard', 0);
+  const b = run.players['1'];
+  b.mainLevel = 3;
+  b.subLevel = 3;
+  b.mainMastery = 'drum';
+  b.subMastery = true;
+  b.reinforceCount = 2;
+  b.hull = b.maxHull;
+  run.flagHp = run.flagMaxHp;
+  return run;
+}
+
+describe('Repair Depot (campfire style)', () => {
+  it('always offers at least one choice; a fully maxed build still gets Resupply', () => {
+    const run = maxedRun();
+    expect(getDepotChoices(run, 1)).toEqual(['supply']);
+    const b = run.players['1'];
+    b.specialAmmo = 0;
+    const gold = b.gold;
+    expect(applyDepotChoice(run, 1, 'supply', new DelphiRng(1))).toBe(true);
+    expect(b.gold).toBe(gold + DEPOT_SUPPLY_GOLD);
+    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon as WeaponType, b));
+
+    // Random builds: never empty, always in table order, always includes supply
+    const rng = new DelphiRng(77);
+    for (let i = 0; i < 300; i++) {
+      const chassis = CHASSIS_LIST[rng.random(CHASSIS_LIST.length)].id;
+      const r = createFreshRunState(chassis, rng.random(11));
+      const rb = r.players['1'];
+      rb.mainLevel = 1 + rng.random(3);
+      rb.subLevel = 1 + rng.random(3);
+      if (rng.random(2)) rb.mainMastery = rng.random(2) ? 'drum' : 'breech';
+      rb.subMastery = rng.random(2) === 1;
+      rb.reinforceCount = rng.random(3);
+      for (let k = rng.random(6); k > 0; k--) grantRelicToBuild(rb, RELICS[rng.random(RELICS.length)].id, true, r);
+      rb.hull = 1 + rng.random(rb.maxHull);
+      r.flagHp = 1 + rng.random(r.flagMaxHp);
+      const choices = getDepotChoices(r, 1);
+      expect(choices.length).toBeGreaterThanOrEqual(1);
+      expect(choices).toContain('supply');
+      expect(choices).toEqual(DEPOT_CHOICES.filter((c) => choices.includes(c)));
+      for (const c of choices) {
+        const d = describeDepotChoice(r, 1, c, 'zh');
+        expect(d.title.length).toBeGreaterThan(0);
+        expect(describeDepotChoice(r, 1, c, 'en').desc.length).toBeGreaterThan(0);
+      }
+      // Every listed choice applies; unlisted ones are refused
+      for (const c of DEPOT_CHOICES) {
+        const copy = JSON.parse(JSON.stringify(r)) as RunState;
+        expect(applyDepotChoice(copy, 1, c, new DelphiRng(i))).toBe(choices.includes(c));
+      }
+    }
+  });
+
+  it('applies each choice correctly', () => {
+    const rng = new DelphiRng(3);
+    // heal
+    let run = createFreshRunState('vanguard', 0);
+    let b = run.players['1'];
+    b.hull = 1;
+    b.specialAmmo = 0;
+    expect(getDepotChoices(run, 1)).toContain('heal');
+    applyDepotChoice(run, 1, 'heal', rng);
+    expect(b.hull).toBe(Math.min(b.maxHull, 1 + getDepotRepairAmount(run, 1)));
+    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon as WeaponType, b));
+    // no heal with Chrono-Trigger Core
+    grantRelicToBuild(b, 'boss_hyper_overclock', true, run);
+    b.hull = 1;
+    expect(getDepotChoices(run, 1)).not.toContain('heal');
+
+    // upgrades + masteries
+    run = createFreshRunState('vanguard', 0);
+    b = run.players['1'];
+    expect(applyDepotChoice(run, 1, 'main', rng)).toBe(true);
+    expect(b.mainLevel).toBe(2);
+    expect(getDepotChoices(run, 1)).not.toContain('mastery_drum');
+    b.mainLevel = 3;
+    b.subLevel = 3;
+    expect(getDepotChoices(run, 1)).toEqual(expect.arrayContaining(['mastery_drum', 'mastery_breech', 'mastery_sub']));
+    expect(getDepotChoices(run, 1)).not.toContain('main');
+    applyDepotChoice(run, 1, 'mastery_breech', rng);
+    expect(b.mainMastery).toBe('breech');
+    expect(getDepotChoices(run, 1)).not.toContain('mastery_drum');
+    applyDepotChoice(run, 1, 'mastery_sub', rng);
+    expect(b.subMastery).toBe(true);
+
+    // reinforce (max 2 per run)
+    const maxHull = b.maxHull;
+    b.hull = maxHull;
+    expect(applyDepotChoice(run, 1, 'reinforce', rng)).toBe(true);
+    expect(b.maxHull).toBe(maxHull + 1);
+    expect(b.hull).toBe(maxHull + 1);
+    expect(b.reinforceCount).toBe(1);
+    applyDepotChoice(run, 1, 'reinforce', rng);
+    expect(b.maxHull).toBe(maxHull + 2);
+    expect(getDepotChoices(run, 1)).not.toContain('reinforce');
+
+    // refine: only stackable relics below max
+    expect(getDepotChoices(run, 1)).not.toContain('refine');
+    const stackable = RELICS.find((r) => r.rarity === 'common' && getRelicMaxStacks(r) > 1)!;
+    grantRelicToBuild(b, stackable.id, true, run);
+    expect(getDepotChoices(run, 1)).toContain('refine');
+    applyDepotChoice(run, 1, 'refine', rng);
+    expect(b.relics[stackable.id]).toBe(2);
+
+    // purge: removes all stacks of the first cursed relic
+    expect(getDepotChoices(run, 1)).not.toContain('purge');
+    const cursed = RELICS.filter((r) => r.rarity === 'cursed');
+    grantRelicToBuild(b, cursed[0].id, true, run);
+    grantRelicToBuild(b, cursed[1].id, true, run);
+    applyDepotChoice(run, 1, 'purge', rng);
+    expect(b.relics[cursed[0].id]).toBeUndefined();
+    expect(b.relics[cursed[1].id]).toBe(1);
+
+    // base
+    run.flagHp = run.flagMaxHp - 1;
+    expect(applyDepotChoice(run, 1, 'base', rng)).toBe(true);
+    expect(run.flagHp).toBe(run.flagMaxHp);
+    expect(getDepotChoices(run, 1)).not.toContain('base');
+  });
+});
+
+describe('Black Market variants', () => {
+  it('draws variants deterministically with Intel Post only from Act 2', () => {
+    const rng = new DelphiRng(9);
+    const seen = new Set<string>();
+    for (let i = 0; i < 400; i++) expect(drawMarketVariant(1, rng)).not.toBe('intel_post');
+    for (let i = 0; i < 400; i++) seen.add(drawMarketVariant(2, rng));
+    expect([...seen].sort()).toEqual(MARKET_VARIANTS.map((v) => v.id).sort());
+    expect(getActiveMarket(createFreshRunState('vanguard', 0)).id).toBe('black_market');
+  });
+
+  it('generates valid, deterministic stock for every variant', () => {
+    for (const v of MARKET_VARIANTS) {
+      for (let seed = 0; seed < 40; seed++) {
+        const mk = () => {
+          const run = atMarket(createFreshRunState('sapper', seed % 5), v.id);
+          run.act = 2;
+          run.actLaws = ['steel_tide'];
+          grantRelicToBuild(run.players['1'], 'spare_parts', true, run);
+          grantRelicToBuild(run.players['1'], 'coin_purse', true, run);
+          return run;
+        };
+        const a = mk();
+        const b = mk();
+        const stock = generateShopStock(a, new DelphiRng(seed));
+        expect(generateShopStock(b, new DelphiRng(seed))).toEqual(stock);
+        expect(new Set(stock.map((s) => s.uid)).size).toBe(stock.length);
+        expect(stock.every((s) => s.price > 0 && !s.sold)).toBe(true);
+        expect(stock.filter((s) => s.kind === 'repair_hull' || s.kind === 'repair_base').length).toBe(2);
+        for (const s of stock) {
+          expect(describeOffer(a.players['1'], s.kind, s.refId, 'zh').title.length).toBeGreaterThan(0);
+        }
+        const relics = stock.filter((s) => s.kind === 'relic').map((s) => getRelicDef(s.refId)!);
+        const build = a.players['1'];
+        if (v.id === 'black_market') {
+          expect(relics.length).toBe(3);
+          expect(relics.every((r) => r.rarity !== 'cursed')).toBe(true);
+        } else if (v.id === 'arms_dealer') {
+          expect(relics.length).toBe(0);
+          expect(stock.filter((s) => s.kind === 'upgrade').map((s) => s.refId)).toEqual(['main', 'sub']);
+          const mains = stock.filter((s) => s.kind === 'main_swap').map((s) => s.refId);
+          const subs = stock.filter((s) => s.kind === 'sub_swap').map((s) => s.refId);
+          expect(new Set(mains).size).toBe(2);
+          expect(new Set(subs).size).toBe(2);
+          expect(mains).not.toContain(build.mainGun);
+          expect(subs).not.toContain(String(build.subWeapon));
+        } else if (v.id === 'smuggler') {
+          expect(relics.filter((r) => r.rarity === 'cursed').length).toBe(2);
+          expect(relics.filter((r) => r.rarity === 'common' || r.rarity === 'rare').length).toBe(2);
+          const sells = stock.filter((s) => s.kind === 'sell_relic');
+          expect(sells.map((s) => s.refId).sort()).toEqual(['coin_purse', 'spare_parts']);
+          for (const s of stock.filter((s) => s.kind === 'relic' && getRelicDef(s.refId)!.rarity === 'cursed')) {
+            expect(s.price).toBe(Math.round((SHOP_PRICES.common * 0.5 * getShopPriceMult(a, build)) / 5) * 5);
+          }
+        } else {
+          expect(relics.length).toBe(2);
+          expect(relics.some((r) => r.rarity === 'rare')).toBe(true);
+          expect(stock.filter((s) => s.kind === 'reroll_law').length).toBe(1);
+        }
+      }
+    }
+    // Intel Post without laws: no reroll offer
+    const noLaw = atMarket(createFreshRunState('vanguard', 0), 'intel_post');
+    expect(generateShopStock(noLaw, new DelphiRng(1)).some((s) => s.kind === 'reroll_law')).toBe(false);
+  });
+
+  it('Smuggler buys back relics (all stacks, never cursed / starting relics) and Intel Post rerolls a law', () => {
+    const run = atMarket(createFreshRunState('amphibian', 0), 'smuggler');
+    const b = run.players['1'];
+    const stackable = RELICS.find((r) => r.rarity === 'rare' && getRelicMaxStacks(r) > 1)!;
+    grantRelicToBuild(b, stackable.id, true, run);
+    grantRelicToBuild(b, stackable.id, true, run);
+    grantRelicToBuild(b, RELICS.find((r) => r.rarity === 'cursed')!.id, true, run);
+    const stock = generateShopStock(run, new DelphiRng(4));
+    const sells = stock.filter((s) => s.kind === 'sell_relic');
+    expect(sells.map((s) => s.refId)).toEqual([stackable.id]);
+    expect(sells[0].price).toBe(getRelicSellPrice(b, stackable.id));
+    expect(sells[0].price).toBe(100);
+    expect(applyOffer(run, b, 'sell_relic', stackable.id)).toBe(true);
+    expect(b.relics[stackable.id]).toBeUndefined();
+    expect(applyOffer(run, b, 'sell_relic', stackable.id)).toBe(false);
+    // Phantom Skiff's starting relic is owned but never offered
+    const starting = CHASSIS_LIST.find((c) => c.id === 'amphibian')!.startingRelics;
+    expect(starting.length).toBeGreaterThan(0);
+    for (const id of starting) {
+      expect(createPlayerBuildFromChassis(1, 'amphibian', 0).relics[id]).toBe(1);
+      expect(sells.map((s) => s.refId)).not.toContain(id);
+    }
+
+    const intel = atMarket(createFreshRunState('vanguard', 0), 'intel_post');
+    intel.actLaws = [ACT_LAWS[0].id];
+    expect(applyOffer(intel, intel.players['1'], 'reroll_law', ACT_LAWS[0].id)).toBe(false); // needs rng
+    expect(applyOffer(intel, intel.players['1'], 'reroll_law', ACT_LAWS[0].id, 0, new DelphiRng(2))).toBe(true);
+    expect(intel.actLaws).toHaveLength(1);
+    expect(intel.actLaws![0]).not.toBe(ACT_LAWS[0].id);
+  });
+});
+
+describe('Sector map node distribution', () => {
+  it('fewer depots, more shops; floor 5 has no depots, floor 10 is all depots, shops get a market variant', () => {
+    let depots = 0;
+    let shops = 0;
+    const N = 100;
+    for (let i = 0; i < N; i++) {
+      const map = generateSectorMap(1 + (i % 3), i % 4, new DelphiRng(500 + i * 31));
+      const byId = new Map(map.nodes.map((n) => [n.id, n]));
+      for (const n of map.nodes) {
+        if (n.type === 'depot') depots++;
+        if (n.type === 'shop') {
+          shops++;
+          expect(MARKET_VARIANTS.map((v) => v.id)).toContain(n.envTag);
+        }
+        if (n.floor === 5) expect(['shop', 'vault']).toContain(n.type);
+        if (n.floor === 10) expect(n.type).toBe('depot');
+        if (n.floor === 9) expect(n.type).not.toBe('depot');
+        for (const nid of n.nextIds) {
+          const next = byId.get(nid)!;
+          if (n.type === 'shop') expect(next.type).not.toBe('shop');
+          if (n.type === 'depot') expect(next.type).not.toBe('depot');
+        }
+      }
+    }
+    expect(depots / N).toBeLessThanOrEqual(4.5);
+    expect(shops / N).toBeGreaterThanOrEqual(3.5);
+  });
+
+  it('draws Act Laws when advancing to the next Act', () => {
+    const run = createFreshRunState('vanguard', 0);
+    run.sectorMap = generateSectorMap(1, 0, new DelphiRng(1));
+    expect(run.actLaws ?? []).toHaveLength(0);
+    advanceToNextAct(run, new DelphiRng(5));
+    expect(run.actLaws).toHaveLength(1);
+    const first = run.actLaws![0];
+    advanceToNextAct(run, new DelphiRng(6));
+    expect(run.actLaws).toHaveLength(2);
+    expect(run.actLaws![0]).toBe(first);
+  });
+});

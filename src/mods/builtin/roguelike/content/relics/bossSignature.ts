@@ -19,10 +19,10 @@ export const BOSS_SIGNATURE_RELICS: readonly RelicDef[] = [
     id: 'sig_twin_coil',
     rarity: 'boss',
     name: { en: 'Twin Rail Coil', zh: '双子磁轨线圈' },
-    description: { en: 'Sub-weapon shots fire a twin shell alongside, but main cannon reload x1.2.', zh: '副武器射击时并排追加 1 发同款炮弹，但主炮装填 ×1.2。' },
+    description: { en: 'Sub-weapon shots fire a twin shell alongside, but magazine -1 round.', zh: '副武器射击时并排追加 1 发同款炮弹，但主炮弹匣 -1 发。' },
     visualKey: 'relic_sig_twin_coil',
     mainOnly: true,
-    modifiers: { reloadScalePct: 20 },
+    modifiers: { magSizeFlat: -1 },
     tags: ['ammo'],
   },
   {

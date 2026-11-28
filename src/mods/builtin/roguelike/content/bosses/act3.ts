@@ -1,7 +1,7 @@
 import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank, TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
-import { getMainGunProfile } from '../weapons';
+import { getMainGunProfile, subCarrierWeapon } from '../weapons';
 import { getPlayerBuild } from '../../state';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
 import { label } from '../../render/pixelDraw';
@@ -130,7 +130,7 @@ export const MIRROR_ACE: BossBehavior = {
     bm.skillCdMs -= 40;
     if (bm.skillCdMs <= 0) {
       tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
-      mirrorSpecial(engine, tank, build.subWeapon, build.subLevel);
+      mirrorSpecial(engine, tank, subCarrierWeapon(build.subWeapon), build.subLevel);
       bm.skillIndex++;
       bm.skillCdMs = Math.round((bm.phase >= 3 ? 2000 : 3000) * bossCdFactor(run, bm));
     }

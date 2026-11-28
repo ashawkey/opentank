@@ -683,7 +683,7 @@ export class Renderer {
     // 8. Tanks & Tank overlays (Tank_Out, Tank, Tank_L, Tank_T)
     for (const tank of engine.tanks) {
       if (tank.dead) continue;
-      this.renderTank(tank, OX, OY, engine.tickCount, engine.holdEnemyMs, engine.holdPlayerMs);
+      this.renderTank(engine, tank, OX, OY, engine.tickCount, engine.holdEnemyMs, engine.holdPlayerMs);
     }
 
     // 9. Bullets (8-frame sheets are arranged as 2 anim frames per dir: [Up0,Up1,Right0,Right1,Down0,Down1,Left0,Left1])
@@ -802,6 +802,7 @@ export class Renderer {
   }
 
   private renderTank(
+    engine: GameEngine,
     tank: TankEntity,
     ox: number,
     oy: number,
@@ -825,15 +826,24 @@ export class Renderer {
     // Exact 0x4921b0..0x492212: Low invulnerability (0 < invulnMs < 3000) blinks the tank body
     const col = getTankSpriteCol(tank);
     const row = getTankSpriteRow(tank, tickCount);
-    const spriteIdx = row * 28 + col;
+    let sheetName = 'Tank';
+    let spriteIdx = row * 28 + col;
+    let alpha = 1;
+    if (engine.hooks.has('resolveTankSprite')) {
+      const spriteCtx = engine.hooks.emit('resolveTankSprite', { engine, tank, row, sheet: sheetName, index: spriteIdx, alpha });
+      sheetName = spriteCtx.sheet;
+      spriteIdx = spriteCtx.index;
+      alpha = spriteCtx.alpha;
+    }
+    if (alpha <= 0) return;
     const lowInvulnBlink = tank.invulnMs > 0 && tank.invulnMs < 3000 && (tickCount & 2) === 0;
-    if (lowInvulnBlink) {
+    if (lowInvulnBlink || alpha < 1) {
       this.ctx.save();
-      this.ctx.globalAlpha = 0.45;
-      this.assets.drawSprite(this.ctx, 'Tank', spriteIdx, sx, sy);
+      this.ctx.globalAlpha = (lowInvulnBlink ? 0.45 : 1) * alpha;
+      this.assets.drawSprite(this.ctx, sheetName, spriteIdx, sx, sy);
       this.ctx.restore();
     } else {
-      this.assets.drawSprite(this.ctx, 'Tank', spriteIdx, sx, sy);
+      this.assets.drawSprite(this.ctx, sheetName, spriteIdx, sx, sy);
     }
 
     // Auxiliary overlay (Tank_L: 4x4)

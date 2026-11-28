@@ -5,7 +5,7 @@ import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
 import { getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { CHASSIS_TANK_SPRITE_COL, getLocalizedWeaponName } from '../render/visualRegistry';
-import { getMainRangeTiles, getMainReloadMs, getMoveSpeedPct } from '../core/statPipeline';
+import { getMainMagStats, getMainRangeTiles, getMoveSpeedPct } from '../core/statPipeline';
 import { getPlayerBuild } from '../state';
 import type { PlayerBuildState, RelicDef, RunState } from '../types';
 import { RARITY_TONE, bmp, coin, escapeAttr, glyph, pips, sprite, weaponGlyphKey } from './pixelUi';
@@ -14,11 +14,15 @@ export function mainGunLabel(b: PlayerBuildState, lang: Lang): string {
   return `${resolveLocalizedText(getMainGunDef(b.mainGun).name, lang)} Lv${b.mainLevel}`;
 }
 
-/** e.g. "装填 0.40s · 射程 24" — current main-cannon reload and range (tiles) including relics */
+/** e.g. "弹匣 5 · 间隔 0.22s · 换弹 1.30s · 射程 24" — main-cannon magazine stats and range (tiles) incl. relics */
 export function mainReloadLabel(run: RunState, b: PlayerBuildState, lang: Lang): string {
   const zh = lang === 'zh';
-  const reload = `${zh ? '装填' : 'RELOAD'} ${(getMainReloadMs(run, b) / 1000).toFixed(2)}s`;
-  return `${reload} · ${zh ? '射程' : 'RANGE'} ${Math.round(getMainRangeTiles(run, b))}`;
+  const m = getMainMagStats(run, b);
+  const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
+  const range = `${zh ? '射程' : 'RANGE'} ${Math.round(getMainRangeTiles(run, b))}`;
+  if (b.chassisId === 'tempest') return `${zh ? '射击间隔' : 'INTERVAL'} ${sec(m.fireIntervalMs)} · ${zh ? '过热锁定' : 'OVERHEAT'} ${sec(m.magReloadMs)} · ${range}`;
+  const mag = m.magSize > 1 ? `${zh ? '弹匣' : 'MAG'} ${m.magSize} · ${zh ? '间隔' : 'INT'} ${sec(m.fireIntervalMs)} · ` : '';
+  return `${mag}${zh ? '换弹' : 'RELOAD'} ${sec(m.magReloadMs)} · ${range}`;
 }
 
 /** e.g. "+35%" — permanent move speed from chassis + relics */

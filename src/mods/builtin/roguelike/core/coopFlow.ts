@@ -16,17 +16,14 @@ import type { GameEngine } from '../../../../engine/gameEngine';
 import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
+  addGold,
   createFreshRunState,
   createPlayerBuildFromChassis,
   createPlayerMenuState,
   getMenu,
   getPlayerBuild,
   getRelicStacks,
-  hasRelic,
-  maxAmmoFor,
-  repairHull,
   runPlayerNums,
-  upgradeWeapon,
   WARDEN_BASE_HP_BONUS,
 } from '../state';
 import {
@@ -38,7 +35,8 @@ import {
   SHOP_PRICES,
 } from '../systems/lootSystem';
 import { applyPostBattleRecovery } from '../systems/combatSystem';
-import type { ChassisId, DraftOption, RunPhase, RunState, SectorNode, WeaponSlot } from '../types';
+import { applyDepotChoice, getDepotChoices } from '../systems/depotSystem';
+import type { ChassisId, DepotChoiceId, DraftOption, RunPhase, RunState, SectorNode } from '../types';
 import { ROGUELIKE_MOD_ID } from '../types';
 
 export const DRAFT_SKIP_GOLD = 15;
@@ -53,7 +51,7 @@ export type Action =
   | { t: 'shop_buy'; uid: string }
   | { t: 'shop_reroll' }
   | { t: 'shop_leave' }
-  | { t: 'depot'; choice: 'heal' | 'base' | WeaponSlot | 'leave' }
+  | { t: 'depot'; choice: DepotChoiceId | 'leave' }
   | { t: 'event_choose'; choiceId: string }
   | { t: 'event_continue' }
   | { t: 'summary_endless' }
@@ -63,13 +61,7 @@ type NetMsg =
   | { k: 'act'; p: 1 | 2; a: Action }
   | { k: 'snap'; run: RunState; seed: number };
 
-/** Hull repaired by a Depot (30% of max, min 2; 20% at Protocol 8+; +1 per Field Toolkit). 0 with Chrono-Trigger Core. */
-export function getDepotRepairAmount(run: RunState, playerNum: 1 | 2): number {
-  const b = getPlayerBuild(run, playerNum);
-  if (hasRelic(b, 'boss_hyper_overclock')) return 0;
-  const pct = run.protocol >= 8 ? 0.2 : 0.3;
-  return Math.max(2, Math.round(b.maxHull * pct)) + getRelicStacks(b, 'field_toolkit');
-}
+export { getDepotRepairAmount } from '../systems/depotSystem';
 
 /** Phases where every player acts and the run waits until all are done */
 const MENU_PHASES: readonly RunPhase[] = ['chassis_pick', 'sector_map', 'reward_draft', 'boss_reward', 'shop', 'depot', 'event'];
@@ -391,9 +383,13 @@ export class CoopFlow {
       case 'shop_buy': {
         if (run.phase !== 'shop' || m.done) return;
         const item = m.shop?.find((i) => i.uid === a.uid);
-        if (!item || item.sold || b.gold < item.price) return;
-        if (!applyOffer(run, b, item.kind, item.refId)) return;
-        b.gold -= item.price;
+        if (!item || item.sold) return;
+        // Smuggler buy-back: the price is a payout (no gold needed)
+        const selling = item.kind === 'sell_relic';
+        if (!selling && b.gold < item.price) return;
+        if (!applyOffer(run, b, item.kind, item.refId, 0, this.engine.rng)) return;
+        if (selling) addGold(run, p, item.price);
+        else b.gold -= item.price;
         item.sold = true;
         this.engine.playSfx('GetCookie');
         break;
@@ -410,17 +406,9 @@ export class CoopFlow {
         break;
       case 'depot': {
         if (run.phase !== 'depot' || m.done) return;
-        if (a.choice === 'heal') {
-          const amt = getDepotRepairAmount(run, p);
-          if (amt <= 0 || b.hull >= b.maxHull) return;
-          repairHull(b, amt);
-          b.specialAmmo = Math.max(b.specialAmmo, maxAmmoFor(b.subWeapon, b));
-          this.engine.playSfx('UpRest');
-        } else if (a.choice === 'base') {
-          if (run.flagHp >= run.flagMaxHp) return;
-          run.flagHp += 1;
-        } else if (a.choice === 'main' || a.choice === 'sub') {
-          if (!upgradeWeapon(b, a.choice)) return;
+        if (a.choice !== 'leave') {
+          if (!getDepotChoices(run, p).includes(a.choice)) return;
+          if (!applyDepotChoice(run, p, a.choice, this.engine.rng)) return;
           this.engine.playSfx('UpRest');
         }
         m.done = true;

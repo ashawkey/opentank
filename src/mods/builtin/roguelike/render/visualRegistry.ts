@@ -1,6 +1,6 @@
 import { WEAPON_NAMES, WeaponType } from '../../../../data/constants';
 import type { Lang } from '../../../../i18n';
-import type { ChassisId, NodeType } from '../types';
+import type { ChassisId, NodeType, SubWeaponId } from '../types';
 
 const WEAPON_NAMES_ZH: Readonly<Record<WeaponType, string>> = {
   [WeaponType.Normal]: '主炮',
@@ -11,9 +11,18 @@ const WEAPON_NAMES_ZH: Readonly<Record<WeaponType, string>> = {
   [WeaponType.Mine]: '战术地雷',
 };
 
-export function getLocalizedWeaponName(weapon: WeaponType, lang: Lang): string {
-  if (lang === 'zh') return WEAPON_NAMES_ZH[weapon] ?? '副武器';
-  return WEAPON_NAMES[weapon] ?? 'Special';
+/** Iron Protocol virtual sub-weapons (6 Mortar, 7 Arc, 8 Frost) */
+const VIRTUAL_SUB_NAMES: Readonly<Record<number, { en: string; zh: string }>> = {
+  6: { en: 'Mortar', zh: '迫击炮' },
+  7: { en: 'Arc Gun', zh: '电弧炮' },
+  8: { en: 'Frost Gun', zh: '冰霜炮' },
+};
+
+export function getLocalizedWeaponName(weapon: SubWeaponId | WeaponType, lang: Lang): string {
+  const virt = VIRTUAL_SUB_NAMES[weapon];
+  if (virt) return virt[lang === 'zh' ? 'zh' : 'en'];
+  if (lang === 'zh') return WEAPON_NAMES_ZH[weapon as WeaponType] ?? '副武器';
+  return (WEAPON_NAMES as readonly string[])[weapon] ?? 'Special';
 }
 
 /** Exact Tank.png row-0 column (0..27) representing each playable Roguelike Chassis */

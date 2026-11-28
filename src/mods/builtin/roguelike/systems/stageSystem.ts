@@ -19,6 +19,18 @@ const ACT_BIOMES: Record<number, readonly BiomeId[]> = {
 // Mod spawn spots (playable tile coords of the 2x2 footprint = padded engine tile - 1), kept clear & reachable
 const ELITE_ANCHORS: readonly [number, number][] = [[11, 1], [27, 1]];
 
+/** Act 1 early floors: tier-3 archetype -> same-role lighter archetype (red stays red for the drop economy) */
+const ACT1_TIER3_DOWNGRADE: readonly (readonly [number, number])[] = [
+  [7, 5],
+  [11, 9],
+  [13, 17],
+  [14, 12],
+  [15, 17],
+  [18, 16],
+  [19, 17],
+  [23, 21],
+];
+
 /** Layouts played recently in this run (soft-avoided by the generator) */
 const RECENT_FAMILIES = 2;
 const RECENT_TEMPLATES = 6;
@@ -40,8 +52,9 @@ export function generateRoguelikeStageForNode(
   const biomes = ACT_BIOMES[actMod] ?? ACT_BIOMES[1];
   const biome = biomes[rng.random(biomes.length)];
 
-  // Effective depth scales smoothly across Act 1 (1..12), Act 2 (13..24), Act 3 (25..36)
-  const effectiveStageNum = (run.act - 1) * 8 + node.floor + 1;
+  // Effective depth rises monotonically: Act 1 (1..12), Act 2 (13..24), Act 3 (25..36), so a new Act never
+  // starts easier than the previous Act's boss floor
+  const effectiveStageNum = (run.act - 1) * 12 + node.floor + 1;
   // Map/encounter tier: game difficulty in Act 1, +1 per later Act and per 3 Protocol levels
   // (drives Flag fortress strength, the anti-AP midfield bulwark, and the enemy threat budget)
   const difficulty = Math.min(5, Math.max(0, gameDifficulty + run.act - 1 + Math.floor(run.protocol / 3)));
@@ -100,6 +113,15 @@ export function generateRoguelikeStageForNode(
     }
     stage.enemyAppearMax = Math.min(10, 6 + Math.floor(run.act / 2));
   } else {
+    // Act 1 is the tutorial Act: heavy tier-3 hulls only show up from floor 6
+    if (run.act === 1 && node.floor < 6) {
+      for (const [from, to] of ACT1_TIER3_DOWNGRADE) {
+        counts[to] += counts[from];
+        counts[from] = 0;
+      }
+    }
+    // Later Acts get better enemies (veterans, variants, laws), not just more of them at once
+    stage.enemyAppearMax = Math.min(stage.enemyAppearMax, 7 + Math.min(run.act, 4) * 2 + Math.floor(node.floor / 3));
     // Standard skirmish / vault: brisk 12-22 enemy battles so 12 floors feel snappy
     let total = counts.reduce((a, b) => a + b, 0);
     const targetTotal = Math.min(24, 11 + run.act * 3 + Math.floor(node.floor / 2));

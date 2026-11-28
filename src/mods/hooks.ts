@@ -57,6 +57,28 @@ export interface BeforeFlagDestroyContext {
   cancel: boolean;
 }
 
+/** Vanilla enemy AI cadence (DIFFICULTIES[difficulty]) for one tank; mods may tighten or loosen it */
+export interface ComputeEnemyAiParamsContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  /** Decision / fire-roll period in 25Hz control ticks (lower = more aggressive, min 4) */
+  aiDecisionPeriod: number;
+  /** Special-weapon burst start offset */
+  fireDelayBonus: number;
+}
+
+/** Render-only: which sprite sheet cell draws a tank (must not touch simulation state) */
+export interface ResolveTankSpriteContext {
+  engine: GameEngine;
+  tank: TankEntity;
+  /** Tank.png row in use (0..3 facing, 4..7 hit flash) */
+  row: number;
+  sheet: string;
+  index: number;
+  /** 0 hides the tank (e.g. cloaked), 1 opaque */
+  alpha: number;
+}
+
 export interface BeforeEnemyAiControlContext {
   engine: GameEngine;
   tank: TankEntity;
@@ -255,6 +277,7 @@ export interface EngineHookMap {
   onBulletHitWall: BulletHitWallContext;
   onBulletKill: BulletKillContext;
   beforeEnemyAiControl: BeforeEnemyAiControlContext;
+  computeEnemyAiParams: ComputeEnemyAiParamsContext;
   beforeTankDamage: BeforeTankDamageContext;
   afterTankDamage: AfterTankDamageContext;
   onTankKilled: TankKilledHookContext;
@@ -269,6 +292,7 @@ export interface EngineHookMap {
   onExportSave: SaveSlotHookContext;
   onLoadSave: SaveSlotHookContext;
   afterRenderPlayfield: RenderHookContext;
+  resolveTankSprite: ResolveTankSpriteContext;
   beforeRenderHud: BeforeRenderHudContext;
   afterRenderHud: RenderHookContext;
 }

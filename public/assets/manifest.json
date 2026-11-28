@@ -434,7 +434,24 @@
       "patternHeight": 22,
       "cols": 16,
       "rows": 10,
-      "count": 149,
+      "count": 158,
+      "transparent": true,
+      "transparentColorRGB": [
+        248,
+        0,
+        248
+      ]
+    },
+    "RlTank": {
+      "index": 103,
+      "file": "RlTank.png",
+      "width": 384,
+      "height": 256,
+      "patternWidth": 32,
+      "patternHeight": 32,
+      "cols": 12,
+      "rows": 8,
+      "count": 96,
       "transparent": true,
       "transparentColorRGB": [
         248,

@@ -12,12 +12,11 @@ import {
   WeaponType,
 } from '../../../../data/constants';
 import { createEnemyTank, MineEntity, TankEntity } from '../../../../engine/entities';
-import type { GameEngine } from '../../../../engine/gameEngine';
-import { ELITE_AFFIX_LIST } from '../content/affixes';
+import type { GameEngine, PlayerInputState } from '../../../../engine/gameEngine';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
 import { getActiveVault } from '../content/vaults';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
-import { getMainGunProfile, getMuzzleSway } from '../content/weapons';
+import { getMainGunProfile, getMuzzleSway, subAmmoBase, subCarrierWeapon } from '../content/weapons';
 import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
   addGold,
@@ -33,6 +32,10 @@ import {
 } from '../state';
 import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
+import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
+import { onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
+import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
+import { isStrike, resolveStrike } from './strikes';
 
 /** Gold economy (scrap coins dropped on kill) */
 export const GOLD_PER_KILL = { normal: 4, red: 12, elite: 30, boss: 60 } as const;
@@ -43,10 +46,6 @@ export const SCRAP_CRANE_GOLD = 15;
 /** Aegis Dynamo: ms without damage before 1 shield recharges */
 export const SHIELD_REGEN_DELAY_MS = 8000;
 export const SHIELD_REGEN_STACK_MS = 2000;
-/** Sentry Turret (Boss relic): 2 damage to the nearest enemy within range every 1s (50 ticks) */
-export const SENTRY_TURRET_TICKS = 50;
-const SENTRY_TURRET_DAMAGE = 2;
-const SENTRY_TURRET_RANGE_PX = 10 * TILE_SIZE;
 /** Any single hit on a player deals at most this much (boss lasers / AP shells hit for 2) */
 export const PLAYER_MAX_DAMAGE_PER_HIT = 2;
 /** Bosses take at most this much per hit so burst weapons can't skip the fight */
@@ -161,6 +160,10 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   run.lasers = [];
   run.volleys = [];
   run.ricochetCounts = {};
+  run.foes = {};
+  run.dangers = [];
+  run.arcFx = [];
+  run.lawTimerMs = undefined;
   run.flagAutoGuardUsed = false;
   run.battleSurvivalElapsedMs = 0;
   run.battlePerfect = true;
@@ -191,8 +194,6 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.stillTimerMs = 0;
     b.distMovedPx = 0;
     b.speedBurstMs = hasRelic(b, 'nitro_canister') ? NITRO_BURST_MS : 0;
-    b.spinUpShots = 0;
-    b.spinIdleMs = 0;
     b.mineTrailPx = 0;
     b.restlessMs = 0;
     b.mineSlowMs = 0;
@@ -201,7 +202,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     // Every battle starts with at least the weapon's base ammo (+50% per Extended Magazine);
     // Bandolier adds one Ammo Crate refill (+40% base ammo, min 4) per stack.
     const extMagMult = 1 + getRelicStacks(b, 'extended_mag') * 0.5;
-    const baseAmmo = Math.round(WEAPONS[b.subWeapon].ammoBase * extMagMult);
+    const baseAmmo = Math.round(subAmmoBase(b.subWeapon) * extMagMult);
     b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
     const bandolierStacks = getRelicStacks(b, 'bandolier');
     if (bandolierStacks > 0) {
@@ -215,14 +216,16 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     if (tank) {
       tank.maxArmor = b.maxHull;
       tank.armor = Math.max(1, b.hull);
-      tank.specialWeapon = b.subWeapon;
+      tank.specialWeapon = subCarrierWeapon(b.subWeapon);
       tank.specialAmmo = b.specialAmmo;
       tank.auxItem = b.auxCores[0] ?? AuxItem.None;
       tank.speedLvl = 1;
       // Vanilla powerLvl (Rapid spread, Fire/Explose/Mine level) is driven by the sub-weapon level
       tank.powerLvl = b.subLevel;
     }
+    resetBattlePassives(engine, run, b, tank);
   }
+  igniteScorchedEarth(engine, run);
 
   // Vault node: the variant drawn with the map places its treasure / guards / hazards
   if (isVault) getActiveVault(run)?.populate(engine, run);
@@ -252,24 +255,15 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   }
 }
 
-export function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity): void {
-  const affixCount = run.act >= 2 || run.protocol >= 5 ? 2 : 1;
-  const affixes: EliteAffixId[] = [];
-  for (let i = 0; i < affixCount; i++) {
-    const avail = ELITE_AFFIX_LIST.filter((a) => !affixes.includes(a));
-    if (avail.length === 0) break;
-    affixes.push(avail[engine.rng.random(avail.length)]);
-  }
+export function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity, forced?: EliteAffixId[]): void {
+  const affixes: EliteAffixId[] = forced ?? rollEliteAffixes(engine, run);
 
-  const baseScale = 1 + (run.act - 1) * 0.5 + (run.protocol >= 2 ? 0.15 : 0);
-  const armorMult = affixes.includes('armored') ? 3.2 : 2.2;
-  const hp = Math.max(6, Math.round(tank.maxArmor * armorMult * baseScale));
+  // Elites get tougher with the Act, but mostly through their (rule-based) affixes, not raw HP
+  const baseScale = 1 + (run.act - 1) * 0.35;
+  const hp = Math.max(6, Math.round(tank.maxArmor * 2.2 * baseScale));
   tank.maxArmor = hp;
   tank.armor = hp;
   tank.isRed = true;
-  if (affixes.includes('haste')) {
-    tank.speedLvl = Math.min(4, tank.speedLvl + 2);
-  }
 
   run.elites.push({
     tankId: tank.id,
@@ -311,7 +305,7 @@ function updateBossSummons(engine: GameEngine, run: RunState, dt: number): void 
 }
 
 /** Called every 50Hz tick during playing/stage_out */
-export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: number): void {
+export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: number, inputs?: readonly [PlayerInputState, PlayerInputState]): void {
   if (!run.active || run.phase !== 'in_battle') return;
 
   // 1. Scrap Coins magnet & pickup
@@ -368,6 +362,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
     updateExpansionPassives(engine, run, pt, b, dt);
+    updatePlayerPassives(engine, run, pt, b, dt, inputs?.[pt.playerNum - 1]);
 
     // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
     // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely
@@ -385,9 +380,6 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       }
     }
 
-    if (hasRelic(b, 'auto_turret') && engine.state === 'playing' && engine.tickCount % SENTRY_TURRET_TICKS === 0) {
-      fireSentryTurret(engine, pt);
-    }
   }
 
   // 3b. Mine Lv3: landing launched enemies leave a ring of friendly fire
@@ -426,6 +418,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
 
   updateBossSummons(engine, run, dt);
   updateEnemyShields(engine, run, dt);
+  updateFoes(engine, run, dt);
 
   // 5b. Boss-specific 50Hz ticks (pylons, auras, hazards)
   for (const bm of run.bosses.slice()) getBossBehavior(bm.bossId).tick?.({ engine, run }, bm, dt);
@@ -467,19 +460,6 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       }
     }
 
-    if (em.affixes.includes('commander')) {
-      em.auraCdMs -= dt;
-      if (em.auraCdMs <= 0) {
-        em.auraCdMs = 3500;
-        for (const ally of engine.tanks) {
-          if (ally.isPlayer || ally.dead || ally.id === tank.id) continue;
-          const d = Math.hypot(ally.x - tank.x, ally.y - tank.y);
-          if (d <= 96) {
-            ally.armor = Math.min(ally.maxArmor + 1, ally.armor + 1);
-          }
-        }
-      }
-    }
   }
 
   // 8. Update Pending Telegraph Blasts (Volatile Elites, Boss Airstrikes, Orbital Strikes)
@@ -488,6 +468,10 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     bl.timerMs -= dt;
     if (bl.timerMs <= 0) {
       run.blasts.splice(i, 1);
+      if (isStrike(bl)) {
+        resolveStrike(engine, run, bl);
+        continue;
+      }
       engine.spawnExplosion(bl.x, bl.y, bl.team, bl.ownerId, bl.level);
       engine.playSfx('ExploseShort1');
     }
@@ -517,7 +501,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
         ownerId: owner.id,
         x: owner.x + 8,
         y: owner.y + 8,
-        life: 12,
+        life: ls.life ?? 12,
+        noIntercept: true,
         speed: 13500,
         maxSpeed: 13500,
         lifetimeMs: 2500,
@@ -680,8 +665,6 @@ function map2x2HasWall(engine: GameEngine, tx: number, ty: number): boolean {
 
 /** Nitro Canister: battle-start speed burst (shares the Adrenaline Injector timer) */
 export const NITRO_BURST_MS = 4000;
-/** Tempest chassis: the spin-up resets after this long without a main-cannon shot */
-export const TEMPEST_IDLE_RESET_MS = 1000;
 /** Trail Dispenser: px driven per free mine (15 tiles) */
 export const TRAIL_DISPENSER_PX = 15 * TILE_SIZE;
 /** Ammo Printer (Boss): ticks per +1 sub-weapon ammo (2s) */
@@ -690,9 +673,8 @@ export const AMMO_PRINTER_TICKS = 100;
 export const AFTERBURNER_TICKS = 8;
 /** Restless Engine (cursed): ms of idling that cost 1 Hull */
 export const RESTLESS_IDLE_MS = 3000;
-/** Shell Recycler: every Nth main-cannon shot restores ammo; Hair Trigger: every Nth shot misfires */
+/** Shell Recycler: every Nth main-cannon shot restores ammo */
 export const SHELL_RECYCLER_EVERY = 6;
-export const HAIR_TRIGGER_EVERY = 8;
 /** Leech Rounds (Boss): every Nth kill this run repairs 1 Hull */
 export const LEECH_ROUNDS_EVERY = 12;
 /** Momentum Barrier: every Nth combo step recharges 1 Shield */
@@ -707,10 +689,6 @@ const COMBO_WINDOW_MS = 3600;
 
 /** Per-tick passives of expansion chassis / relics (Tempest spin-up, mine trail, afterburner, ammo printer, restless engine) */
 function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEntity, b: PlayerBuildState, dt: number): void {
-  if (b.chassisId === 'tempest') {
-    b.spinIdleMs = Math.min(TEMPEST_IDLE_RESET_MS, (b.spinIdleMs ?? 0) + dt);
-    if (b.spinIdleMs >= TEMPEST_IDLE_RESET_MS) b.spinUpShots = 0;
-  }
   const playing = engine.state === 'playing';
   const moved = pt.speed > 0 ? (pt.speed * dt) / 10000 : 0;
 
@@ -747,8 +725,6 @@ function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEnti
   }
 }
 
-/** Tempest: spin-up stops counting once the reload bonus is maxed */
-const TEMPEST_MAX_SPIN_SHOTS = 6;
 /** Berserker Chip (Boss): main-cannon damage bonus at this combo */
 export const BERSERKER_COMBO = 3;
 const BERSERKER_DAMAGE = 2;
@@ -766,24 +742,6 @@ const DOUBLE_TAP_DELAY_MS = 120;
 export const PRESSURE_CHAMBER_EVERY = 3;
 /** Salvo Core: the extra shell follows the volley's first shell after this delay */
 const SALVO_DELAY_MS = 80;
-
-/** Sentry Turret: hits the nearest live enemy in range (no line of sight needed) */
-function fireSentryTurret(engine: GameEngine, pt: TankEntity): void {
-  let best: TankEntity | null = null;
-  let bestDist = SENTRY_TURRET_RANGE_PX;
-  for (const e of engine.tanks) {
-    if (e.isPlayer || e.dead || e.spawnAnimMs > 0) continue;
-    const d = Math.hypot(e.x - pt.x, e.y - pt.y);
-    if (d <= bestDist) {
-      bestDist = d;
-      best = e;
-    }
-  }
-  if (!best) return;
-  engine.spawnFx('_B_16', best.x + 16, best.y + 16);
-  engine.playSfx('S_Normal');
-  engine.damageTank(best, SENTRY_TURRET_DAMAGE, pt.team, pt.id, true);
-}
 
 /**
  * Places a main-cannon shell at the barrel center plus a perpendicular offset (same formula as the
@@ -810,6 +768,7 @@ function fireMainShell(engine: GameEngine, tank: TankEntity, v: PendingVolley): 
     maxSpeed: v.maxSpeed,
     lifetimeMs: v.lifetimeMs,
     perpSpread: v.spread,
+    noIntercept: v.noIntercept,
   });
   placeAtMuzzle(tank, shell, v.offsetPx);
 }
@@ -848,16 +807,6 @@ export function handleAfterBulletSpawn(
     const p = getMainGunProfile(b.mainGun, b.mainLevel);
     const shot = b.mainShotCount;
     b.mainShotCount = (shot + 1) & 0xffff;
-    // Tempest spin-up counts every trigger pull (even a misfire keeps the barrels turning)
-    if (b.chassisId === 'tempest') {
-      b.spinUpShots = Math.min(TEMPEST_MAX_SPIN_SHOTS, (b.spinUpShots ?? 0) + 1);
-      b.spinIdleMs = 0;
-    }
-    if (hasRelic(b, 'cursed_hair_trigger') && (shot + 1) % HAIR_TRIGGER_EVERY === 0) {
-      main.dead = true;
-      engine.spawnFloatingText('MISFIRE', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: 'MISFIRE', zh: '哑火' });
-      return;
-    }
     const recycler = getRelicStacks(b, 'shell_recycler');
     if (recycler > 0 && (shot + 1) % SHELL_RECYCLER_EVERY === 0) {
       tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + recycler);
@@ -870,7 +819,7 @@ export function handleAfterBulletSpawn(
     if (pressure > 0 && (shot + 1) % PRESSURE_CHAMBER_EVERY === 0) main.life += pressure;
     // Muzzle sway follows the main gun (vanilla ties it to powerLvl, which is the sub-weapon level here)
     const sway = getMuzzleSway(p.muzzle, shot);
-    const base = { life: main.life, speed: main.speed, accel: main.accel, maxSpeed: main.maxSpeed, lifetimeMs: main.lifetimeMs };
+    const base = { life: main.life, speed: main.speed, accel: main.accel, maxSpeed: main.maxSpeed, lifetimeMs: main.lifetimeMs, ...(main.noIntercept ? { noIntercept: true } : {}) };
 
     p.shells.forEach((s, i) => {
       const offsetPx = s.off + sway.off;
@@ -905,7 +854,9 @@ export function handleAfterBulletSpawn(
     return;
   }
 
-  if (weapon === WeaponType.Rapid && b.subLevel >= 3) {
+  if (weapon === WeaponType.Explose && handlePlayerVirtualSub(engine, run, tank, b, main)) return;
+
+  if (weapon === WeaponType.Rapid && b.subWeapon === WeaponType.Rapid && b.subLevel >= 3) {
     for (const sp of [-2, 2]) {
       engine.spawnBullet({
         weapon,
@@ -1032,6 +983,7 @@ export function handleBulletKill(
   delete run.ricochetCounts[String(bullet.id)];
   delete run.ricochetCounts[`split:${bullet.id}`];
   if (bullet.team <= 0) return;
+  onFrostShellKill(engine, run, bullet);
 
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
   if (!owner) return;
@@ -1043,7 +995,7 @@ export function handleBulletKill(
     engine.spawnFire(tx, ty, bullet.team, bullet.ownerId, 1);
   }
 
-  if (b.subLevel < 3) return;
+  if (b.subLevel < 3 || subCarrierWeapon(b.subWeapon) !== bullet.weapon || b.subWeapon !== bullet.weapon) return;
 
   if (bullet.weapon === WeaponType.Explose) {
     run.blasts.push({
@@ -1095,21 +1047,10 @@ export function handleRoguelikeTankKilled(
       });
     }
     if (eliteMeta.affixes.includes('splitter')) {
-      for (const ox of [-16, 16]) {
-        const scout = createEnemyTank(
-          4,
-          Math.max(16, Math.min(608, tank.x + ox)),
-          tank.y,
-          DIFFICULTIES[engine.difficulty],
-          engine.rng
-        );
-        scout.spawnAnimMs = 200;
-        scout.armor = 1;
-        scout.maxArmor = 1;
-        engine.tanks.push(scout);
-      }
+      for (const ox of [-16, 16]) spawnScout(engine, Math.max(16, Math.min(608, tank.x + ox)), tank.y);
     }
   }
+  onEnemyKilled(engine, run, tank, !!eliteMeta?.affixes.includes('commander'));
 
   const bossIdx = run.bosses.findIndex((b) => b.tankId === tank.id);
   const bossMeta = bossIdx >= 0 ? run.bosses[bossIdx] : null;
@@ -1155,9 +1096,10 @@ export function handleRoguelikeTankKilled(
   const attackerTank = engine.tanks.find((t) => t.id === attackerId && !t.dead);
   const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
 
-  // Autoloader: any kill finishes the current reload (Rail Capacitor: Railgun kills only)
-  const reloadOnKill = hasRelic(b, 'autoloader') || (hasRelic(b, 'rail_capacitor') && b.mainGun === 'railgun');
-  if (attackerTank && reloadOnKill && attackerTank.fireCooldownMs > 0) attackerTank.fireCooldownMs = 0;
+  // Rail Capacitor (Railgun): kills refill the magazine; Autoloader: kills return 1 round
+  if (attackerTank && hasRelic(b, 'rail_capacitor') && b.mainGun === 'railgun') refillMagazine(engine, run, b, attackerTank);
+  else if (attackerTank && hasRelic(b, 'autoloader')) returnOneRound(engine, run, b, attackerTank);
+  onPlayerKill(engine, run, b);
 
   if (attackerTank && stats.ammoRegenPerKill > 0) {
     attackerTank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), attackerTank.specialAmmo + stats.ammoRegenPerKill);
@@ -1276,6 +1218,7 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
       // Fallen 2P ally limps back with 1 Hull if the partner cleared the room
       b.hull = 1;
     }
+    settleBufferedDamage(b);
     if (perfect) repairHull(b, getRelicStacks(b, 'repair_nanites'));
     b.shield = b.maxShield;
   }
@@ -1331,20 +1274,15 @@ export function getExpansionBonusDamage(engine: GameEngine, b: PlayerBuildState,
 /** A player's Shield just absorbed a hit: Capacitive Breech reloads, Recoil Barrier strikes back */
 export function handleShieldAbsorb(engine: GameEngine, run: RunState, b: PlayerBuildState, tank: TankEntity, attackerId: number): void {
   void run;
-  if (hasRelic(b, 'capacitive_breech') && tank.fireCooldownMs > 0) tank.fireCooldownMs = 0;
+  if (hasRelic(b, 'capacitive_breech')) refillMagazine(engine, run, b, tank);
   if (hasRelic(b, 'recoil_barrier')) {
     const attacker = engine.tanks.find((t) => t.id === attackerId && !t.isPlayer && !t.dead);
     if (attacker) engine.damageTank(attacker, RECOIL_BARRIER_DAMAGE, tank.team, tank.id, true);
   }
 }
 
-/** The base just lost 1 HP: Warden cannons reload instantly, Bulwark Generator freezes enemies */
+/** The base just lost 1 HP: Bulwark Generator freezes enemies */
 export function handleBaseHit(engine: GameEngine, run: RunState): void {
-  for (const b of getActivePlayerBuilds(engine, run)) {
-    if (b.chassisId !== 'warden') continue;
-    const pt = engine.tanks.find((t) => t.isPlayer && t.playerNum === b.playerNum && !t.dead);
-    if (pt && pt.fireCooldownMs > 0) pt.fireCooldownMs = 0;
-  }
   if (anyPlayerHasRelic(engine, run, 'bulwark_generator')) {
     engine.holdEnemyMs = Math.max(engine.holdEnemyMs, BULWARK_FREEZE_MS);
   }

@@ -14,13 +14,22 @@ import { CHASSIS_LIST, getChassisDef } from '../content/chassis';
 import { FIELD_EVENT_MAP } from '../content/events';
 import { RELICS, getRelicDef } from '../content/relics';
 import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
+import { ACT_LAW_MAP } from '../content/actLaws';
+import { getActiveMarket, getMarketVariant } from '../content/markets';
 import { CoopFlow, DRAFT_SKIP_GOLD, getDepotRepairAmount, isHeldPhase } from '../core/coopFlow';
 import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
-import { canUpgradeWeapon, getMenu, getPlayerBuild, getWeaponLevel, runPlayerNums, totalGold } from '../state';
-import { describeOffer, getEventChoiceBlock } from '../systems/lootSystem';
+import { getMenu, getPlayerBuild, getWeaponLevel, runPlayerNums, totalGold } from '../state';
+import {
+  DEPOT_SUPPLY_GOLD,
+  describeDepotChoice,
+  getDepotChoices,
+  getPurgeTarget,
+  getRefinableRelics,
+} from '../systems/depotSystem';
+import { getEventChoiceBlock } from '../systems/lootSystem';
 import { formatUnlockLabel, isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
-import type { ChassisId, RelicDef, RunState, WeaponSlot } from '../types';
+import type { ChassisId, DepotChoiceId, RelicDef, RunState } from '../types';
 import {
   MAP_PAD_BOT,
   MAP_PAD_TOP,
@@ -40,7 +49,7 @@ import {
 } from './chassisAndMapUi';
 import { EVENT_ART, OfferTone, offerCardHtml, offerIconHtml } from './intermissionUi';
 import { KeyNav } from './keyNav';
-import { bmp, coin, glyph, nodeSprite, pips, sprite, weaponGlyphKey } from './pixelUi';
+import { bmp, coin, escapeAttr, glyph, nodeSprite, pips, sprite, weaponGlyphKey } from './pixelUi';
 import { ensureRoguelikeStyles } from './styles';
 
 const OVERLAY_ID = 'run_screen';
@@ -454,6 +463,15 @@ export class RunScreens {
     const bossName = map ? resolveLocalizedText(getBossSpec(map.nodes.find((n) => n.type === 'boss')?.bossId).name, lang) : '';
     const votes = runPlayerNums(run).map((pn) => ({ pn, node: getMenu(run, pn).vote }));
     const split = run.playerCount === 2 && votes.every((v) => v.node) && votes[0].node !== votes[1].node;
+    const laws = (run.actLaws ?? []).map((id) => ACT_LAW_MAP[id]).filter(Boolean);
+    const lawRow = laws.length
+      ? `<div class="rl-law-row"><span class="rl-law-label">${zh ? '战区法则' : 'ACT LAWS'}</span>${laws
+          .map(
+            (l) =>
+              `<span class="rl-law-chip" style="--law:${l.color}" data-tip="${escapeAttr(`${resolveLocalizedText(l.name, lang)}\n${resolveLocalizedText(l.desc, lang)}`)}">${resolveLocalizedText(l.name, lang)}</span>`
+          )
+          .join('')}</div>`
+      : '';
 
     const hint = !this.flow.online || run.playerCount === 1
       ? ''
@@ -475,6 +493,7 @@ export class RunScreens {
                <span class="rl-head-badge" style="color:#fca5a5">${nodeSprite('boss', 0.6)}${bossName}</span>
              </div>
              <div class="rl-map-viewport" id="rl-map-vp"></div>
+             ${lawRow}
              ${hint}
            </div>
            <div class="rl-gold-frame">
@@ -560,6 +579,9 @@ export class RunScreens {
       } else if (n.type === 'vault' && n.envTag) {
         const v = getVaultVariant(n.envTag);
         btn.dataset.tip = `${zh ? vis.labelZh : vis.labelEn} · ${resolveLocalizedText(v.name, lang)} — ${resolveLocalizedText(v.desc, lang)}`;
+      } else if (n.type === 'shop') {
+        const v = getMarketVariant(n.envTag);
+        btn.dataset.tip = `${resolveLocalizedText(v.name, lang)} — ${resolveLocalizedText(v.blurb, lang)}`;
       }
       if (isSel) {
         scrollTargetY = Math.min(scrollTargetY, floorY(n.floor));
@@ -680,14 +702,17 @@ export class RunScreens {
 
   private renderShop(root: HTMLElement, run: RunState): void {
     const zh = this.lang === 'zh';
+    const lang = this.lang;
     const pn = this.shownPlayer();
     const b = getPlayerBuild(run, pn);
     const m = getMenu(run, pn);
     const interactive = this.interactive();
+    const market = getActiveMarket(run);
     const body = `
       <div class="rl-gold-frame" style="flex:1;">
         <div class="rl-section-head">
           <span class="rl-lavender-title">${run.playerCount === 2 ? `P${pn} · ` : ''}${zh ? '货架' : 'STOCK'}</span>
+          <span class="rl-row-desc" style="flex:1;min-width:0;color:${market.color}">${resolveLocalizedText(market.blurb, lang)}</span>
           <span style="display:flex;gap:6px;align-items:center;">${this.peekTabs(run)}<span class="rl-head-badge">${coin()} ${bmp(String(b.gold), 'Text')}</span></span>
         </div>
         <div class="rl-scroll"><div class="rl-grid-3" id="rl-shop-grid"></div><div class="rl-orange-bar"></div><div class="rl-grid-2" id="rl-shop-services"></div></div>
@@ -700,7 +725,7 @@ export class RunScreens {
     root.innerHTML = this.screen(
       'rl-bg-shop',
       `<span>${zh ? `第 ${run.act} 战区` : `ACT ${run.act}`}</span><span class="sep">◆</span><span>${zh ? '地下军火交易' : 'UNDERGROUND ARMORY'}</span>`,
-      zh ? '战地黑市' : 'BLACK MARKET',
+      `<span style="color:${market.color}">${resolveLocalizedText(market.name, lang)}</span>`,
       '',
       body,
       right,
@@ -709,12 +734,15 @@ export class RunScreens {
     const grid = root.querySelector('#rl-shop-grid') as HTMLElement;
     const services = root.querySelector('#rl-shop-services') as HTMLElement;
     for (const item of m.shop ?? []) {
-      const isService = item.kind === 'repair_hull' || item.kind === 'repair_base';
-      const canAfford = !item.sold && b.gold >= item.price;
+      const isService = item.kind === 'repair_hull' || item.kind === 'repair_base' || item.kind === 'reroll_law';
+      const selling = item.kind === 'sell_relic';
+      const canAfford = !item.sold && (selling || b.gold >= item.price);
       const card = document.createElement('div');
       const priceTag = item.sold
-        ? `<div class="rl-card-meta rl-sold">${zh ? '已售出' : 'SOLD'}</div>`
-        : `<div class="rl-card-meta"><span class="rl-price">${coin()}${bmp(String(item.price), 'Text', canAfford ? '' : 'rl-cant')}</span></div>`;
+        ? `<div class="rl-card-meta rl-sold">${zh ? (selling ? '已卖出' : '已售出') : 'SOLD'}</div>`
+        : selling
+          ? `<div class="rl-card-meta"><span class="rl-price" style="color:#a3e635">+${coin()}${bmp(`${item.price} G`, 'Text')}</span></div>`
+          : `<div class="rl-card-meta"><span class="rl-price">${coin()}${bmp(String(item.price), 'Text', canAfford ? '' : 'rl-cant')}</span></div>`;
       const { html, tone } = offerCardHtml(b, item.kind, item.refId, this.lang, priceTag);
       card.className = `rl-card t-${tone}${isService ? ' rl-service' : ''}${item.sold || !canAfford || !interactive ? ' disabled' : ''}`;
       card.dataset.uid = item.uid;
@@ -744,68 +772,91 @@ export class RunScreens {
     const b = getPlayerBuild(run, pn);
     const m = getMenu(run, pn);
     const interactive = this.interactive();
-    const healAmt = getDepotRepairAmount(run, pn);
-    const canHeal = healAmt > 0 && b.hull < b.maxHull;
-    const canBase = run.flagHp < run.flagMaxHp;
+    const choices = getDepotChoices(run, pn);
+    const arrow = (color: string) => ` <span style="color:${color}">▶</span> `;
+    const chips = (ids: string[]) =>
+      ids
+        .map((id) => getRelicDef(id))
+        .filter((d): d is RelicDef => !!d)
+        .map((d) => relicChipHtml(d, lang, b.relics[d.id] ?? 1))
+        .join('');
 
-    const actionCard = (choice: string, ok: boolean, tone: OfferTone, icon: string, title: string, tag: string, desc: string, preview: string) => `
-      <div class="rl-card showcase-card t-${tone}${ok && interactive ? '' : ' locked-readable'}" data-depot="${choice}" style="min-height:118px;">
+    const iconFor = (c: DepotChoiceId): string => {
+      switch (c) {
+        case 'heal':
+          return glyph('repair_hull', 1.5);
+        case 'main':
+        case 'sub':
+          return offerIconHtml(b, 'upgrade', c, 1.5);
+        case 'mastery_drum':
+          return glyph('extended_drum', 1.5);
+        case 'mastery_breech':
+          return glyph('quick_breech', 1.5);
+        case 'mastery_sub':
+          return glyph(weaponGlyphKey(b.subWeapon), 1.5);
+        case 'reinforce':
+          return glyph('reactive_armor', 1.5);
+        case 'refine':
+          return glyph('spare_parts', 1.5);
+        case 'purge':
+          return glyph(getPurgeTarget(b) ?? 'cursed_rusted_hull', 1.5);
+        case 'base':
+          return sprite('Flag', 0, 1);
+        case 'supply':
+          return offerIconHtml(b, 'gold_pack', 'gold_pack', 1.5);
+      }
+    };
+    const previewFor = (c: DepotChoiceId): string => {
+      switch (c) {
+        case 'heal': {
+          const amt = getDepotRepairAmount(run, pn);
+          return `${pips(b.hull, b.maxHull, 'hull')}${arrow('#a3e635')}${pips(Math.min(b.maxHull, b.hull + amt), b.maxHull, 'hull')}`;
+        }
+        case 'main':
+        case 'sub': {
+          const lvl = getWeaponLevel(b, c);
+          return `${bmp(`L${lvl}`, 'Text2')}${arrow('#fde047')}${bmp(`L${lvl + 1}`, 'Text2')}`;
+        }
+        case 'mastery_drum':
+        case 'mastery_breech':
+        case 'mastery_sub':
+          return `${bmp('L3', 'Text2')}${arrow('#fde047')}${bmp('L3+', 'Text2')}`;
+        case 'reinforce':
+          return `${pips(b.hull, b.maxHull, 'hull')}${arrow('#a3e635')}${pips(Math.min(b.maxHull + 1, b.hull + 1), b.maxHull + 1, 'hull')}`;
+        case 'refine':
+          return chips(getRefinableRelics(b));
+        case 'purge':
+          return chips([getPurgeTarget(b) ?? '']);
+        case 'base':
+          return `${pips(run.flagHp, run.flagMaxHp, 'hull')}${arrow('#7dd3fc')}${pips(run.flagHp + 1, run.flagMaxHp, 'hull')}`;
+        case 'supply':
+          return `<span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold}</b></span>${arrow('#fde047')}<span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold + DEPOT_SUPPLY_GOLD}</b></span>`;
+      }
+    };
+    const cards = choices
+      .map((c) => {
+        const d = describeDepotChoice(run, pn, c, lang);
+        return `
+      <div class="rl-card showcase-card t-${d.tone}${interactive ? '' : ' static-card'}" data-depot="${c}" style="min-height:104px;">
         <div class="rl-card-top">
-          <span class="rl-icon-well lg w-${tone}">${icon}</span>
+          <span class="rl-icon-well lg w-${d.tone}">${iconFor(c)}</span>
           <div class="rl-card-head">
-            <span class="rl-card-title c-${tone === 'silver' ? 'gold' : tone}" style="font-size:13px;">${title}</span>
-            <span class="rl-tag g-${tone}">${tag}</span>
+            <span class="rl-card-title c-${d.tone === 'silver' ? 'gold' : d.tone}" style="font-size:13px;white-space:normal;">${d.title}</span>
+            <span class="rl-tag g-${d.tone}">${d.tag}</span>
           </div>
         </div>
-        <div class="rl-card-desc">${desc}</div>
-        <div style="margin-top:auto;display:flex;align-items:center;gap:4px;">${preview}</div>
+        <div class="rl-card-desc">${d.desc}</div>
+        <div style="margin-top:auto;display:flex;align-items:center;gap:4px;flex-wrap:wrap;">${previewFor(c)}</div>
       </div>`;
-    const upgradeCard = (slot: WeaponSlot) => {
-      const ok = canUpgradeWeapon(b, slot);
-      const d = describeOffer(b, 'upgrade', slot, lang);
-      const lvl = getWeaponLevel(b, slot);
-      const name = slot === 'main' ? resolveLocalizedText(getMainGunDef(b.mainGun).name, lang) : getLocalizedWeaponName(b.subWeapon, lang);
-      return actionCard(
-        slot,
-        ok,
-        'gold',
-        offerIconHtml(b, 'upgrade', slot, 1.5),
-        ok ? d.title : `${name} Lv${lvl}`,
-        d.tag,
-        ok ? d.desc : zh ? '已满级。' : 'Already max level.',
-        `${bmp(`L${lvl}`, 'Text2')}${ok ? ` <span style="color:#fde047">▶</span> ${bmp(`L${lvl + 1}`, 'Text2')}` : ''}`
-      );
-    };
+      })
+      .join('');
     const body = `
       <div class="rl-gold-frame jade" style="flex:1;margin:0 12px;">
         <div class="rl-section-head">
           <span class="rl-jade-title">${run.playerCount === 2 ? `P${pn} · ` : ''}${zh ? '只能选择 1 项' : 'CHOOSE ONLY ONE'}</span>
           ${this.peekTabs(run)}
         </div>
-        <div class="rl-scroll rl-center"><div class="rl-grid-2">
-          ${actionCard(
-            'heal',
-            canHeal,
-            'jade',
-            glyph('repair_hull', 1.5),
-            zh ? '抢修车体' : 'Repair Hull',
-            `+${healAmt} ${zh ? '车体' : 'HULL'}`,
-            healAmt > 0 ? (zh ? `修复 ${healAmt} 点车体，并补满副武器弹药。` : `Repair ${healAmt} Hull and refill sub-weapon ammo.`) : zh ? '「时序超频核心」使修理厂无法修复车体。' : 'Chrono-Trigger Core disables Hull repair.',
-            `${pips(b.hull, b.maxHull, 'hull')}${canHeal ? ` <span style="color:#a3e635">▶</span> ${pips(Math.min(b.maxHull, b.hull + healAmt), b.maxHull, 'hull')}` : ''}`
-          )}
-          ${actionCard(
-            'base',
-            canBase,
-            'blue',
-            sprite('Flag', 0, 1),
-            zh ? '修复基地' : 'Repair Base',
-            `+1 ${zh ? '基地' : 'BASE'}`,
-            zh ? '修复 1 点基地耐久。' : 'Repair 1 Base HP.',
-            `${pips(run.flagHp, run.flagMaxHp, 'hull')}${canBase ? ` <span style="color:#7dd3fc">▶</span> ${pips(run.flagHp + 1, run.flagMaxHp, 'hull')}` : ''}`
-          )}
-          ${upgradeCard('main')}
-          ${upgradeCard('sub')}
-        </div></div>
+        <div class="rl-scroll${choices.length <= 4 ? ' rl-center' : ''}"><div class="${choices.length <= 4 ? 'rl-grid-2' : 'rl-grid-3'}">${cards}</div></div>
         ${m.done ? this.waitBanner(run) || `<div class="rl-wait-banner done">${zh ? `P${pn} 已完成整备` : `P${pn} is done`}</div>` : this.waitBanner(run)}
       </div>`;
     const right = interactive ? `<button class="rl-btn" id="rl-depot-leave">${zh ? '跳过' : 'SKIP'} ▶</button>` : '';
@@ -821,8 +872,7 @@ export class RunScreens {
     this.bindPeek(root);
     if (interactive) {
       root.querySelectorAll<HTMLElement>('[data-depot]').forEach((el) => {
-        if (el.classList.contains('locked-readable')) return;
-        el.addEventListener('click', () => this.flow.dispatch({ t: 'depot', choice: el.dataset.depot as 'heal' | 'base' | WeaponSlot }));
+        el.addEventListener('click', () => this.flow.dispatch({ t: 'depot', choice: el.dataset.depot as DepotChoiceId }));
       });
     }
     this.bind(root, '#rl-depot-leave', () => {

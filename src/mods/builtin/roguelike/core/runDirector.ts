@@ -1,5 +1,7 @@
 import type { DelphiRng } from '../../../../engine/rng';
+import { drawActLaws } from '../content/actLaws';
 import { drawActBoss } from '../content/bosses';
+import { drawMarketVariant } from '../content/markets';
 import { drawVaultVariant } from '../content/vaults';
 import { getPlayerBuild, hasRelic, runPlayerNums } from '../state';
 import type { NodeType, RunState, SectorMap, SectorNode } from '../types';
@@ -72,6 +74,10 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng,
     }
     return false;
   };
+  const hasChildOfType = (f: number, c: number, t: NodeType): boolean => {
+    for (const nc of edges[f][c]) if (typeGrid[f + 1]?.[nc] === t) return true;
+    return false;
+  };
 
   const rollMidNodeType = (f: number, c: number): NodeType => {
     const eliteBonus = protocol >= 1 ? 6 : 0;
@@ -82,20 +88,21 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng,
         candidate = 'elite';
       } else if (r < 36 + eliteBonus) {
         candidate = 'event';
-      } else if (r < 48 + eliteBonus) {
+      } else if (r < 58 + eliteBonus) {
         candidate = 'shop';
-      } else if (f >= 4 && r < 60 + eliteBonus) {
+      } else if (f >= 4 && r < 63 + eliteBonus) {
         candidate = 'depot';
-      } else if (r < 72 + eliteBonus) {
+      } else if (r < 75 + eliteBonus) {
         candidate = rng.random(2) === 0 ? 'blitz' : 'vault';
       } else {
         candidate = 'skirmish';
       }
 
-      // Disallow consecutive elite / shop / depot on the same path
+      // Disallow consecutive elite / shop / depot on the same path (the fixed floors 5 / 10 are
+      // assigned first, so their children are checked too)
       if (
         (candidate === 'elite' || candidate === 'shop' || candidate === 'depot') &&
-        hasParentOfType(f, c, candidate)
+        (hasParentOfType(f, c, candidate) || hasChildOfType(f, c, candidate))
       ) {
         continue;
       }
@@ -106,22 +113,24 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng,
     return 'skirmish';
   };
 
+  const MID_FLOOR = 5;
+  const fixedType = (f: number, c: number): NodeType | null => {
+    if (f === 0) return 'skirmish';
+    // Mid-act breather: alternating Black Market & Vault
+    if (f === MID_FLOOR) return (c + act) % 2 === 0 ? 'shop' : 'vault';
+    // Pre-boss floor (Floor 10): guaranteed Repair Depot
+    if (f === FLOORS_PER_ACT - 2) return 'depot';
+    if (f === FLOORS_PER_ACT - 1) return 'boss';
+    return null;
+  };
   for (let f = 0; f < FLOORS_PER_ACT; f++) {
     for (let c = 0; c < COLS; c++) {
-      if (!exists[f][c]) continue;
-      if (f === 0) {
-        typeGrid[f][c] = 'skirmish';
-      } else if (f === 5) {
-        // Mid-act breather: alternating Depot & Vault
-        typeGrid[f][c] = (c + act) % 2 === 0 ? 'depot' : 'vault';
-      } else if (f === FLOORS_PER_ACT - 2) {
-        // Pre-boss floor (Floor 10): guaranteed Repair Depot
-        typeGrid[f][c] = 'depot';
-      } else if (f === FLOORS_PER_ACT - 1) {
-        typeGrid[f][c] = 'boss';
-      } else {
-        typeGrid[f][c] = rollMidNodeType(f, c);
-      }
+      if (exists[f][c]) typeGrid[f][c] = fixedType(f, c);
+    }
+  }
+  for (let f = 0; f < FLOORS_PER_ACT; f++) {
+    for (let c = 0; c < COLS; c++) {
+      if (exists[f][c] && !typeGrid[f][c]) typeGrid[f][c] = rollMidNodeType(f, c);
     }
   }
 
@@ -170,6 +179,7 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng,
         visited: false,
         ...(type === 'boss' ? { bossId } : {}),
         ...(type === 'vault' ? { envTag: drawVaultVariant(act, rng) } : {}),
+        ...(type === 'shop' ? { envTag: drawMarketVariant(act, rng) } : {}),
       });
     }
   }
@@ -214,6 +224,8 @@ export function advanceToNextAct(run: RunState, rng: DelphiRng): void {
   if (run.act > 3) {
     run.endlessLoop += 1;
   }
+  // Act Laws are drawn before the map (keeps the RNG order: laws, then map)
+  drawActLaws(run, rng);
   run.sectorMap = generateSectorMap(run.act, run.protocol, rng, run.bossHistory ?? []);
   recordActBoss(run);
   run.currentNodeId = null;

@@ -704,6 +704,7 @@ export class GameEngine {
       mix(Math.round(b.x * 16));
       mix(Math.round(b.y * 16));
       mix(b.dir);
+      if (b.guard || b.noIntercept) mix((b.guard ?? 0) * 2 + (b.noIntercept ? 1 : 0));
     }
 
     mix(this.cookies.length);
@@ -1474,7 +1475,16 @@ export class GameEngine {
       if (aiCtx.cancel) return;
     }
 
-    const diffCfg = DIFFICULTIES[this.difficulty];
+    let diffCfg = DIFFICULTIES[this.difficulty];
+    if (this.hooks.has('computeEnemyAiParams')) {
+      const aiParams = this.hooks.emit('computeEnemyAiParams', {
+        engine: this,
+        tank,
+        aiDecisionPeriod: diffCfg.aiDecisionPeriod,
+        fireDelayBonus: diffCfg.fireDelayBonus,
+      });
+      diffCfg = { ...diffCfg, aiDecisionPeriod: Math.max(4, aiParams.aiDecisionPeriod), fireDelayBonus: aiParams.fireDelayBonus };
+    }
 
     // 0x494d22..0x494d54: Red (odd spriteCol) uses aiDecisionPeriod; non-red uses trunc(period * 3 / 2)
     const period = tank.isRed
@@ -1846,6 +1856,8 @@ export class GameEngine {
     lifetimeMs?: number;
     perpSpread?: number;
     slotCost?: number;
+    guard?: number;
+    noIntercept?: boolean;
   }): BulletEntity {
     const spec = WEAPONS[params.weapon];
     const b: BulletEntity = {
@@ -1868,6 +1880,8 @@ export class GameEngine {
       animFrame: 0,
       dead: false,
     };
+    if (params.guard) b.guard = params.guard;
+    if (params.noIntercept) b.noIntercept = true;
     this.bullets.push(b);
     return b;
   }
@@ -1881,7 +1895,8 @@ export class GameEngine {
     }
   }
 
-  private killBullet(b: BulletEntity, spawnImpactFx: boolean): void {
+  /** Kills a bullet (releasing its owner's slot) and fires onBulletKill; also used by mods */
+  killBullet(b: BulletEntity, spawnImpactFx: boolean): void {
     if (b.dead) return;
     b.dead = true;
     this.releaseBulletSlot(b);
@@ -1957,8 +1972,20 @@ export class GameEngine {
         if (other.id <= b.id || other.dead || other.team === b.team) continue;
         // Player bullets don't cancel each other unless friendlyFire
         if (b.team > 0 && other.team > 0 && !this.options.friendlyFire) continue;
+        if (b.noIntercept || other.noIntercept) continue;
         const oRect: Rect = { x: other.x + 1, y: other.y + 1, w: 14, h: 14 };
         if (rectsOverlap(bRect, oRect)) {
+          // Mod guard: a guarded shell spends one guard and survives; an unguarded opponent is destroyed
+          if (b.guard || other.guard) {
+            const bGuarded = (b.guard ?? 0) > 0;
+            const oGuarded = (other.guard ?? 0) > 0;
+            if (bGuarded) b.guard = (b.guard ?? 0) - 1;
+            if (oGuarded) other.guard = (other.guard ?? 0) - 1;
+            this.playSfx('HitWall');
+            if (!bGuarded) this.killBullet(b, true);
+            if (!oGuarded) this.killBullet(other, true);
+            break;
+          }
           const minLife = Math.min(b.life, other.life);
           b.life -= minLife;
           other.life -= minLife;

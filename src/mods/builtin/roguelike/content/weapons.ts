@@ -1,15 +1,22 @@
-import { WeaponType } from '../../../../data/constants';
+import { WEAPONS, WeaponType } from '../../../../data/constants';
 import type { LocalizedText } from '../../../modHost';
-import type { MainGunId } from '../types';
+import type { MainGunId, SubWeaponId } from '../types';
 
 export const MAX_WEAPON_LEVEL = 3;
 
+const WEAPON_AMMO_BASE: readonly number[] = WEAPONS.map((w) => w.ammoBase);
+
 /**
- * Base main-cannon reload in real milliseconds (vanilla Tank.exe player cannon is ~420ms).
- * Deliberately slow so reload upgrades/relics are felt; Standard Lv3 (-50%) brings it back to
- * near-seamless continuous fire.
+ * Main cannons use magazines: `mag` rounds fired `intervalMs` apart, then a `reloadMs` magazine reload
+ * (Enter the Gungeon style). Fire interval and reload time are separate stats so relics can target either.
  */
 export const MAIN_CANNON_RELOAD_MS = 800;
+/** Hard floors / caps of the three magazine stats */
+export const MIN_FIRE_INTERVAL_MS = 70;
+export const MIN_MAG_RELOAD_PCT = 35;
+export const MAX_MAG_SIZE_MULT = 2.5;
+/** Tactical top-off: after this long without firing, the magazine refills one round at a time */
+export const TOP_OFF_IDLE_MS = 800;
 
 /** Engine fireCooldownMs drains 60 per 25Hz control tick (40ms) = 1.5 units per real ms */
 export function reloadMsToCooldown(ms: number): number {
@@ -42,8 +49,12 @@ export interface ShellSpec {
 
 /** Per-level numeric profile applied to main-cannon shells */
 export interface MainGunProfile {
-  /** Reload change vs MAIN_CANNON_RELOAD_MS; multiplies with relic / chassis reload modifiers */
-  cooldownPct: number;
+  /** Rounds per magazine */
+  mag: number;
+  /** ms between shots inside a magazine (single-round guns ignore it) */
+  intervalMs: number;
+  /** ms to reload an empty magazine */
+  reloadMs: number;
   /** Extra damage = extra pierce (shell life) */
   bulletLife: number;
   bulletSpeedPct: number;
@@ -62,63 +73,63 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     id: 'standard',
     name: { en: 'Standard Cannon', zh: '标准主炮' },
     levels: [
-      { en: 'Single shell from the barrel center.', zh: '炮管中央发射单发炮弹。' },
-      { en: 'Shells alternate left / right, reload -25%.', zh: '炮弹左右交替发射，装填 -25%。' },
-      { en: 'Wave-pattern fire, reload -50%, damage +1 (pierces).', zh: '波浪式发射，装填 -50%，伤害 +1（可贯穿）。' },
+      { en: '3-round magazine, single shell from the barrel center.', zh: '3 发弹匣，炮管中央发射单发炮弹。' },
+      { en: '4-round magazine, shells alternate left / right, faster cycling.', zh: '4 发弹匣，炮弹左右交替发射，射击更快。' },
+      { en: '5-round magazine, wave-pattern fire, damage +1 (pierces).', zh: '5 发弹匣，波浪式发射，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'twin',
     name: { en: 'Twin Cannon', zh: '双联主炮' },
     levels: [
-      { en: '2 parallel shells, reload +20%.', zh: '同时发射 2 发平行炮弹，装填 +20%。' },
-      { en: '2 parallel shells, reload -10%, range +15%.', zh: '同时发射 2 发平行炮弹，装填 -10%，射程 +15%。' },
-      { en: '2 parallel shells, reload -25%, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，装填 -25%，伤害 +1（可贯穿）。' },
+      { en: '2 parallel shells, 3-round magazine, long reload.', zh: '同时发射 2 发平行炮弹，3 发弹匣，换弹较慢。' },
+      { en: '2 parallel shells, faster reload, range +15%.', zh: '同时发射 2 发平行炮弹，换弹加快，射程 +15%。' },
+      { en: '2 parallel shells, 4-round magazine, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，4 发弹匣，伤害 +1（可贯穿）。' },
     ],
   },
   {
     id: 'scatter',
     name: { en: 'Scatter Cannon', zh: '霰弹主炮' },
     levels: [
-      { en: '3-shell fan, range -55%, reload +30%.', zh: '扇形发射 3 发炮弹，射程 -55%，装填 +30%。' },
-      { en: 'Wider 3-shell fan, range -45%, reload +15%.', zh: '更宽的 3 发扇形，射程 -45%，装填 +15%。' },
-      { en: '5-shell wide fan, range -45%, reload +15%.', zh: '宽角扇形 5 发炮弹，射程 -45%，装填 +15%。' },
+      { en: '3-shell fan, 2-round magazine, range -55%.', zh: '扇形发射 3 发炮弹，2 发弹匣，射程 -55%。' },
+      { en: 'Wider 3-shell fan, faster reload, range -45%.', zh: '更宽的 3 发扇形，换弹加快，射程 -45%。' },
+      { en: '5-shell wide fan, 3-round magazine, range -45%.', zh: '宽角扇形 5 发炮弹，3 发弹匣，射程 -45%。' },
     ],
   },
   {
     id: 'gatling',
     name: { en: 'Gatling Cannon', zh: '转轮机炮' },
     levels: [
-      { en: 'Alternating stream, reload -50%, range -30%, shell speed -15%.', zh: '左右交替连射，装填 -50%，射程 -30%，弹速 -15%。' },
-      { en: 'Wave-pattern stream, reload -62%.', zh: '波浪式连射，装填 -62%。' },
-      { en: 'Spraying wave stream, reload -75%, range -25%.', zh: '波浪扫射（带散布），装填 -75%，射程 -25%。' },
+      { en: '12-round belt, very fast fire, long reload, range -30%.', zh: '12 发弹链，极快射速但换弹很慢，射程 -30%。' },
+      { en: '18-round belt, wave-pattern stream.', zh: '18 发弹链，波浪式连射。' },
+      { en: '24-round belt, spraying wave stream, range -25%.', zh: '24 发弹链，波浪扫射（带散布），射程 -25%。' },
     ],
   },
   {
     id: 'ricochet',
     name: { en: 'Ricochet Cannon', zh: '跳弹主炮' },
     levels: [
-      { en: 'Shells bounce off walls once.', zh: '炮弹撞墙后反弹 1 次。' },
-      { en: 'Bounce once, damage +1, shell speed & range +25%, reload -15%.', zh: '反弹 1 次，伤害 +1，弹速与射程 +25%，装填 -15%。' },
-      { en: 'Bounce twice, damage +1, alternating fire, range +50%, reload -25%.', zh: '反弹 2 次，伤害 +1，左右交替发射，射程 +50%，装填 -25%。' },
+      { en: 'Shells bounce off walls once, 3-round magazine.', zh: '炮弹撞墙后反弹 1 次，3 发弹匣。' },
+      { en: 'Bounce once, damage +1, shell speed & range +25%, faster reload.', zh: '反弹 1 次，伤害 +1，弹速与射程 +25%，换弹加快。' },
+      { en: 'Bounce twice, damage +1, alternating fire, range +50%, 4-round magazine.', zh: '反弹 2 次，伤害 +1，左右交替发射，射程 +50%，4 发弹匣。' },
     ],
   },
   {
     id: 'tungsten',
     name: { en: 'Tungsten Cannon', zh: '钨芯主炮' },
     levels: [
-      { en: 'Heavy slow shell: damage +2 (pierces), reload +35%.', zh: '沉重慢速炮弹：伤害 +2（可贯穿），装填 +35%。' },
-      { en: 'Damage +3 (pierces), reload +25%.', zh: '伤害 +3（可贯穿），装填 +25%。' },
-      { en: 'Damage +5 (breaks iron), reload +20%.', zh: '伤害 +5（可击碎铁墙），装填 +20%。' },
+      { en: 'Single heavy slow shell: damage +2 (pierces), 1.1s reload.', zh: '单发沉重慢速炮弹：伤害 +2（可贯穿），换弹 1.1 秒。' },
+      { en: 'Damage +3 (pierces), 1.0s reload.', zh: '伤害 +3（可贯穿），换弹 1.0 秒。' },
+      { en: 'Damage +5 (breaks iron), 2-round magazine.', zh: '伤害 +5（可击碎铁墙），2 发弹匣。' },
     ],
   },
   {
     id: 'railgun',
     name: { en: 'Railgun', zh: '磁轨炮' },
     levels: [
-      { en: 'Shell speed +120%, range +60%, damage +1, reload +50%.', zh: '弹速 +120%，射程 +60%，伤害 +1，装填 +50%。' },
-      { en: 'Shell speed +140%, range +80%, damage +2, reload +40%.', zh: '弹速 +140%，射程 +80%，伤害 +2，装填 +40%。' },
-      { en: 'Damage +3, reload +25%, shells tunnel through brick & concrete (-1 damage per wall).', zh: '伤害 +3，装填 +25%，炮弹可击穿砖墙与混凝土继续飞行（每穿一墙伤害 -1）。' },
+      { en: 'Single shell: speed +120%, range +60%, damage +1, 1.2s reload.', zh: '单发：弹速 +120%，射程 +60%，伤害 +1，换弹 1.2 秒。' },
+      { en: 'Shell speed +140%, range +80%, damage +2.', zh: '弹速 +140%，射程 +80%，伤害 +2。' },
+      { en: 'Damage +3, 2-round magazine, shells tunnel through brick & concrete (-1 damage per wall).', zh: '伤害 +3，2 发弹匣，炮弹可击穿砖墙与混凝土继续飞行（每穿一墙伤害 -1）。' },
     ],
   },
 ];
@@ -133,7 +144,9 @@ const fan = (spreads: readonly number[]): readonly ShellSpec[] =>
 
 type Levels = readonly [MainGunProfile, MainGunProfile, MainGunProfile];
 const P = (p: Partial<MainGunProfile>): MainGunProfile => ({
-  cooldownPct: 0,
+  mag: 3,
+  intervalMs: 280,
+  reloadMs: 1600,
   bulletLife: 0,
   bulletSpeedPct: 0,
   rangePct: 0,
@@ -145,39 +158,39 @@ const P = (p: Partial<MainGunProfile>): MainGunProfile => ({
 
 const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
   standard: [
-    P({}),
-    P({ cooldownPct: -25, muzzle: 'alternate' }),
-    P({ cooldownPct: -50, bulletLife: 1, muzzle: 'wave' }),
+    P({ mag: 3, intervalMs: 280, reloadMs: 1600 }),
+    P({ mag: 4, intervalMs: 250, reloadMs: 1500, muzzle: 'alternate' }),
+    P({ mag: 5, intervalMs: 220, reloadMs: 1300, bulletLife: 1, muzzle: 'wave' }),
   ],
   twin: [
-    P({ cooldownPct: 20, shells: pair(5) }),
-    P({ cooldownPct: -10, rangePct: 15, shells: pair(6) }),
-    P({ cooldownPct: -25, bulletLife: 1, rangePct: 15, shells: pair(7) }),
+    P({ mag: 3, intervalMs: 300, reloadMs: 2300, shells: pair(5) }),
+    P({ mag: 3, intervalMs: 260, reloadMs: 1700, rangePct: 15, shells: pair(6) }),
+    P({ mag: 4, intervalMs: 240, reloadMs: 1800, bulletLife: 1, rangePct: 15, shells: pair(7) }),
   ],
   scatter: [
-    P({ cooldownPct: 30, rangePct: -55, shells: fan([0, -7, 7]) }),
-    P({ cooldownPct: 15, rangePct: -45, shells: fan([0, -11, 11]) }),
-    P({ cooldownPct: 15, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
+    P({ mag: 2, intervalMs: 350, reloadMs: 1750, rangePct: -55, shells: fan([0, -7, 7]) }),
+    P({ mag: 2, intervalMs: 320, reloadMs: 1500, rangePct: -45, shells: fan([0, -11, 11]) }),
+    P({ mag: 3, intervalMs: 320, reloadMs: 1900, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
   ],
   gatling: [
-    P({ cooldownPct: -50, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
-    P({ cooldownPct: -62, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
-    P({ cooldownPct: -75, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
+    P({ mag: 12, intervalMs: 130, reloadMs: 2700, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
+    P({ mag: 18, intervalMs: 100, reloadMs: 2700, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
+    P({ mag: 24, intervalMs: 80, reloadMs: 2700, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
   ],
   ricochet: [
-    P({ bounces: 1 }),
-    P({ cooldownPct: -15, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
-    P({ cooldownPct: -25, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
+    P({ mag: 3, intervalMs: 320, reloadMs: 1750, bounces: 1 }),
+    P({ mag: 3, intervalMs: 300, reloadMs: 1450, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
+    P({ mag: 4, intervalMs: 280, reloadMs: 1600, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
   ],
   tungsten: [
-    P({ cooldownPct: 35, bulletLife: 2, bulletSpeedPct: -25 }),
-    P({ cooldownPct: 25, bulletLife: 3, bulletSpeedPct: -20 }),
-    P({ cooldownPct: 20, bulletLife: 5, bulletSpeedPct: -15 }),
+    P({ mag: 1, intervalMs: 0, reloadMs: 1080, bulletLife: 2, bulletSpeedPct: -25 }),
+    P({ mag: 1, intervalMs: 0, reloadMs: 1000, bulletLife: 3, bulletSpeedPct: -20 }),
+    P({ mag: 2, intervalMs: 450, reloadMs: 1500, bulletLife: 5, bulletSpeedPct: -15 }),
   ],
   railgun: [
-    P({ cooldownPct: 50, bulletLife: 1, bulletSpeedPct: 120, rangePct: 60 }),
-    P({ cooldownPct: 40, bulletLife: 2, bulletSpeedPct: 140, rangePct: 80 }),
-    P({ cooldownPct: 25, bulletLife: 3, bulletSpeedPct: 160, rangePct: 100, wallPierce: true }),
+    P({ mag: 1, intervalMs: 0, reloadMs: 1200, bulletLife: 1, bulletSpeedPct: 120, rangePct: 60 }),
+    P({ mag: 1, intervalMs: 0, reloadMs: 1120, bulletLife: 2, bulletSpeedPct: 140, rangePct: 80 }),
+    P({ mag: 2, intervalMs: 400, reloadMs: 1700, bulletLife: 3, bulletSpeedPct: 160, rangePct: 100, wallPierce: true }),
   ],
 };
 
@@ -213,16 +226,59 @@ export function getMainGunProfile(id: MainGunId, level: number): MainGunProfile 
   return table[Math.max(1, Math.min(MAX_WEAPON_LEVEL, level)) - 1];
 }
 
-export const SUB_WEAPONS: readonly WeaponType[] = [
+/** Iron Protocol virtual sub-weapons (resolved in systems/specialWeapons.ts) */
+export const SUB_MORTAR = 6 as const;
+export const SUB_ARC = 7 as const;
+export const SUB_FROST = 8 as const;
+
+/** Every sub-weapon offered by refits (append-only: refit picks index into this list) */
+export const SUB_WEAPONS: readonly SubWeaponId[] = [
   WeaponType.Rapid,
   WeaponType.Fire,
   WeaponType.Armor,
   WeaponType.Explose,
   WeaponType.Mine,
+  SUB_MORTAR,
+  SUB_ARC,
+  SUB_FROST,
 ];
+
+export function isVirtualSub(w: SubWeaponId | number): w is 6 | 7 | 8 {
+  return w === SUB_MORTAR || w === SUB_ARC || w === SUB_FROST;
+}
+
+/**
+ * Engine weapon slot a sub-weapon fires through. Virtual subs ride on the Explose slot: the engine handles
+ * ammo / cooldown, and the mod replaces the spawned shell with the virtual effect.
+ */
+export function subCarrierWeapon(w: SubWeaponId): WeaponType {
+  return isVirtualSub(w) ? WeaponType.Explose : (w as WeaponType);
+}
+
+/** Ammo base / fire cooldown (vanilla cooldown units, x (6 - speedLvl)) of the virtual subs */
+export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; cooldownBase: number }>> = {
+  [SUB_MORTAR]: { ammoBase: 12, cooldownBase: 420 },
+  [SUB_ARC]: { ammoBase: 24, cooldownBase: 220 },
+  [SUB_FROST]: { ammoBase: 20, cooldownBase: 260 },
+};
 
 /** Sub-weapon level text. Level also maps 1:1 to vanilla powerLvl (Lv1 -> 1 ... Lv3 -> 3). */
 export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText, LocalizedText, LocalizedText]>> = {
+  [SUB_MORTAR]: [
+    { en: 'Lobs a shell 7 tiles ahead over walls: 3x3 blast after 0.7s.', zh: '越过墙体抛射到前方 7 格，0.7 秒后 3×3 爆炸。' },
+    { en: 'Shells home onto the nearest enemy in a forward cone.', zh: '落点自动修正到前方锥形范围内最近的敌军。' },
+    { en: 'Impacts leave a 2s patch of fire.', zh: '落地后残留 2 秒火区。' },
+  ],
+  [SUB_ARC]: [
+    { en: 'Instant arc to the nearest enemy within 5 tiles ahead, chains to 2 targets.', zh: '向前方 5 格内最近的敌军瞬发电弧，连锁 2 个目标。' },
+    { en: 'Chains to 3 targets.', zh: '连锁 3 个目标。' },
+    { en: 'Chains to 4 targets and stuns each for 0.5s.', zh: '连锁 4 个目标，被击中的敌军眩晕 0.5 秒。' },
+  ],
+  [SUB_FROST]: [
+    { en: 'Frost shell: each hit chills (-20% speed), 3 chills freeze for 1.5s.', zh: '冰霜弹：每次命中叠 1 层寒冷（-20% 移速），3 层冻结 1.5 秒。' },
+    { en: 'Freeze lasts 2s, shell speed +30%.', zh: '冻结 2 秒，弹速 +30%。' },
+    { en: 'Impacts freeze a 3x3 patch of ground into ice.', zh: '命中点生成 3×3 冰面。' },
+  ],
   [WeaponType.Rapid]: [
     { en: 'Fast tracer stream.', zh: '高速曳光弹连射。' },
     { en: 'Staggered double stream.', zh: '交错双列弹幕。' },
@@ -250,7 +306,7 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
   ],
 };
 
-export function getSubWeaponLevelText(weapon: WeaponType, level: number): LocalizedText {
+export function getSubWeaponLevelText(weapon: SubWeaponId, level: number): LocalizedText {
   const table = SUB_WEAPON_LEVELS[weapon] ?? SUB_WEAPON_LEVELS[WeaponType.Rapid];
   return table[Math.max(1, Math.min(MAX_WEAPON_LEVEL, level)) - 1];
 }
@@ -258,4 +314,9 @@ export function getSubWeaponLevelText(weapon: WeaponType, level: number): Locali
 /** Max carried special ammo = 3x the weapon's vanilla ammo base */
 export function getMaxSpecialAmmo(ammoBase: number): number {
   return ammoBase * 3;
+}
+
+/** Vanilla (or virtual) ammo base of a sub-weapon */
+export function subAmmoBase(w: SubWeaponId): number {
+  return isVirtualSub(w) ? VIRTUAL_SUB_SPECS[w].ammoBase : WEAPON_AMMO_BASE[w as WeaponType];
 }

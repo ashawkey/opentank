@@ -69,6 +69,48 @@ describe('Iron Protocol co-op flow', () => {
     expect(getRunState(engine).phase).toBe('sector_map');
   });
 
+  it('solo: Smuggler buy-back pays gold without a gold check; depot refuses unavailable choices', () => {
+    const engine = setupEngine(13);
+    engine.startNewGame(false);
+    const flow = flowFor(engine);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    let run = getRunState(engine);
+    const b = run.players['1'];
+    grantRelicToBuild(b, 'spare_parts', true, run);
+    b.gold = 0;
+    const shopNode = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
+    shopNode.type = 'shop';
+    shopNode.envTag = 'smuggler';
+    flow.dispatch({ t: 'vote_node', nodeId: shopNode.id });
+    run = getRunState(engine);
+    expect(run.phase).toBe('shop');
+    const sell = getMenu(run, 1).shop!.find((i) => i.kind === 'sell_relic' && i.refId === 'spare_parts')!;
+    expect(sell).toBeDefined();
+    flow.dispatch({ t: 'shop_buy', uid: sell.uid });
+    run = getRunState(engine);
+    expect(run.players['1'].gold).toBe(sell.price);
+    expect(run.players['1'].relics['spare_parts']).toBeUndefined();
+    flow.dispatch({ t: 'shop_buy', uid: sell.uid }); // already sold
+    expect(getRunState(engine).players['1'].gold).toBe(sell.price);
+    flow.dispatch({ t: 'shop_leave' });
+
+    run = getRunState(engine);
+    const depotNode = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
+    depotNode.type = 'depot';
+    run.players['1'].hull = run.players['1'].maxHull;
+    flow.dispatch({ t: 'vote_node', nodeId: depotNode.id });
+    expect(getRunState(engine).phase).toBe('depot');
+    flow.dispatch({ t: 'depot', choice: 'heal' }); // full hull: refused
+    flow.dispatch({ t: 'depot', choice: 'purge' }); // no curse: refused
+    expect(getRunState(engine).phase).toBe('depot');
+    const gold = getRunState(engine).players['1'].gold;
+    flow.dispatch({ t: 'depot', choice: 'supply' });
+    run = getRunState(engine);
+    expect(run.phase).toBe('sector_map');
+    expect(run.players['1'].gold).toBe(gold + 40);
+  });
+
   it('local 2P: shared screens, P1 chooses then P2, each with their own reward / shop / gold', () => {
     const engine = setupEngine(22);
     engine.startNewGame(true);

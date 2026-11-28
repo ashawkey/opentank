@@ -366,6 +366,10 @@ export interface BulletEntity {
   perpSpread: number; // Rapid LV2/LV3 angular spread factor (perpVel = speed * perpSpread / 35, exact 0x493462/0x493d90)
   animFrame: number;
   dead: boolean;
+  /** Mod extension (unset in vanilla): shell-vs-shell hits this shell survives (the other shell is destroyed) */
+  guard?: number;
+  /** Mod extension (unset in vanilla): passes through shells without colliding */
+  noIntercept?: boolean;
 }
 
 export interface ExplosionEntity {

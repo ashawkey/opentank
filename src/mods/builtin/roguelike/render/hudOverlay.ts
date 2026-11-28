@@ -3,6 +3,7 @@ import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import type { Renderer } from '../../../../render/renderer';
 import { resolveLocalizedText } from '../../../modHost';
+import { ACT_LAW_MAP } from '../content/actLaws';
 import { getBossSpec } from '../content/bosses';
 import { RL_GLYPH, SUB_WEAPON_GLYPH } from './iconAtlas';
 import { findSectorNode } from '../core/runDirector';
@@ -59,10 +60,11 @@ function renderPlayerDeck(engine: GameEngine, ctx: CanvasRenderingContext2D, ren
   renderer.drawTextIcon(10, baseX, 418);
   const afterBars = drawHull(ctx, renderer, b, baseX + 24, 418, blink);
 
-  if (b.subWeapon >= WeaponType.Rapid && b.subWeapon <= WeaponType.Mine) {
+  {
     const ammoW = String(b.specialAmmo).length * 12;
     const wx = Math.min(Math.max(baseX + 72, afterBars + 4), SCREEN_WIDTH - 26 - ammoW);
-    renderer.drawTextIcon(128 + (b.subWeapon - 1) * 2, wx, 418);
+    if (b.subWeapon >= WeaponType.Rapid && b.subWeapon <= WeaponType.Mine) renderer.drawTextIcon(128 + (b.subWeapon - 1) * 2, wx, 418);
+    else renderer.drawSprite('RlGlyphs', RL_GLYPH[SUB_WEAPON_GLYPH[b.subWeapon] ?? 'sub_rapid'] ?? 0, wx, 419);
     renderer.drawBitmapText(String(b.specialAmmo), wx + 24, 418, 'Text', 1);
   }
 
@@ -214,6 +216,25 @@ export function renderRoguelikeHud(
     renderer.drawArcadeText(zh ? `敌军冻结 ${(engine.holdEnemyMs / 1000).toFixed(1)}` : `HOLD ${(engine.holdEnemyMs / 1000).toFixed(1)}`, SCREEN_WIDTH / 2, 50, 'Text2', 1, 'center');
   } else if (engine.holdPlayerMs > 0) {
     renderer.drawArcadeText(zh ? `系统干扰 ${(engine.holdPlayerMs / 1000).toFixed(1)}` : `JAMMED ${(engine.holdPlayerMs / 1000).toFixed(1)}`, SCREEN_WIDTH / 2, 50, 'Text2', 1, 'center');
+  }
+
+  // Act Laws in force (small colored chips under the top-center readout)
+  const laws = run.actLaws ?? [];
+  if (laws.length > 0) {
+    ctx.save();
+    ctx.font = `700 9px ${CAPTION_FONT}`;
+    const names = laws.map((id) => resolveLocalizedText(ACT_LAW_MAP[id].name, lang));
+    const widths = names.map((n) => Math.ceil(ctx.measureText(n).width) + 8);
+    ctx.restore();
+    let lx = Math.round(SCREEN_WIDTH / 2 - (widths.reduce((a, w) => a + w + 4, 0) - 4) / 2);
+    const ly = run.bosses.length > 0 ? 60 : 30;
+    laws.forEach((id, i) => {
+      const law = ACT_LAW_MAP[id];
+      dither(ctx, lx, ly, widths[i], 12, 'rgba(0,0,0,0.85)');
+      rect(ctx, lx, ly + 11, widths[i], 1, law.color);
+      label(ctx, names[i], lx + 4, ly + 1, law.color, { size: 9 });
+      lx += widths[i] + 4;
+    });
   }
 
   // ---------- PLAYER COLUMNS (vanilla layout: P1 left, P2 right) ----------

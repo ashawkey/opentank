@@ -5,7 +5,7 @@ import type { LocalizedText } from '../../modHost';
 export const ROGUELIKE_MOD_ID = 'builtin-roguelike-iron-protocol';
 export const STORAGE_ROGUELIKE_META = 'tank1d22_roguelike_meta_v1';
 /** Bump to invalidate in-progress runs from older saves */
-export const RUN_STATE_VERSION = 5;
+export const RUN_STATE_VERSION = 6;
 
 export type Rarity = 'common' | 'rare' | 'boss' | 'cursed';
 
@@ -19,6 +19,13 @@ export type ChassisId =
   | 'tempest'
   | 'scavenger'
   | 'warden';
+
+/**
+ * Sub-weapon id: vanilla WeaponType 1..5 (Rapid, Fire, AP, Explose, Mine) plus Iron Protocol virtual
+ * sub-weapons 6 Mortar, 7 Arc, 8 Frost. Virtual subs ride on the Explose engine slot (SUB_CARRIER_WEAPON)
+ * and are resolved by the mod (see systems/specialWeapons.ts).
+ */
+export type SubWeaponId = WeaponType | 6 | 7 | 8;
 
 /** Main cannon attack type (always fires WeaponType.Normal shells, with different firing patterns) */
 export type MainGunId = 'standard' | 'twin' | 'scatter' | 'gatling' | 'ricochet' | 'tungsten' | 'railgun';
@@ -40,8 +47,10 @@ export interface ChassisDef {
   baseShield: number;
   speedBonusPct: number;
   startingMain: MainGunId;
-  startingSub: WeaponType;
+  startingSub: SubWeaponId;
   startingRelics: readonly string[];
+  /** Relics never offered to this chassis (they would duplicate its passive) */
+  excludeRelics?: readonly string[];
   /** Build archetype tags: relic drafts favor relics sharing one (see RelicDef.tags) */
   tags?: readonly string[];
 }
@@ -49,10 +58,15 @@ export interface ChassisDef {
 /** Integer-only stat modifiers (no crits, no dodge, no % damage) */
 export interface StatModifiers {
   maxSpeedPct?: number;
-  /** Additive with other reload modifiers (common / rare relics, chassis); floor x0.4 */
+  /** Fire interval (time between shots inside a magazine; sub-weapon cooldown when not mainOnly), additive */
   fireCooldownPct?: number;
-  /** Separate multiplicative reload factor (Boss / Cursed relics): x(1 + pct/100) per stack */
+  /** Separate multiplicative fire-interval factor (Boss / Cursed relics): x(1 + pct/100) per stack */
   reloadScalePct?: number;
+  /** Main-cannon magazine reload time, additive % */
+  magReloadPct?: number;
+  /** Main-cannon magazine size: flat rounds and % (applied after flat) */
+  magSizeFlat?: number;
+  magSizePct?: number;
   maxHullFlat?: number;
   maxShieldFlat?: number;
   bulletLifeFlat?: number;
@@ -91,7 +105,78 @@ export interface RelicDef {
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
 
-export type EliteAffixId = 'haste' | 'armored' | 'volatile' | 'sapper' | 'commander' | 'splitter' | 'aegis';
+export type EliteAffixId =
+  | 'haste'
+  | 'armored'
+  | 'volatile'
+  | 'sapper'
+  | 'commander'
+  | 'splitter'
+  | 'aegis'
+  | 'reflect'
+  | 'cloak'
+  | 'scorch'
+  | 'nullify';
+
+/** Veteran traits rolled on ordinary enemies from Act 2 on (content/veterans.ts) */
+export type VeteranTraitId = 'heavy' | 'reactive' | 'jammer' | 'sniper' | 'medic' | 'hunter';
+
+/** New enemy weapon variants (drawn from RlTank.png) */
+export type FoeVariantId = 'mortar' | 'arc' | 'frost';
+
+/** Per-enemy Iron Protocol runtime state (veteran traits, variants, stun / chill), keyed by tank id */
+export interface FoeMeta {
+  variant?: FoeVariantId;
+  traits: VeteranTraitId[];
+  /** Remaining ms of stun (AI frozen) */
+  stunMs?: number;
+  /** Frost chill stacks (each -20% speed) and their remaining duration */
+  chill?: number;
+  chillMs?: number;
+  /** Generic per-foe ability cooldown (mortar / arc / sniper / medic) */
+  abilityCdMs?: number;
+  /** Reactive Armor: the first hit is still to be absorbed */
+  reactiveReady?: boolean;
+  /** Reflect elites: hits taken (every 4th is reflected) */
+  hitsTaken?: number;
+  /** Armored elites: low-damage hits taken (every 2nd one lands) */
+  softHits?: number;
+  /** Cloak elites: ms left visible after firing */
+  revealMs?: number;
+}
+
+/** Telegraphed enemy attack that cannot be blocked (shown with a red warning, see playfieldOverlay) */
+export interface DangerTelegraph {
+  id: number;
+  kind: 'mortar' | 'arc' | 'phase';
+  ownerId: number;
+  x: number;
+  y: number;
+  radiusPx: number;
+  timerMs: number;
+  maxTimerMs: number;
+  damage: number;
+}
+
+/** Act Law ids (content/actLaws.ts) */
+export type ActLawId = 'electronic_war' | 'artillery_cover' | 'steel_tide' | 'flank_breach' | 'scorched_earth';
+
+/** Repair Depot actions (systems/depotSystem.ts) */
+export type DepotChoiceId =
+  | 'heal'
+  | 'base'
+  | 'main'
+  | 'sub'
+  | 'mastery_drum'
+  | 'mastery_breech'
+  | 'mastery_sub'
+  | 'reinforce'
+  | 'refine'
+  | 'purge'
+  | 'supply';
+
+/** Main-cannon Lv3 specialization (Depot): 'drum' magazine +50%, 'breech' reload -30% */
+export type MainMasteryId = 'drum' | 'breech';
 
 /** Registered in content/bosses (BOSS_REGISTRY); each Act draws one from its pool when the map is generated */
 export type BossId = string;
@@ -131,8 +216,42 @@ export interface PlayerBuildState {
   shieldRegenTimerMs: number;
   mainGun: MainGunId;
   mainLevel: number; // 1..3
-  subWeapon: WeaponType;
+  subWeapon: SubWeaponId;
   subLevel: number; // 1..3 (also drives vanilla powerLvl)
+  /** Depot specializations (optional for older saves) */
+  mainMastery?: MainMasteryId;
+  subMastery?: boolean;
+  /** Depot "Reinforce" uses this run (max 2) */
+  reinforceCount?: number;
+  /** Main-cannon magazine: rounds left, true while the reload runs, ms since the last shot, top-off timer */
+  magAmmo?: number;
+  magReloading?: boolean;
+  magIdleMs?: number;
+  magTopOffMs?: number;
+  /** Vanguard: Momentum stacks (0..6) and remaining Frenzy ms */
+  momentum?: number;
+  frenzyMs?: number;
+  /** Bastion: buffered Hull damage waiting to resolve */
+  pendingDamage?: { amount: number; ms: number }[];
+  /** Falcon: ms the trigger has been held; previous-tick trigger state */
+  chargeMs?: number;
+  chargeHeld?: boolean;
+  chargeRelease?: boolean;
+  /** Tempest: barrel heat 0..100 and remaining overheat lock ms */
+  heat?: number;
+  overheatMs?: number;
+  /** Phantom Skiff: submerged this tick, ms spent under water this dive, empowered shots left after surfacing */
+  submerged?: boolean;
+  diveMs?: number;
+  surfaceShots?: number;
+  /** Frost chill on the player (enemy Frost tanks): remaining ms */
+  chillMs?: number;
+  /** Warden base bombardment / Bombard Beacon (auto_turret) timers */
+  bombardCdMs?: number;
+  turretCdMs?: number;
+  /** Warden forward outpost (flagless nodes): world px of the battle start position */
+  outpostX?: number;
+  outpostY?: number;
   specialAmmo: number;
   /** Main-cannon shots fired this run (drives Double-Tap Striker) */
   mainShotCount: number;
@@ -159,10 +278,14 @@ export interface PlayerBuildState {
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
 
+/** Black Market variants (stored in SectorNode.envTag of shop nodes; content/markets.ts) */
+export type MarketVariantId = 'black_market' | 'arms_dealer' | 'smuggler' | 'intel_post';
+
 export interface ShopStockItem {
   uid: string;
-  kind: OfferKind | 'repair_hull' | 'repair_base';
-  /** relic id | 'main' / 'sub' for upgrade | MainGunId | String(WeaponType) */
+  /** 'sell_relic': the shop buys an owned relic (price = payout); 'reroll_law': redraws the newest Act Law */
+  kind: OfferKind | 'repair_hull' | 'repair_base' | 'sell_relic' | 'reroll_law';
+  /** relic id | 'main' / 'sub' for upgrade | MainGunId | String(SubWeaponId) */
   refId: string;
   price: number;
   sold: boolean;
@@ -196,7 +319,11 @@ export interface PendingBlastZone {
   level: number;
   team: number;
   ownerId: number;
-  kind: 'volatile' | 'airstrike';
+  kind: 'volatile' | 'airstrike' | 'mortar' | 'bombard';
+  /** 'bombard' / enemy 'mortar': direct damage to opposing tanks in the radius (no terrain damage) */
+  damage?: number;
+  /** Player mortar Lv3: leave fire on impact */
+  fire?: boolean;
 }
 
 /** Delayed main-cannon follow-up shell (Twin Lv3 other barrel / Double-Tap Trigger) */
@@ -211,6 +338,7 @@ export interface PendingVolley {
   accel: number;
   maxSpeed: number;
   lifetimeMs: number;
+  noIntercept?: boolean;
 }
 
 export interface BossLaserTelegraph {
@@ -220,6 +348,8 @@ export interface BossLaserTelegraph {
   dir: number;
   timerMs: number;
   maxTimerMs: number;
+  /** Bolt shell life (default 12 = boss railgun); veteran snipers fire weaker bolts */
+  life?: number;
 }
 
 /** Enemy shield layers: each absorbs one whole hit; one layer regrows after a few seconds without damage */
@@ -343,6 +473,18 @@ export interface RunState extends Record<string, unknown> {
   blasts: PendingBlastZone[];
   lasers: BossLaserTelegraph[];
   volleys: PendingVolley[];
+  /** Per-enemy state (veteran traits / variants / stun / chill) keyed by String(tank id) (optional: older saves) */
+  foes?: Record<string, FoeMeta>;
+  /** Unblockable enemy attacks being telegraphed */
+  dangers?: DangerTelegraph[];
+  /** Render-only arc-lightning FX (points in world px) */
+  arcFx?: { pts: number[]; ttlMs: number; team: number }[];
+  /** Act Laws active in the current Act (drawn when the Act starts) */
+  actLaws?: ActLawId[];
+  /** Artillery Cover law: ms until the next barrage */
+  lawTimerMs?: number;
+  /** ms during which kills cannot drop tactical cookies (set by Shockwave / EMP Freeze pickups) */
+  tacticalLockMs?: number;
   ricochetCounts: Record<string, number>;
   stats: RunStats;
   metaRecorded: boolean;

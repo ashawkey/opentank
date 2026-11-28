@@ -24,6 +24,7 @@ import {
   hasRelic,
   MAX_SHIELD_LAYERS,
   maxAmmoFor,
+  removeRelicFromBuild,
   repairHull,
   switchMainGun,
   switchSubWeapon,
@@ -33,6 +34,9 @@ import {
 import { getBossBehavior } from '../content/bosses';
 import { FIELD_EVENT_MAP } from '../content/events';
 import { CRATE_COOKIE, openVaultCrate } from '../content/vaultCrates';
+import { hasActLaw } from '../content/actLaws';
+import { ACT_LAW_MAP, rerollNewestActLaw } from '../content/actLaws';
+import { getActiveMarket } from '../content/markets';
 import type {
   DraftOption,
   EventCtx,
@@ -54,6 +58,9 @@ const WEAPON_NAMES: Readonly<Record<number, LocalizedText>> = {
   [WeaponType.Armor]: { en: 'AP Gun', zh: '穿甲炮' },
   [WeaponType.Explose]: { en: 'Explose Gun', zh: '爆破弹' },
   [WeaponType.Mine]: { en: 'Mine', zh: '战术地雷' },
+  6: { en: 'Mortar', zh: '迫击炮' },
+  7: { en: 'Arc Gun', zh: '电弧炮' },
+  8: { en: 'Frost Gun', zh: '冰霜炮' },
 };
 
 export const SHOP_PRICES = {
@@ -65,6 +72,11 @@ export const SHOP_PRICES = {
   repairBase: 70,
   rerollBase: 40,
   rerollStep: 20,
+  /** Intel Post: redraw the newest Act Law */
+  rerollLaw: 90,
+  /** Smuggler: cursed relics cost this % of the common price; buy-back pays this % of the rarity price */
+  cursedPct: 50,
+  sellPct: 50,
 } as const;
 export const SHOP_REPAIR_HULL_AMOUNT = 2;
 export const DRAFT_SKIP_GOLD = 15;
@@ -95,10 +107,13 @@ const SHIELD_TRIGGER_RELICS: ReadonlySet<string> = new Set([
 const MINE_PREREQ_RELICS: ReadonlySet<string> = new Set(['mine_satchel', 'minefield_dividend']);
 const RICOCHET_PREREQ_RELICS: ReadonlySet<string> = new Set(['rubber_shells', 'ricochet_seeker', 'splinter_ricochet']);
 const FIRE_PREREQ_RELICS: ReadonlySet<string> = new Set(['ember_tracks', 'scorch_marker', 'pyro_detonator']);
+/** Relics that only work with one sub-weapon mounted */
+const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = { mortar_battery: 6 };
 
 function hasMineSource(b: PlayerBuildState): boolean {
   return (
     b.subWeapon === WeaponType.Mine ||
+    hasRelic(b, 'sig_queen_crown') ||
     b.chassisId === 'sapper' ||
     hasRelic(b, 'trail_dispenser') ||
     hasRelic(b, 'mine_magnetizer') ||
@@ -133,10 +148,13 @@ export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Ra
   const hasRicochet = hasRicochetSource(build);
   const hasFire = hasFireSource(build);
   const coop = run?.playerCount === 2;
+  const excluded = getChassisDef(build.chassisId).excludeRelics ?? [];
   return RELICS.filter(
     (r) =>
       rarities.includes(r.rarity) &&
       canGainRelic(build, r.id) &&
+      !excluded.includes(r.id) &&
+      (!SUB_PREREQ_RELICS[r.id] || SUB_PREREQ_RELICS[r.id] === build.subWeapon) &&
       !(shieldCapped && r.modifiers?.maxShieldFlat) &&
       (hasShield || !SHIELD_TRIGGER_RELICS.has(r.id)) &&
       (hasMines || !MINE_PREREQ_RELICS.has(r.id)) &&
@@ -321,11 +339,56 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
   const used = new Set<string>();
   const uid = () => `shop_${run.nextLocalId++}`;
 
+  const pushRelic = (rarities: readonly Rarity[], pct = 100): boolean => {
+    const r = pickRelic(build, rarities, used, rng, run);
+    if (!r) return false;
+    const base = SHOP_PRICES[r.rarity === 'rare' ? 'rare' : 'common'];
+    stock.push({ uid: uid(), kind: 'relic', refId: r.id, price: price((base * pct) / 100), sold: false });
+    return true;
+  };
+  const pushServices = () => {
+    stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
+    stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
+  };
+
+  switch (getActiveMarket(run).id) {
+    case 'arms_dealer': {
+      // No relics: every possible upgrade plus 2 main-gun and 2 sub-weapon refits
+      for (const s of ['main', 'sub'] as const) {
+        if (canUpgradeWeapon(build, s)) stock.push({ uid: uid(), kind: 'upgrade', refId: s, price: price(SHOP_PRICES.upgrade), sold: false });
+      }
+      const guns = pickDistinct(MAIN_GUNS.filter((g) => g.id !== build.mainGun).map((g) => g.id), 2, rng);
+      for (const g of guns) stock.push({ uid: uid(), kind: 'main_swap', refId: g, price: price(SHOP_PRICES.swap), sold: false });
+      const subs = pickDistinct(SUB_WEAPONS.filter((w) => w !== build.subWeapon), 2, rng);
+      for (const w of subs) stock.push({ uid: uid(), kind: 'sub_swap', refId: String(w), price: price(SHOP_PRICES.swap), sold: false });
+      pushServices();
+      return stock;
+    }
+    case 'smuggler': {
+      pushRelic(['cursed'], SHOP_PRICES.cursedPct);
+      pushRelic(['cursed'], SHOP_PRICES.cursedPct);
+      pushRelic(['common', 'rare']);
+      pushRelic(['common', 'rare']);
+      pushServices();
+      const sellable = pickDistinct(getSellableRelics(build), 3, rng);
+      for (const id of sellable) stock.push({ uid: uid(), kind: 'sell_relic', refId: id, price: getRelicSellPrice(build, id), sold: false });
+      return stock;
+    }
+    case 'intel_post': {
+      pushRelic(['common', 'rare']);
+      pushRelic(['rare']);
+      pushServices();
+      const newest = run.actLaws?.[run.actLaws.length - 1];
+      if (newest) stock.push({ uid: uid(), kind: 'reroll_law', refId: newest, price: price(SHOP_PRICES.rerollLaw), sold: false });
+      return stock;
+    }
+    case 'black_market':
+      break;
+  }
+
   const relicSlots = getShopRelicSlots(build);
   for (let i = 0; i < relicSlots; i++) {
-    const r = pickRelic(build, i === relicSlots - 1 ? ['rare'] : ['common', 'rare'], used, rng, run);
-    if (!r) break;
-    stock.push({ uid: uid(), kind: 'relic', refId: r.id, price: price(SHOP_PRICES[r.rarity === 'rare' ? 'rare' : 'common']), sold: false });
+    if (!pushRelic(i === relicSlots - 1 ? ['rare'] : ['common', 'rare'])) break;
   }
 
   const slot = pickUpgradeSlot(build, rng);
@@ -335,13 +398,22 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
     stock.push({ uid: uid(), ...pickSwap(build, rng), price: price(SHOP_PRICES.swap), sold: false });
   }
 
-  stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
-  stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
+  pushServices();
   return stock;
 }
 
-/** Applies a draft / shop offer to the build. Returns false if it cannot be applied. */
-export function applyOffer(run: RunState, build: PlayerBuildState, kind: DraftOption['kind'] | ShopStockItem['kind'], refId: string, goldAmount = 0): boolean {
+/**
+ * Applies a draft / shop offer to the build. Returns false if it cannot be applied.
+ * 'sell_relic' only removes the relic (the caller pays the payout); 'reroll_law' needs `rng`.
+ */
+export function applyOffer(
+  run: RunState,
+  build: PlayerBuildState,
+  kind: DraftOption['kind'] | ShopStockItem['kind'],
+  refId: string,
+  goldAmount = 0,
+  rng?: DelphiRng
+): boolean {
   switch (kind) {
     case 'relic':
       return grantRelicToBuild(build, refId, true, run);
@@ -362,6 +434,12 @@ export function applyOffer(run: RunState, build: PlayerBuildState, kind: DraftOp
     case 'gold_pack':
       addGold(run, build.playerNum, goldAmount);
       return true;
+    case 'sell_relic':
+      if (!hasRelic(build, refId)) return false;
+      while (getRelicStacks(build, refId) > 0) removeRelicFromBuild(build, refId);
+      return true;
+    case 'reroll_law':
+      return !!rng && rerollNewestActLaw(run, rng);
   }
   return false;
 }
@@ -396,7 +474,7 @@ export function describeOffer(
     case 'upgrade': {
       const slot = refId as WeaponSlot;
       const next = getWeaponLevel(build, slot) + 1;
-      const weaponName = slot === 'main' ? nameOf(getMainGunDef(build.mainGun).name, lang) : nameOf(WEAPON_NAMES[build.subWeapon], lang);
+      const weaponName = slot === 'main' ? nameOf(getMainGunDef(build.mainGun).name, lang) : nameOf(WEAPON_NAMES[build.subWeapon] ?? SUB_NAME_FALLBACK, lang);
       const lvText =
         slot === 'main'
           ? getMainGunDef(build.mainGun).levels[Math.min(2, next - 1)]
@@ -418,7 +496,7 @@ export function describeOffer(
     case 'sub_swap': {
       const w = Number(refId) as WeaponType;
       return {
-        title: `${nameOf(WEAPON_NAMES[w], lang)} Lv${build.subLevel}`,
+        title: `${nameOf(WEAPON_NAMES[w] ?? SUB_NAME_FALLBACK, lang)} Lv${build.subLevel}`,
         desc: nameOf(getSubWeaponLevelText(w, build.subLevel), lang),
         tag: zh ? '副武器换装' : 'SUB REFIT',
       };
@@ -441,6 +519,28 @@ export function describeOffer(
         desc: zh ? '领取一箱废铁金币。' : 'Claim a crate of Scrap Gold.',
         tag: zh ? '金币' : 'GOLD',
       };
+    case 'sell_relic': {
+      const def = getRelicDef(refId);
+      const stacks = getRelicStacks(build, refId);
+      const name = def ? nameOf(def.name, lang) : refId;
+      return {
+        title: zh ? `出售：${name}` : `Sell: ${name}`,
+        desc: zh
+          ? `把「${name}」${stacks > 1 ? `（全部 ${stacks} 层）` : ''}卖给走私贩，换取五折金币。`
+          : `Sell ${name}${stacks > 1 ? ` (all ${stacks} stacks)` : ''} to the smuggler for 50% of its price.`,
+        tag: zh ? '收购' : 'BUY-BACK',
+        rarity: def?.rarity,
+      };
+    }
+    case 'reroll_law': {
+      const law = ACT_LAW_MAP[refId as keyof typeof ACT_LAW_MAP];
+      const name = law ? nameOf(law.name, lang) : refId;
+      return {
+        title: zh ? '重抽战区法则' : 'Redraw Act Law',
+        desc: zh ? `把本战区的「${name}」换成另一条法则。` : `Replace this Act's ${name} with a different law.`,
+        tag: zh ? '情报' : 'INTEL',
+      };
+    }
   }
   return { title: refId, desc: '', tag: '' };
 }
@@ -506,17 +606,29 @@ export const HEART_HEAL = 1;
 export const TREASURE_HEAL = 2;
 
 export interface DropBoosts {
+  /** Cryo Capacitor / Aegis Extender / Shockwave Amplifier: that cookie drops twice as often */
   cryo?: boolean;
   aegis?: boolean;
   shockwave?: boolean;
+  /** No tactical cookie (Freeze / Aegis / Shockwave) may drop (kills during a Shockwave / EMP Freeze) */
+  noTactical?: boolean;
 }
 
-/** Battlefield drop table: a rare yellow Heart (+1 Hull), otherwise gold, ammo and tactical tools. */
+/** Tactical cookies: the only drops that can snowball a fight */
+export const TACTICAL_COOKIES: ReadonlySet<CookieType> = new Set([CookieType.HoldEnemy, CookieType.Helmet, CookieType.Bomb]);
+/** Kills during a Shockwave / EMP Freeze cannot drop tactical cookies for this long (cuts drop chains) */
+export const TACTICAL_LOCK_MS = 1500;
+
+/**
+ * Battlefield drop table: a rare yellow Heart (+1 Hull), otherwise gold, ammo and tactical tools.
+ * Tactical tools total ~13% (was 22%); each matching relic doubles its own cookie's rate.
+ */
 export function rollRoguelikeDrop(rng: DelphiRng, heartPct = HEART_DROP_PCT, boosts?: DropBoosts): CookieType {
   if (rng.random(100) < heartPct) return CookieType.ArmorUp;
-  const wHold = boosts?.cryo ? 20 : 10;
-  const wHelm = boosts?.aegis ? 16 : 8;
-  const wBomb = boosts?.shockwave ? 10 : 4;
+  const noTac = !!boosts?.noTactical;
+  const wHold = noTac ? 0 : boosts?.cryo ? 12 : 6;
+  const wHelm = noTac ? 0 : boosts?.aegis ? 10 : 5;
+  const wBomb = noTac ? 0 : boosts?.shockwave ? 4 : 2;
   const wGuard = 6;
   const wCaisson = 22;
   const wGoldHi = 10;
@@ -559,12 +671,12 @@ export function sanitizeRoguelikeCookie(run: RunState, cookie: CookieType): Cook
   return ROGUELIKE_COOKIES.has(cookie) ? cookie : null;
 }
 
-export const HELMET_MS = 10000;
-export const HOLD_ENEMY_MS = 10000;
-export const BOMB_DAMAGE = 5;
-/** Aegis Extender / Cryo Capacitor: +5s per stack; Shockwave Amplifier: +5 damage per stack */
-export const PICKUP_RELIC_BONUS_MS = 5000;
-export const BOMB_RELIC_BONUS_DAMAGE = 5;
+export const HELMET_MS = 8000;
+export const HOLD_ENEMY_MS = 8000;
+export const BOMB_DAMAGE = 4;
+/** Aegis Extender / Cryo Capacitor: +3s per stack; Shockwave Amplifier: +3 damage per stack */
+export const PICKUP_RELIC_BONUS_MS = 3000;
+export const BOMB_RELIC_BONUS_DAMAGE = 3;
 
 /** True while a Shockwave pickup is dealing damage (lets Shockwave Amplifier bypass Boss per-hit cap) */
 export let isShockwaveDamageActive = false;
@@ -625,7 +737,9 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.Helmet: {
-        const invulnMs = HELMET_MS + getRelicStacks(build, 'aegis_extender') * PICKUP_RELIC_BONUS_MS;
+        const invulnMs = Math.round(
+          (HELMET_MS + getRelicStacks(build, 'aegis_extender') * PICKUP_RELIC_BONUS_MS) * (hasActLaw(run, 'electronic_war') ? 0.5 : 1)
+        );
         tank.invulnMs = Math.max(tank.invulnMs, invulnMs);
         const sec = invulnMs / 1000;
         engine.spawnFloatingText(`AEGIS ${sec}s`, tank.x, tank.y - 12, 'Text2', {
@@ -636,8 +750,11 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.HoldEnemy: {
-        const holdMs = HOLD_ENEMY_MS + getRelicStacks(build, 'cryo_capacitor') * PICKUP_RELIC_BONUS_MS;
+        const holdMs = Math.round(
+          (HOLD_ENEMY_MS + getRelicStacks(build, 'cryo_capacitor') * PICKUP_RELIC_BONUS_MS) * (hasActLaw(run, 'electronic_war') ? 0.5 : 1)
+        );
         engine.holdEnemyMs = Math.max(engine.holdEnemyMs, holdMs);
+        run.tacticalLockMs = Math.max(run.tacticalLockMs ?? 0, holdMs + TACTICAL_LOCK_MS);
         const sec = holdMs / 1000;
         engine.spawnFloatingText(`EMP FREEZE ${sec}s`, tank.x, tank.y - 12, 'Text2', {
           kind: 'localized',
@@ -649,11 +766,15 @@ export function handleRoguelikeCookiePickup(
       case CookieType.Bomb: {
         // Damage to all active enemies (Shockwave Amplifier bypasses Boss per-hit cap)
         const dmg = BOMB_DAMAGE + getRelicStacks(build, 'shockwave_amplifier') * BOMB_RELIC_BONUS_DAMAGE;
+        // Kills by the Shockwave itself (and right after) cannot drop more tactical cookies: no bomb chains
+        run.tacticalLockMs = Math.max(run.tacticalLockMs ?? 0, TACTICAL_LOCK_MS);
         isShockwaveDamageActive = true;
         try {
-          for (const e of engine.tanks) {
+          for (const e of engine.tanks.slice()) {
             if (!e.isPlayer && !e.dead && e.spawnAnimMs <= 0) {
-              engine.damageTank(e, dmg, tank.team, tank.id, true);
+              // Elites take reduced shockwave damage
+              const isElite = run.elites.some((em) => em.tankId === e.id);
+              engine.damageTank(e, isElite ? Math.max(2, Math.ceil(dmg / 2)) : dmg, tank.team, tank.id, true);
             }
           }
         } finally {
@@ -865,3 +986,30 @@ export function resolveFieldEventChoice(
   if (!choice) return { en: 'Moved onward.', zh: '继续前进。' };
   return choice.resolve(createEventCtx(run, rng, playerNum));
 }
+
+/** Up to `count` distinct entries of `items`, in draw order (one rng call per pick) */
+export function pickDistinct<T>(items: readonly T[], count: number, rng: DelphiRng): T[] {
+  const pool = items.slice();
+  const out: T[] = [];
+  while (out.length < count && pool.length > 0) out.push(pool.splice(rng.random(pool.length), 1)[0]);
+  return out;
+}
+
+/** Relics the Smuggler buys back: owned, not cursed, not one of the chassis' starting relics */
+export function getSellableRelics(build: PlayerBuildState): string[] {
+  const starting = getChassisDef(build.chassisId).startingRelics;
+  return Object.keys(build.relics).filter((id) => {
+    const def = getRelicDef(id);
+    return !!def && def.rarity !== 'cursed' && !starting.includes(id) && getRelicStacks(build, id) > 0;
+  });
+}
+
+/** Smuggler buy-back payout: 50% of the relic's rarity price (Boss relics count as Rare) */
+export function getRelicSellPrice(build: PlayerBuildState, relicId: string): number {
+  const def = getRelicDef(relicId);
+  const base = def?.rarity === 'common' ? SHOP_PRICES.common : SHOP_PRICES.rare;
+  return Math.round((base * SHOP_PRICES.sellPct) / 100 / 5) * 5;
+}
+
+/** describeOffer fallback for sub-weapons without an entry in WEAPON_NAMES (virtual subs 6..8) */
+export const SUB_NAME_FALLBACK: LocalizedText = { en: 'Sub-weapon', zh: '副武器' };

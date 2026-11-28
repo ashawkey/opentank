@@ -5,7 +5,7 @@ Guide for AI coding agents and contributors working in `tank-122-web` (a 1:1 Web
 ## Quick Commands
 
 - `npm run dev` — Start Vite dev server
-- `npm test` — Run Vitest unit test suite (currently 17 test files, 175 tests)
+- `npm test` — Run Vitest unit test suite (currently 19 test files, 196 tests)
 - `npm run build` — Type-check (`tsc`) and build production bundle (`vite build`)
 - `npm run preview` — Preview built bundle
 
@@ -52,7 +52,7 @@ web-remake/
     │   ├── rng.ts               # Delphi-compatible deterministic LCG RNG (DelphiRng)
     │   └── __tests__/           # engine.test.ts, fidelity.test.ts (1:1 Tank.exe verification), determinism.test.ts (lockstep sync)
     ├── mods/
-    │   ├── hooks.ts             # HookRegistry & 19 typed EngineHookMap contexts (stage, tick, stats, combat, drops, save/load, render)
+    │   ├── hooks.ts             # HookRegistry & 33 typed EngineHookMap contexts (stage, tick, stats, combat, drops, save/load, render)
     │   ├── modHost.ts           # ModHost lifecycle (enable/disable, deps, load order, UI overlays)
     │   ├── externalMods.ts      # Desktop-only loader for mods/<folder>/manifest.json
     │   ├── builtin/             # Built-in mods (roguelike / Iron Protocol: content/{bosses,events,relics}/, vaults.ts, chassis.ts registries; append-only lists)
@@ -93,7 +93,7 @@ web-remake/
    - HTML modals in `src/main.ts` overlay the canvas and coordinate pausing with `engine.paused`.
 
 5. **Mod / Hook System (`src/mods/`)**
-   - `engine.hooks` (`HookRegistry`) provides 19 synchronous, priority-ordered hook points with a zero-allocation `has(name)` fast path when unused.
+   - `engine.hooks` (`HookRegistry`) provides 33 synchronous, priority-ordered hook points with a zero-allocation `has(name)` fast path when unused.
    - Mod-owned persistent state lives in `engine.modData` (`getModData` / `setModData` / `clearModData`), which automatically integrates with `SaveSlotData`, `restartCurrentStage()` snapshots, and `computeSyncHash()`.
    - Web build ships built-in mods only (`src/mods/builtin/`); the desktop (Tauri) build also auto-loads `mods/<folder>/manifest.json` next to the executable via `src/mods/externalMods.ts` + `list_mods` / `tankmod://` in `src-tauri/src/lib.rs`.
    - See `docs/mod-system.md` for the complete Hook reference, external mod format, and usage examples.
