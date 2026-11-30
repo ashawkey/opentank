@@ -100,6 +100,8 @@ export interface RelicDef {
    * relics are only offered in 2-player runs.
    */
   tags?: readonly string[];
+  /** Event-exclusive: never enters random drafts / shops / random-relic rewards */
+  eventOnly?: boolean;
 }
 
 export type NodeType = 'skirmish' | 'elite' | 'blitz' | 'vault' | 'event' | 'depot' | 'shop' | 'boss';
@@ -251,6 +253,8 @@ export interface PlayerBuildState {
   mineSlowMs?: number;
   /** Initial duration of the active mine-slow (for HUD/playfield countdown gauge) */
   mineSlowMaxMs?: number;
+  /** Relay Beacon: artillery strike already used this battle */
+  relayBeaconUsed?: boolean;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
@@ -473,6 +477,12 @@ export interface RunState extends Record<string, unknown> {
   seenEventIds?: string[];
   /** Free-form run flags set by events (chain events, follow-ups) */
   eventFlags?: Record<string, number>;
+  /** Chain promises: eligible event draws waited since opening, keyed by `<chain>_p<n>` */
+  chainWaits?: Record<string, number>;
+  /** Chain promises: Act in which each promise was opened, keyed by `<chain>_p<n>` */
+  chainOpenedAct?: Record<string, number>;
+  /** One-shot notices when a promise is settled by its fallback */
+  chainNotices?: { playerNum: 1 | 2; text: EventOutcome }[];
   /** Extra reward drafts earned in battle (vault relic crates), granted after the normal reward */
   bonusDrafts?: number;
   /** Treasure-vault battle state (crates, lock pylons, timers); reset by each vault variant's populate */

@@ -12,6 +12,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       zh: '一名医护兵，两支伤痕累累的车组。你可以把备用装甲让给队友，或者一起排队等待治疗。',
     },
     accentColor: '#f472b6',
+    weight: 8,
     available: (run) => run.playerCount === 2,
     choices: [
       {
@@ -44,6 +45,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       zh: '补给官只做批发生意。两人凑钱，就能各自带走一件稀有货。',
     },
     accentColor: '#facc15',
+    weight: 8,
     available: (run) => run.playerCount === 2,
     choices: [
       {
@@ -74,6 +76,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       zh: '一组为两辆车设计的成对护盾电容。连上之后能同时为两车充能——代价是你自己的装甲。',
     },
     accentColor: '#38bdf8',
+    weight: 8,
     available: (run) => run.playerCount === 2,
     choices: [
       {
@@ -118,6 +121,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       zh: '一名教官提供双车交叉火力演练。两车一起练，都能更上一层楼。',
     },
     accentColor: '#a78bfa',
+    weight: 8,
     available: (run) => run.playerCount === 2,
     choices: [
       {

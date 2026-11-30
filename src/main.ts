@@ -317,6 +317,8 @@ async function bootstrap(): Promise<void> {
   const optFriendly = document.getElementById('opt-friendly-fire') as HTMLInputElement;
   const optShowFps = document.getElementById('opt-show-fps') as HTMLInputElement;
   const optCrisp = document.getElementById('opt-crt-filter') as HTMLInputElement;
+  const optModeValue = document.getElementById('opt-mode-value') as HTMLElement;
+  const btnDropToSingle = document.getElementById('btn-drop-to-single') as HTMLButtonElement;
 
   const newGameBattleSel = document.getElementById('new-game-battle') as HTMLSelectElement;
   const newGameBattleDesc = document.getElementById('new-game-battle-desc') as HTMLElement;
@@ -368,6 +370,7 @@ async function bootstrap(): Promise<void> {
     onlineHostAnswer.placeholder = t.onlinePasteReplyPlaceholder;
     onlineJoinOffer.placeholder = t.onlinePasteOfferPlaceholder;
 
+    updateCoopModeAction();
     refreshStartMenuContent();
     if (pauseMenuOpen) refreshPauseMenuContent();
     if (!modalSaveLoad.classList.contains('hidden')) renderSaveSlots();
@@ -798,6 +801,24 @@ async function bootstrap(): Promise<void> {
     });
   });
 
+  /** Reflects the current run's player mode and gates the "revert to single player" settings action */
+  function updateCoopModeAction(): void {
+    const t = tr();
+    const coop = engine.hasActiveRun && (engine.twoPlayerMode || engine.players[1].joined);
+    optModeValue.textContent = !engine.hasActiveRun
+      ? t.optModeNone
+      : coop
+        ? t.optModeCoop
+        : t.optModeSolo;
+    let blockedLabel = '';
+    if (isOnlinePlaying()) blockedLabel = t.optDropOnlineBlocked;
+    else if (engine.battleMode === 'roguelike' && coop) blockedLabel = t.optDropRogueBlocked;
+    else if (!engine.hasActiveRun) blockedLabel = t.optDropNoRun;
+    else if (!coop) blockedLabel = t.optDropSoloDone;
+    btnDropToSingle.disabled = blockedLabel !== '';
+    btnDropToSingle.textContent = blockedLabel || t.optDropToSingle;
+  }
+
   const populateOptionsModal = () => {
     const o = engine.options;
     optLang.value = currentLang;
@@ -814,6 +835,7 @@ async function bootstrap(): Promise<void> {
     optFriendly.checked = o.friendlyFire;
     optShowFps.checked = o.showFps;
     optCrisp.checked = o.crispScaling;
+    updateCoopModeAction();
   };
 
   optLang.addEventListener('change', () => {
@@ -879,6 +901,12 @@ async function bootstrap(): Promise<void> {
     applyLanguage();
     sound.play('Select');
     closeAllModals();
+  });
+
+  btnDropToSingle.addEventListener('click', () => {
+    if (btnDropToSingle.disabled) return;
+    // Engine removes P2 from the playfield; passing Fire/Join on P2 can still drop back in later
+    if (engine.leaveCoopMode()) updateCoopModeAction();
   });
 
   document.getElementById('btn-reset-hiscore')!.addEventListener('click', () => {

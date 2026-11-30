@@ -35,6 +35,7 @@ import {
   SHOP_PRICES,
 } from '../systems/lootSystem';
 import { applyPostBattleRecovery } from '../systems/combatSystem';
+import { settleExpiredChains } from '../systems/chainSystem';
 import { applyDepotChoice, getDepotChoices } from '../systems/depotSystem';
 import type { ChassisId, DepotChoiceId, DraftOption, RunPhase, RunState, SectorNode } from '../types';
 import { ROGUELIKE_MOD_ID } from '../types';
@@ -230,6 +231,7 @@ export class CoopFlow {
 
     const wasBoss = node?.type === 'boss';
     if (wasBoss && run.act === 3 && run.endlessLoop === 0) {
+      settleExpiredChains(run, this.engine.rng, 99);
       this.setPhase(run, 'victory');
     } else {
       this.enterDraft(run, wasBoss, node?.type === 'elite');
@@ -271,6 +273,7 @@ export class CoopFlow {
   }
 
   private enterNode(run: RunState, node: SectorNode): void {
+    run.chainNotices = undefined;
     run.currentNodeId = node.id;
     run.battleNodeType = node.type;
     run.battleBossId = node.bossId ?? null;
@@ -481,6 +484,7 @@ export class CoopFlow {
         }
         return this.enterMap(run);
       case 'boss_reward':
+        settleExpiredChains(run, this.engine.rng, run.act + 1);
         advanceToNextAct(run, this.engine.rng);
         return this.enterMap(run);
       case 'shop':

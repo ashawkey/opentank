@@ -36,7 +36,7 @@ import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
 import { grantSubAmmoOnKill, onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
 import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
-import { isStrike, resolveStrike, trackStrike } from './strikes';
+import { isStrike, pushStrike, resolveStrike, trackStrike } from './strikes';
 
 /** Gold economy (scrap coins dropped on kill) */
 export const GOLD_PER_KILL = { normal: 4, red: 12, elite: 30, boss: 60 } as const;
@@ -1123,6 +1123,19 @@ export function handleRoguelikeTankKilled(
   }
 
   const b = getPlayerBuild(run, attackerTeam);
+  if (eliteMeta && hasRelic(b, 'relay_beacon') && !b.relayBeaconUsed) {
+    b.relayBeaconUsed = true;
+    pushStrike(run, {
+      x: tank.x + 16,
+      y: tank.y + 16,
+      radiusPx: 48,
+      timerMs: 600,
+      team: attackerTeam,
+      ownerId: attackerId,
+      damage: 3,
+      kind: 'bombard',
+    });
+  }
   if (hasRelic(b, 'adrenaline_injector')) b.speedBurstMs = 3000;
   const redGold = GOLD_PER_KILL.red * (1 + getRelicStacks(b, 'bounty_ledger'));
   const bigGoldMult = hasRelic(b, 'tax_collector') ? 2 : 1;

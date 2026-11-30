@@ -74,6 +74,7 @@ export function resetBattlePassives(engine: GameEngine, run: RunState, b: Player
   b.gildedUses = 0;
   b.turretCdMs = BEACON_MS;
   b.subKillCredit = 0;
+  b.relayBeaconUsed = false;
 }
 
 /** Fire-stats hook for the player main cannon. Returns the engine cooldownDelta, or null to cancel the shot. */

@@ -816,6 +816,39 @@ export class GameEngine {
     this.beginStage();
   }
 
+  /**
+   * Web-remake settings action (Tank.exe has no such path): leave co-op and continue the current run as
+   * single player. Removes P2's tank plus its pending respawn/continue state, clears `twoPlayerMode` and
+   * `players[1].joined`, and rewrites the pre-stage snapshot so Restart Stage also stays solo.
+   * Vanilla mid-game drop-in join (P2 Fire / Join key, consuming 1 credit) still re-adds P2 afterwards,
+   * exactly as in a 1P run. Never allowed while an online lockstep match is linked (it would desync).
+   * @returns true if the run was switched to single player.
+   */
+  leaveCoopMode(): boolean {
+    if (this.net || !this.hasActiveRun) return false;
+    const p2 = this.players[1];
+    if (!this.twoPlayerMode && !p2.joined) return false;
+    this.twoPlayerMode = false;
+    p2.joined = false;
+    p2.lives = 0;
+    p2.respawnTimerMs = 0;
+    p2.continuePromptMs = 0;
+    p2.savedMemory = null;
+    this.tanks = this.tanks.filter((t) => !(t.isPlayer && t.playerNum === 2));
+    // Treat a held P2 Fire/Join as already pressed, so the drop-in join needs a fresh press
+    this.prevJoin[1] = true;
+    const snapP2 = this.stageStartSnapshot?.players[1];
+    if (snapP2) {
+      snapP2.joined = false;
+      snapP2.lives = 0;
+      snapP2.respawnTimerMs = 0;
+      snapP2.continuePromptMs = 0;
+      snapP2.savedMemory = null;
+    }
+    this.playSfx('Select');
+    return true;
+  }
+
   showHiscore(): void {
     this.paused = false;
     this.clearEntities();

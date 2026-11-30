@@ -13,11 +13,12 @@ import { FIELD_EVENTS, drawFieldEvent } from '../builtin/roguelike/content/event
 import { NOTHING_TO_TRADE } from '../builtin/roguelike/content/events/helpers';
 import { CRATE_REPAIR, placeVaultLoot } from '../builtin/roguelike/content/vaultCrates';
 import { VAULT_VARIANTS, drawVaultVariant } from '../builtin/roguelike/content/vaults';
-import { getRelicDef } from '../builtin/roguelike/content/relics';
+import { RELICS, getRelicDef } from '../builtin/roguelike/content/relics';
 import { SUB_MORTAR, ammoScavengerKillsPerRound } from '../builtin/roguelike/content/weapons';
 import { BOSS_CANNON_COOLDOWN_MS, bossCannon } from '../builtin/roguelike/content/bosses/common';
 import { createFreshRunState, getRunState, grantRelicToBuild, MAX_SHIELD_LAYERS, syncBuildCapacities } from '../builtin/roguelike/state';
-import { getEventChoiceBlock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
+import { getEligibleRelics, getEventChoiceBlock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
+import { settleExpiredChains } from '../builtin/roguelike/systems/chainSystem';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 import type { RunState, SectorNode } from '../builtin/roguelike/types';
 
@@ -473,9 +474,9 @@ describe('Iron Protocol field events', () => {
     },
   ];
 
-  it('grows the pool to 45 unique events with bilingual text and ~3 choices each', () => {
-    expect(FIELD_EVENTS.length).toBe(45);
-    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(45);
+  it('grows the pool to 61 unique events with bilingual text and ~3 choices each', () => {
+    expect(FIELD_EVENTS.length).toBe(61);
+    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(61);
     for (const e of FIELD_EVENTS) {
       for (const t of [e.title, e.body]) {
         expect(typeof t === 'string' ? t : t.en, e.id).not.toBe('');
@@ -561,7 +562,7 @@ describe('Iron Protocol field events', () => {
     expect(getEventChoiceBlock(coop.players['2'], collect, coop)).not.toBeNull();
     const g1 = coop.players['1'].gold;
     resolveFieldEventChoice(coop, 'bounty_collected', 'collect', new DelphiRng(8), 1);
-    expect(coop.players['1'].gold).toBe(g1 + 80);
+    expect(coop.players['1'].gold).toBe(g1 + 60);
   });
 
   it('drawFieldEvent never repeats until the pool is exhausted and respects Acts and chain availability', () => {
@@ -577,7 +578,18 @@ describe('Iron Protocol field events', () => {
         const e = FIELD_EVENTS.find((x) => x.id === id)!;
         if (e.acts) expect(e.acts).toContain(act);
         // Fresh solo run: no chain follow-ups, no co-op events
-        expect(['scouts_return', 'bounty_collected', 'cache_recovered', 'engineer_workshop', 'field_triage', 'pooled_purchase']).not.toContain(id);
+        expect([
+          'scouts_return',
+          'bounty_collected',
+          'cache_recovered',
+          'engineer_workshop',
+          'relay_convoy',
+          'freed_crew',
+          'ledger_debt',
+          'strike_order',
+          'field_triage',
+          'pooled_purchase',
+        ]).not.toContain(id);
       }
       // Pool exhausted: repeats are allowed again (still eligible ones only)
       const next = drawFieldEvent(run, rng);
@@ -600,5 +612,63 @@ describe('Iron Protocol field events', () => {
     const cseen = new Set<string>();
     for (let i = 0; i < 40; i++) cseen.add(drawFieldEvent(coop, crng));
     expect(cseen.has('field_triage')).toBe(true);
+  });
+
+  it('ramps chain follow-up weight with each eligible draw', () => {
+    const rate = (waits: number) => {
+      let hits = 0;
+      for (let i = 0; i < 200; i++) {
+        const run = createFreshRunState('vanguard', 0);
+        const key = chainKey(CHAIN_FLAGS.scout, 1);
+        run.eventFlags = { [key]: 1 };
+        run.chainWaits = { [key]: waits };
+        run.chainOpenedAct = { [key]: 1 };
+        if (drawFieldEvent(run, new DelphiRng(10000 + i), undefined, 1) === 'scouts_return') hits++;
+      }
+      return hits / 200;
+    };
+    const low = rate(0);
+    const high = rate(10);
+    expect(high).toBeGreaterThan(low);
+    expect(high).toBeGreaterThan(0.4);
+    expect(high).toBeLessThan(1);
+  });
+
+  it('keeps a promise across the next Act and settles it before Act 3', () => {
+    const run = createFreshRunState('vanguard', 0);
+    run.act = 1;
+    const key = chainKey(CHAIN_FLAGS.scout, 1);
+    run.eventFlags = { [key]: 1 };
+    run.chainOpenedAct = { [key]: 1 };
+    run.chainWaits = { [key]: 3 };
+    const gold = run.players['1'].gold;
+    settleExpiredChains(run, new DelphiRng(1), 2);
+    expect(run.eventFlags?.[key]).toBe(1);
+    expect(run.chainNotices).toBeUndefined();
+    settleExpiredChains(run, new DelphiRng(2), 3);
+    expect(run.eventFlags?.[key]).toBe(-1);
+    expect(run.players['1'].gold).toBe(gold + 45);
+    expect(run.chainNotices?.[0]?.playerNum).toBe(1);
+  });
+
+  it('keeps event-exclusive relics out of the random relic pool but lets events grant them', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const build = run.players['1'];
+    const exclusive = RELICS.filter((r) => r.eventOnly);
+    expect(exclusive.length).toBe(8);
+    for (const r of exclusive) {
+      expect(getEligibleRelics(build, [r.rarity], run).some((x) => x.id === r.id), r.id).toBe(false);
+    }
+    resolveFieldEventChoice(run, 'courier_wreck', 'take_beacon', new DelphiRng(3));
+    expect(build.relics['courier_beacon']).toBe(1);
+  });
+
+  it('applies event-resolution relics after the chosen outcome', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const build = run.players['1'];
+    grantRelicToBuild(build, 'courier_beacon', true, run);
+    const before = build.gold;
+    resolveFieldEventChoice(run, 'courier_wreck', 'take_dispatch', new DelphiRng(4));
+    expect(build.gold).toBe(before + 35 + 15);
   });
 });

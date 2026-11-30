@@ -12,6 +12,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '无聊的守备兵在弹药箱上开了一张骰子桌。庄家总是赢——通常如此。',
     },
     accentColor: '#f472b6',
+    weight: 12,
     choices: [
       {
         id: 'roll_high',
@@ -60,12 +61,13 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '三只货箱挂着破烂降落伞飘落下来。没有标记，没有清单——其中一只正在滴答作响。',
     },
     accentColor: '#a3e635',
+    weight: 12,
     noLeave: true,
     choices: [
       {
         id: 'crate_left',
         label: { en: 'Open the heavy crate', zh: '打开沉重的箱子' },
-        hint: { en: 'Random: a Rare relic, +60G, or lose 2 Hull.', zh: '随机：1 件稀有遗物、+60G，或损失 2 点车体。' },
+        hint: { en: 'About 1/3 each: a Rare relic, +60G, or lose 2 Hull.', zh: '各约 1/3：获得 1 件稀有遗物、+60G，或损失 2 点车体。' },
         resolve: (c) => {
           const r = c.rng.random(3);
           if (r === 0) return c.randomRelic(['rare']);
@@ -98,6 +100,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '一名开着钢筋卡车的承包商提供基地升级服务。你也可以拆下自家基地的墙体换零件。',
     },
     accentColor: '#fbbf24',
+    weight: 12,
     choices: [
       {
         id: 'upgrade_base',
@@ -143,6 +146,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '战役中的第一座边境哨所空无一人。军械柜和工具箱都还牢牢锁着。',
     },
     accentColor: '#86efac',
+    weight: 12,
     acts: [1],
     choices: [
       {
@@ -175,6 +179,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '在敌境深处，一座反应堆被冰壳覆盖。重启它很危险——但收益极高。',
     },
     accentColor: '#7dd3fc',
+    weight: 12,
     acts: [2],
     choices: [
       {
@@ -216,6 +221,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '一名身穿定制大衣的投机商高价出售顶级装备。他也收购诅咒之物。',
     },
     accentColor: '#eab308',
+    weight: 12,
     acts: [2, 3],
     choices: [
       {
@@ -258,6 +264,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '敌军最高指挥部仓皇撤离了地堡。原型装备和军费还在里面——自毁装置也已启动。',
     },
     accentColor: '#ef4444',
+    weight: 12,
     acts: [3],
     choices: [
       {
@@ -301,6 +308,7 @@ export const ACT_EVENTS: readonly FieldEventDef[] = [
       zh: '敌方首都边缘矗立着一座纪念碑，铭记着所有在你之前倒下的车组。他们的遗志能助你一程——但要付出代价。',
     },
     accentColor: '#fca5a5',
+    weight: 12,
     acts: [3],
     choices: [
       {

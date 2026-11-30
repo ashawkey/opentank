@@ -27,6 +27,7 @@ export const TRADE_EVENTS: readonly FieldEventDef[] = [
       zh: '一座加固的交易站专营战场遗物。军需官只做“以旧换新”的买卖——前提是你肯割爱。',
     },
     accentColor: '#facc15',
+    weight: 8,
     available: (run, pn) => anyPlayer(run, needRelic(['common', 'rare'], COMMON), pn),
     choices: [
       {
@@ -78,6 +79,7 @@ export const TRADE_EVENTS: readonly FieldEventDef[] = [
       zh: '一台嗡嗡作响的复制机可以为你已携带的部件再打印一份——只要你喂给它金币或装甲。',
     },
     accentColor: '#22d3ee',
+    weight: 8,
     available: (run, pn) => anyPlayer(run, needStackable, pn),
     choices: [
       {
@@ -125,6 +127,7 @@ export const TRADE_EVENTS: readonly FieldEventDef[] = [
       zh: '一座随军牧师的小教堂愿意为你焚尽诅咒。仪式过后，总会留下些什么——金币或钢铁。',
     },
     accentColor: '#e9d5ff',
+    weight: 8,
     available: (run, pn) => anyPlayer(run, needCursed, pn),
     choices: [
       {
@@ -172,6 +175,7 @@ export const TRADE_EVENTS: readonly FieldEventDef[] = [
       zh: '独眼当铺老板把你的装备放上生锈的天平。这里一切都有价——买卖皆然。',
     },
     accentColor: '#f59e0b',
+    weight: 8,
     choices: [
       {
         id: 'pawn_rare',
@@ -217,6 +221,7 @@ export const TRADE_EVENTS: readonly FieldEventDef[] = [
       zh: '一座老熔炉散发着诡异的热量。把两件普通遗物扔进去，也许会炼出更珍贵的东西。',
     },
     accentColor: '#f97316',
+    weight: 8,
     available: (run, pn) => anyPlayer(run, needRelic(['common', 'cursed'], COMMON), pn),
     choices: [
       {

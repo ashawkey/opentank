@@ -2,6 +2,7 @@ import type { RelicDef } from '../../types';
 import { BASE_RELICS } from './base';
 import { BOSS_SIGNATURE_RELICS } from './bossSignature';
 import { BALANCE_V2_RELICS } from './balanceV2';
+import { EVENT_RELICS } from './events';
 import { EXPANSION_RELICS } from './expansion';
 
 /**
@@ -16,7 +17,13 @@ import { EXPANSION_RELICS } from './expansion';
  * Icons live in RlGlyphs.png (scripts/gen_rl_icons.py), keyed by relic id.
  * Append-only order: weighted draws iterate this list, so reordering changes seeded runs.
  */
-export const RELICS: readonly RelicDef[] = [...BASE_RELICS, ...BOSS_SIGNATURE_RELICS, ...EXPANSION_RELICS, ...BALANCE_V2_RELICS];
+export const RELICS: readonly RelicDef[] = [
+  ...BASE_RELICS,
+  ...BOSS_SIGNATURE_RELICS,
+  ...EXPANSION_RELICS,
+  ...BALANCE_V2_RELICS,
+  ...EVENT_RELICS,
+];
 
 export const RELIC_MAP: Readonly<Record<string, RelicDef>> = Object.fromEntries(
   RELICS.map((r) => [r.id, r])

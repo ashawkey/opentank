@@ -317,3 +317,67 @@ describe('GameEngine Combat, Weapons, Mines, Cookies & Easter Eggs', () => {
     }
   });
 });
+
+describe('Co-op run reverts to single player (settings action)', () => {
+  const startCoop = (seed = 7) => {
+    const engine = new GameEngine(loadOfficialStages(), {}, seed);
+    engine.options.difficulty = 2;
+    engine.startNewGame(true, 1);
+    return engine;
+  };
+
+  it('removes P2 from the field, clears the co-op flags and saves as single player', () => {
+    const engine = startCoop();
+    expect(engine.twoPlayerMode).toBe(true);
+    expect(engine.tanks.filter((t) => t.isPlayer).length).toBe(2);
+    const creditsBefore = engine.creditsLeft;
+
+    expect(engine.leaveCoopMode()).toBe(true);
+    expect(engine.twoPlayerMode).toBe(false);
+    expect(engine.players[1].joined).toBe(false);
+    expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2)).toBe(false);
+    expect(engine.tanks.filter((t) => t.isPlayer && t.playerNum === 1).length).toBe(1);
+    expect(engine.creditsLeft).toBe(creditsBefore); // leaving never costs a credit
+
+    const slot = engine.exportSaveSlot();
+    expect(slot.twoPlayerMode).toBe(false);
+    expect(slot.players[1].joined).toBe(false);
+
+    // No P2 tank reappears over the following seconds
+    for (let i = 0; i < 200; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2)).toBe(false);
+  });
+
+  it('is a no-op without an active co-op run', () => {
+    const engine = new GameEngine(loadOfficialStages(), {}, 3);
+    expect(engine.leaveCoopMode()).toBe(false);
+    engine.startNewGame(false);
+    expect(engine.leaveCoopMode()).toBe(false);
+    expect(engine.players[0].joined).toBe(true);
+  });
+
+  it('keeps Restart Stage solo while vanilla drop-in join can still bring P2 back', () => {
+    const engine = startCoop();
+    expect(engine.leaveCoopMode()).toBe(true);
+
+    engine.restartCurrentStage();
+    expect(engine.twoPlayerMode).toBe(false);
+    expect(engine.players[1].joined).toBe(false);
+    expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2)).toBe(false);
+
+    // Advance past the 400ms stage-intro guard
+    for (let k = 0; k < 25; k++) {
+      engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    }
+    expect(engine.state).toBe('playing');
+
+    // P2 pressing Fire with credits left re-joins exactly like a 1P run (0x4ce344 path)
+    const creditsBefore = engine.creditsLeft;
+    for (let i = 0; i < 5; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), { ...emptyInput(), fireNormal: true });
+    }
+    expect(engine.players[1].joined).toBe(true);
+    expect(engine.creditsLeft).toBe(creditsBefore - 1);
+    expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2)).toBe(true);
+  });
+});

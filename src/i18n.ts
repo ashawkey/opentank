@@ -56,6 +56,15 @@ export interface Translations {
   optFullscreen: string;
   optFullscreenToggle: string;
   optResetHiscore: string;
+  optGameMode: string;
+  optModeSolo: string;
+  optModeCoop: string;
+  optModeNone: string;
+  optDropToSingle: string;
+  optDropSoloDone: string;
+  optDropOnlineBlocked: string;
+  optDropRogueBlocked: string;
+  optDropNoRun: string;
   difficulties: readonly string[];
   speeds: readonly string[];
   creditsZero: string;
@@ -291,6 +300,15 @@ export const I18N: Record<Lang, Translations> = {
     optFullscreen: 'Display',
     optFullscreenToggle: 'Toggle Fullscreen (F4)',
     optResetHiscore: 'Reset High Scores',
+    optGameMode: 'Game Mode',
+    optModeSolo: 'Single Player',
+    optModeCoop: '2 Players (Co-op)',
+    optModeNone: 'No Active Run',
+    optDropToSingle: 'Switch to Single Player',
+    optDropSoloDone: 'Already Single Player',
+    optDropOnlineBlocked: 'Unavailable During Online Match',
+    optDropRogueBlocked: 'Fixed at Run Start in Iron Protocol',
+    optDropNoRun: 'Start a Game First',
     difficulties: ['Very Easy', 'Easy', 'Normal', 'Hard', 'Evil', 'Hell'],
     speeds: ['83% (Slow)', '100% (Normal)', '117% (Fast)', '133% (V.Fast)', '150% (Turbo)'],
     creditsZero: '0 (None)',
@@ -543,6 +561,15 @@ export const I18N: Record<Lang, Translations> = {
     optFullscreen: '画面模式',
     optFullscreenToggle: '切换全屏 (F4)',
     optResetHiscore: '清除高分榜',
+    optGameMode: '游戏模式',
+    optModeSolo: '单人模式',
+    optModeCoop: '双人合作',
+    optModeNone: '当前无进行中的游戏',
+    optDropToSingle: '切换为单人模式',
+    optDropSoloDone: '当前已是单人模式',
+    optDropOnlineBlocked: '在线对战中不可切换',
+    optDropRogueBlocked: '铁律协议中玩家数固定',
+    optDropNoRun: '请先开始游戏',
     difficulties: ['极简单', '简单', '普通', '困难', '极困难', '地狱'],
     speeds: ['83% (慢)', '100% (正常)', '117% (快)', '133% (极快)', '150% (狂飙)'],
     creditsZero: '0 (不可续关)',

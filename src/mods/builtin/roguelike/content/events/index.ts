@@ -2,9 +2,10 @@ import type { DelphiRng } from '../../../../../engine/rng';
 import type { FieldEventChoice, FieldEventDef, RunState } from '../../types';
 import { CLASSIC_EVENTS } from './classic';
 import { ACT_EVENTS } from './acts';
-import { CHAIN_EVENTS } from './chains';
+import { CHAIN_EVENTS, type PendingChain, pendingChains } from './chains';
 import { CHASSIS_EVENTS } from './chassis';
 import { COOP_EVENTS } from './coop';
+import { NEW_STANDALONE_EVENTS } from './newStandalone';
 import { TRADE_EVENTS } from './trade';
 
 /** Generic "take neither" choice appended to every event except deliberately negative ones */
@@ -23,6 +24,7 @@ const EVENT_DEFS: readonly FieldEventDef[] = [
   ...CHASSIS_EVENTS,
   ...COOP_EVENTS,
   ...ACT_EVENTS,
+  ...NEW_STANDALONE_EVENTS,
 ];
 
 export const FIELD_EVENTS: readonly FieldEventDef[] = EVENT_DEFS.map((e) =>
@@ -53,17 +55,42 @@ export function drawFieldEvent(
   const pool1 = notExcluded.length > 0 ? notExcluded : pool0;
   const fresh = pool1.filter((e) => e.repeatable || !seen.includes(e.id));
   const pool = fresh.length > 0 ? fresh : pool1;
+
+  // Chain promises ramp up: every eligible draw they were not picked doubles their weight (capped).
+  const chainWeights = new Map<string, number>();
+  const counted: PendingChain[] = [];
+  for (const p of pendingChains(run, playerNum)) {
+    const followUp = FIELD_EVENT_MAP[p.def.followUpId];
+    if (!followUp) continue;
+    if (followUp.acts && !followUp.acts.includes(act)) continue;
+    if (followUp.available && !followUp.available(run, p.playerNum)) continue;
+    if (excludeIds?.has(followUp.id)) continue;
+    if (seen.includes(followUp.id)) continue;
+    counted.push(p);
+    chainWeights.set(followUp.id, Math.min(p.def.capWeight, p.def.baseWeight * 2 ** p.waits));
+  }
+
+  const weightOf = (e: FieldEventDef) => chainWeights.get(e.id) ?? e.weight ?? 10;
   let total = 0;
-  for (const e of pool) total += e.weight ?? 10;
+  for (const e of pool) total += weightOf(e);
   let roll = rng.random(total);
   let pick = pool[pool.length - 1];
   for (const e of pool) {
-    roll -= e.weight ?? 10;
+    roll -= weightOf(e);
     if (roll < 0) {
       pick = e;
       break;
     }
   }
   if (!seen.includes(pick.id)) run.seenEventIds = [...seen, pick.id];
+
+  if (counted.length > 0) {
+    const waits = { ...(run.chainWaits ?? {}) };
+    for (const p of counted) {
+      if (pick.id === p.def.followUpId) continue;
+      waits[p.key] = p.waits + 1;
+    }
+    run.chainWaits = waits;
+  }
   return pick.id;
 }

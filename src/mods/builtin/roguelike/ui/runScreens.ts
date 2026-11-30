@@ -12,6 +12,7 @@ import { getBossSpec } from '../content/bosses';
 import { getVaultVariant } from '../content/vaults';
 import { CHASSIS_LIST, getChassisDef } from '../content/chassis';
 import { FIELD_EVENT_MAP } from '../content/events';
+import { getChainDefByFollowUp, pendingChains } from '../content/events/chains';
 import { RELICS, getRelicDef } from '../content/relics';
 import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { ACT_LAW_MAP } from '../content/actLaws';
@@ -466,6 +467,20 @@ export class RunScreens {
           )
           .join('')}</div>`
       : '';
+    const shownPn = this.shownPlayer();
+    const promises = pendingChains(run, shownPn);
+    const promiseRow = promises.length
+      ? `<div class="rl-law-row"><span class="rl-law-label">${zh ? '待兑现承诺' : 'PROMISES'}</span>${promises
+          .map(
+            (p) =>
+              `<span class="rl-law-chip" style="--law:#fbbf24" data-tip="${escapeAttr(`${resolveLocalizedText(p.def.name, lang)}\n${zh ? `最迟第 ${p.openedAct + 1} 战区结束前兑现` : `Resolves by the end of Act ${p.openedAct + 1}`}`)}">${resolveLocalizedText(p.def.name, lang)} · ${zh ? `第 ${p.openedAct + 1} 战区前` : `BY ACT ${p.openedAct + 1}`}</span>`
+          )
+          .join('')}</div>`
+      : '';
+    const notices = (run.chainNotices ?? []).filter((n) => n.playerNum === shownPn);
+    const noticeRow = notices.length
+      ? `<div class="rl-wait-banner">${notices.map((n) => (zh ? n.text.zh : n.text.en)).join(' ')}</div>`
+      : '';
 
     const hint = !this.flow.online || run.playerCount === 1
       ? ''
@@ -488,6 +503,8 @@ export class RunScreens {
              </div>
              <div class="rl-map-viewport" id="rl-map-vp"></div>
              ${lawRow}
+             ${promiseRow}
+             ${noticeRow}
              ${hint}
            </div>
            <div class="rl-gold-frame">
@@ -863,6 +880,10 @@ export class RunScreens {
     const eb = getPlayerBuild(run, pn);
     const interactive = this.interactive();
     const art = EVENT_ART[Math.max(0, Object.keys(FIELD_EVENT_MAP).indexOf(ev.id)) % EVENT_ART.length];
+    const chainDef = getChainDefByFollowUp(ev.id);
+    const chainBanner = chainDef
+      ? `<div class="rl-wait-banner" style="color:#fbbf24">${zh ? '承诺兑现' : 'PROMISE KEPT'} · ${resolveLocalizedText(chainDef.name, lang)}</div>`
+      : '';
     const outcome = m.outcome ? (zh ? m.outcome.zh : m.outcome.en) : null;
     const choices = outcome
       ? `<div class="rl-outcome">★ ${run.playerCount === 2 ? `P${pn}：` : ''}${outcome}</div>
@@ -889,6 +910,7 @@ export class RunScreens {
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <span class="rl-lavender-title">${run.playerCount === 2 ? `P${pn}` : ''}</span>${this.peekTabs(run)}
             </div>
+            ${chainBanner}
             <div class="rl-event-dossier">${resolveLocalizedText(ev.body, lang)}</div>
             <div class="rl-orange-bar"></div>
             ${choices}
@@ -960,6 +982,9 @@ export class RunScreens {
         </div>
         <div class="rl-relic-grid">${relics.map((r) => relicChipHtml(r.def, lang, r.stacks)).join('')}</div>`;
     };
+    const chainNotices = (run.chainNotices ?? []).map((n) =>
+      run.playerCount === 2 ? `P${n.playerNum}: ${zh ? n.text.zh : n.text.en}` : zh ? n.text.zh : n.text.en
+    );
     const canDecide = this.flow.canAct();
     const body = `
       <div class="rl-gold-frame" style="flex:1;margin:0 28px;">
@@ -984,6 +1009,7 @@ export class RunScreens {
           </div>
           <div class="rl-orange-bar"></div>
           ${runPlayerNums(run).map(playerBlock).join('<div class="rl-orange-bar"></div>')}
+          ${chainNotices.length > 0 ? `<div class="rl-outcome" style="margin-top:6px;">★ ${chainNotices.join(' ')}</div>` : ''}
           ${unlocks.length > 0 ? `<div class="rl-outcome" style="margin-top:6px;color:#fde047;border-left-color:#fde047;">★ ${zh ? '新解锁：' : 'UNLOCKED: '}${unlocks.map((u) => formatUnlockLabel(u, lang)).join(', ')}</div>` : ''}
           ${!canDecide && this.flow.online ? `<div class="rl-wait-banner">${zh ? '等待 P1 决定…' : 'Waiting for P1…'}</div>` : ''}
         </div>

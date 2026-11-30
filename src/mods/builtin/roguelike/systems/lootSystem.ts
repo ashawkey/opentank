@@ -156,6 +156,7 @@ export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Ra
   return RELICS.filter(
     (r) =>
       rarities.includes(r.rarity) &&
+      !r.eventOnly &&
       canGainRelic(build, r.id) &&
       !excluded.includes(r.id) &&
       (!SUB_PREREQ_RELICS[r.id] || SUB_PREREQ_RELICS[r.id] === build.subWeapon) &&
@@ -327,7 +328,8 @@ export function getShopPriceMult(run: RunState, build: PlayerBuildState): number
   return (
     (run.protocol >= 3 ? 1.2 : 1) *
     (hasRelic(build, 'kinetic_penetrator') ? 1.25 : 1) *
-    (hasRelic(build, 'boss_golden_idol') ? 1.2 : 1)
+    (hasRelic(build, 'boss_golden_idol') ? 1.2 : 1) *
+    (hasRelic(build, 'quartermaster_seal') ? 0.85 : 1)
   );
 }
 
@@ -982,6 +984,28 @@ export function createEventCtx(run: RunState, rng: DelphiRng, playerNum: 1 | 2):
   };
 }
 
+/** Runs after any field-event choice: event-exclusive relics owned *before* the event trigger now. */
+function applyPostEventRelics(run: RunState, playerNum: 1 | 2, before: ReadonlySet<string>): EventOutcome[] {
+  const b = getPlayerBuild(run, playerNum);
+  const out: EventOutcome[] = [];
+  const beacon = before.has('courier_beacon') ? getRelicStacks(b, 'courier_beacon') : 0;
+  if (beacon > 0) {
+    const gold = 15 * beacon;
+    addGold(run, playerNum, gold);
+    out.push({ en: `Courier Beacon: +${gold}G.`, zh: `信使信标：+${gold}G。` });
+  }
+  const rations = before.has('field_rations') ? getRelicStacks(b, 'field_rations') : 0;
+  if (rations > 0) {
+    const healed = repairHull(b, rations);
+    if (healed > 0) out.push({ en: `Field Rations: +${healed} Hull.`, zh: `野战口粮：修复 ${healed} 车体。` });
+  }
+  if (before.has('cursed_magpie_ledger') && hasRelic(b, 'cursed_magpie_ledger')) {
+    b.hull = Math.max(1, b.hull - 1);
+    out.push({ en: 'Magpie Ledger: -1 Hull.', zh: '贪财账本：-1 车体。' });
+  }
+  return out;
+}
+
 export function resolveFieldEventChoice(
   run: RunState,
   eventId: string,
@@ -991,7 +1015,14 @@ export function resolveFieldEventChoice(
 ): Outcome {
   const choice = FIELD_EVENT_MAP[eventId]?.choices.find((c) => c.id === choiceId);
   if (!choice) return { en: 'Moved onward.', zh: '继续前进。' };
-  return choice.resolve(createEventCtx(run, rng, playerNum));
+  const before = new Set(Object.keys(getPlayerBuild(run, playerNum).relics));
+  const base = choice.resolve(createEventCtx(run, rng, playerNum));
+  const extra = applyPostEventRelics(run, playerNum, before);
+  if (extra.length === 0) return base;
+  return {
+    en: `${base.en} ${extra.map((e) => e.en).join(' ')}`,
+    zh: `${base.zh}${extra.map((e) => e.zh).join('')}`,
+  };
 }
 
 /** Up to `count` distinct entries of `items`, in draw order (one rng call per pick) */

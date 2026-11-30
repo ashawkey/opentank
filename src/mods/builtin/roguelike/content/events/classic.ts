@@ -1,7 +1,7 @@
 import { AuxItem } from '../../../../../data/constants';
 import { canUpgradeWeapon, hasRelic } from '../../state';
 import type { FieldEventDef } from '../../types';
-import { needGold } from './helpers';
+import { needGold, needHull } from './helpers';
 
 /** The original 15 field events (any Act) */
 export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
@@ -110,6 +110,15 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
           return c.relicOutcome('capacitor_cell', ' (-2 Hull)', '（-2 车体）');
         },
       },
+      {
+        id: 'seal_core',
+        label: { en: 'Seal the core and take the scrip', zh: '封印核心，拿走军费券' },
+        hint: { en: 'Gain +30 Gold. No curse.', zh: '获得 +30 金币，不受诅咒。' },
+        resolve: (c) => {
+          c.gainGold(30);
+          return { en: 'Sealed the core: +30G.', zh: '封印了核心：+30G。' };
+        },
+      },
     ],
   },
   {
@@ -139,6 +148,18 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
         resolve: (c) => {
           c.run.flagHp = Math.min(c.run.flagMaxHp, c.run.flagHp + 1);
           return { en: 'Repaired 1 Base HP.', zh: '修复了 1 点基地耐久。' };
+        },
+      },
+      {
+        id: 'take_canisters',
+        label: { en: 'Take the nanite canisters', zh: '拿走纳米修复罐' },
+        hint: { en: 'Lose 1 Hull; gain Field Rations (event relic) and refill ammo.', zh: '损失 1 点车体；获得「野战口粮」（事件遗物）并补满弹药。' },
+        requires: needHull(2),
+        resolve: (c) => {
+          c.loseHull(1);
+          c.refillAmmo();
+          const out = c.relicOutcome('field_rations', ' (-1 Hull)', '（-1 车体）');
+          return { en: `${out.en} Ammo refilled.`, zh: `${out.zh}弹药补满。` };
         },
       },
     ],
@@ -181,21 +202,21 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
     id: 'scrap_gambler',
     title: { en: 'High-Stakes Scrap Terminal', zh: '高风险废铁博弈终端' },
     body: {
-      en: 'A rogue supply drone offers a 50/50 wager using your Scrap Gold reserves.',
-      zh: '一台失控的补给无人机提出了一场 50/50 的军火对赌。',
+      en: 'A rogue supply drone offers a 45/55 wager using your Scrap Gold reserves.',
+      zh: '一台失控的补给无人机提出了一场 45/55 的军火对赌。',
     },
     accentColor: '#f472b6',
     choices: [
       {
         id: 'bet_gold',
         label: { en: 'Wager 50 Gold', zh: '押注 50G' },
-        hint: { en: '50%: +100G and a Common relic. Otherwise lose the 50G.', zh: '50% 概率：获得 +100G 与 1 件普通遗物；否则损失 50G。' },
+        hint: { en: '45%: +90G and a Common relic. Otherwise lose the 50G.', zh: '45% 概率：获得 +90G 与 1 件普通遗物；否则损失 50G。' },
         requires: needGold(50),
         resolve: (c) => {
           if (!c.pay(50)) return c.noGold(50);
-          if (c.rng.random(2) === 0) {
-            c.gainGold(100);
-            return c.randomRelic(['common'], ' Won +100G!', '赢得 +100G！');
+          if (c.rng.random(100) < 45) {
+            c.gainGold(90);
+            return c.randomRelic(['common'], ' Won +90G!', '赢得 +90G！');
           }
           return { en: 'Bust! Lost 50G.', zh: '手气不佳，损失 50G。' };
         },
@@ -263,6 +284,16 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
         resolve: (c) => {
           c.repair(1);
           return { en: 'Repaired 1 Hull.', zh: '修复了 1 点车体。' };
+        },
+      },
+      {
+        id: 'take_core',
+        label: { en: 'Download the ace’s targeting data', zh: '下载王牌火控数据' },
+        hint: { en: 'Lose 1 Hull; main cannon +1 level (60G if maxed).', zh: '损失 1 点车体；主炮 +1 级（满级则折算 60G）。' },
+        requires: needHull(2),
+        resolve: (c) => {
+          c.loseHull(1);
+          return c.upgradeOutcome(canUpgradeWeapon(c.build, 'main') ? 'main' : null, ' (-1 Hull)', '（-1 车体）');
         },
       },
     ],
@@ -430,6 +461,15 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
         resolve: (c) => {
           c.gainGold(80);
           return { en: 'Hauled away +80G.', zh: '搬走了 +80G。' };
+        },
+      },
+      {
+        id: 'cut_armor',
+        label: { en: 'Cut the vault armor plate', zh: '切下金库装甲板' },
+        hint: { en: 'Max Hull +1.', zh: '车体上限 +1。' },
+        resolve: (c) => {
+          c.gainMaxHull(1);
+          return { en: 'Vault armor fitted: Max Hull +1.', zh: '金库装甲已加装：车体上限 +1。' };
         },
       },
     ],

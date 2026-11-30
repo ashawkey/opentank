@@ -13,6 +13,7 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       zh: '半塌的精炼厂里，一缸缸凝胶燃料正咕嘟冒泡。只有耐火的车组才敢靠得这么近。',
     },
     accentColor: '#f97316',
+    weight: 7,
     choices: [
       {
         id: 'pyro_brew',
@@ -55,6 +56,7 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       zh: '一条旧补给隧道塌方了，里面还有不少货箱。挖掘既慢又危险——除非你天生就是干这个的。',
     },
     accentColor: '#a16207',
+    weight: 7,
     choices: [
       {
         id: 'sapper_dig',
@@ -100,6 +102,7 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       zh: '一支要塞工兵团正在加固前沿防线。他们敬重重甲战车，愿意分享自己的器材。',
     },
     accentColor: '#94a3b8',
+    weight: 7,
     choices: [
       {
         id: 'bastion_plate',
@@ -138,6 +141,7 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       zh: '一座被淹的船坞下藏着一座水下军械库。水很深——只有悬浮车体能到达下层船舱。',
     },
     accentColor: '#0ea5e9',
+    weight: 7,
     choices: [
       {
         id: 'skiff_dive',
@@ -179,6 +183,7 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       zh: '一条仍有活动靶机的试车跑道。每种底盘都能在此发挥所长——或者干脆把靶机拆了。',
     },
     accentColor: '#eab308',
+    weight: 7,
     choices: [
       {
         id: 'vanguard_drill',
