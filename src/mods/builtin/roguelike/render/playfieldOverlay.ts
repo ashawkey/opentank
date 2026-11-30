@@ -384,7 +384,10 @@ export function renderRoguelikePlayfield(
         label(ctx, tag, sx + 16, sy - 11, VETERAN_TRAITS[f.traits[0]].color, { size: 8, align: 'center', weight: 900 });
       }
       if ((f.stunMs ?? 0) > 0) ring(ctx, sx + 16, sy + 16, 14, blink ? '#e0f7ff' : '#7dd3fc', { dash: 2, gap: 3, phase: tick });
-      else if ((f.chill ?? 0) > 0) for (let i = 0; i < (f.chill ?? 0); i++) rect(ctx, sx + 10 + i * 4, sy + 34, 3, 2, '#7dd3fc');
+      else if ((f.chill ?? 0) > 0) {
+        // Chill pips: 1 for the Lv1 50% slow, 2 for the Lv2+ 80% slow
+        for (let i = 0; i < ((f.chill ?? 0) >= 80 ? 2 : 1); i++) rect(ctx, sx + 12 + i * 5, sy + 34, 3, 2, '#7dd3fc');
+      }
     }
   }
 

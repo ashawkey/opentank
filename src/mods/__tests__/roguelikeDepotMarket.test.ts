@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { WeaponType } from '../../data/constants';
 import { DelphiRng } from '../../engine/rng';
 import { ACT_LAWS } from '../builtin/roguelike/content/actLaws';
 import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
 import { MARKET_VARIANTS, drawMarketVariant, getActiveMarket } from '../builtin/roguelike/content/markets';
 import { RELICS, getRelicDef, getRelicMaxStacks } from '../builtin/roguelike/content/relics';
+import { SUB_MORTAR, subAmmoBase } from '../builtin/roguelike/content/weapons';
 import { advanceToNextAct, generateSectorMap } from '../builtin/roguelike/core/runDirector';
 import { createFreshRunState, createPlayerBuildFromChassis, grantRelicToBuild, maxAmmoFor } from '../builtin/roguelike/state';
 import {
+  DEPOT_BASE_REPAIR,
   DEPOT_CHOICES,
   DEPOT_SUPPLY_GOLD,
   applyDepotChoice,
@@ -18,11 +21,12 @@ import {
   SHOP_PRICES,
   applyOffer,
   describeOffer,
+  generateDraftOptions,
   generateShopStock,
   getRelicSellPrice,
   getShopPriceMult,
 } from '../builtin/roguelike/systems/lootSystem';
-import type { WeaponType } from '../../data/constants';
+import { canSwapSub } from '../builtin/roguelike/content/events/helpers';
 import type { MarketVariantId, RunState } from '../builtin/roguelike/types';
 
 /** Puts the run on a shop node of the given market variant */
@@ -41,16 +45,14 @@ function maxedRun(): RunState {
   const b = run.players['1'];
   b.mainLevel = 3;
   b.subLevel = 3;
-  b.mainMastery = 'drum';
-  b.subMastery = true;
-  b.reinforceCount = 2;
   b.hull = b.maxHull;
+  b.specialAmmo = maxAmmoFor(b.subWeapon as WeaponType, b);
   run.flagHp = run.flagMaxHp;
   return run;
 }
 
 describe('Repair Depot (campfire style)', () => {
-  it('always offers at least one choice; a fully maxed build still gets Resupply', () => {
+  it('usually offers the six simple actions; a fully maxed build still gets Resupply', () => {
     const run = maxedRun();
     expect(getDepotChoices(run, 1)).toEqual(['supply']);
     const b = run.players['1'];
@@ -58,7 +60,7 @@ describe('Repair Depot (campfire style)', () => {
     const gold = b.gold;
     expect(applyDepotChoice(run, 1, 'supply', new DelphiRng(1))).toBe(true);
     expect(b.gold).toBe(gold + DEPOT_SUPPLY_GOLD);
-    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon as WeaponType, b));
+    expect(b.specialAmmo).toBe(0); // Resupply is gold only; ammo has its own card
 
     // Random builds: never empty, always in table order, always includes supply
     const rng = new DelphiRng(77);
@@ -68,11 +70,9 @@ describe('Repair Depot (campfire style)', () => {
       const rb = r.players['1'];
       rb.mainLevel = 1 + rng.random(3);
       rb.subLevel = 1 + rng.random(3);
-      if (rng.random(2)) rb.mainMastery = rng.random(2) ? 'drum' : 'breech';
-      rb.subMastery = rng.random(2) === 1;
-      rb.reinforceCount = rng.random(3);
       for (let k = rng.random(6); k > 0; k--) grantRelicToBuild(rb, RELICS[rng.random(RELICS.length)].id, true, r);
       rb.hull = 1 + rng.random(rb.maxHull);
+      rb.specialAmmo = rng.random(maxAmmoFor(rb.subWeapon as WeaponType, rb) + 1);
       r.flagHp = 1 + rng.random(r.flagMaxHp);
       const choices = getDepotChoices(r, 1);
       expect(choices.length).toBeGreaterThanOrEqual(1);
@@ -93,7 +93,7 @@ describe('Repair Depot (campfire style)', () => {
 
   it('applies each choice correctly', () => {
     const rng = new DelphiRng(3);
-    // heal
+    // heal: flat repair, no ammo refill
     let run = createFreshRunState('vanguard', 0);
     let b = run.players['1'];
     b.hull = 1;
@@ -101,61 +101,47 @@ describe('Repair Depot (campfire style)', () => {
     expect(getDepotChoices(run, 1)).toContain('heal');
     applyDepotChoice(run, 1, 'heal', rng);
     expect(b.hull).toBe(Math.min(b.maxHull, 1 + getDepotRepairAmount(run, 1)));
-    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon as WeaponType, b));
+    expect(b.specialAmmo).toBe(0);
     // no heal with Chrono-Trigger Core
     grantRelicToBuild(b, 'boss_hyper_overclock', true, run);
     b.hull = 1;
     expect(getDepotChoices(run, 1)).not.toContain('heal');
 
-    // upgrades + masteries
+    // upgrades: main / sub +1, hidden at Lv3
     run = createFreshRunState('vanguard', 0);
     b = run.players['1'];
     expect(applyDepotChoice(run, 1, 'main', rng)).toBe(true);
     expect(b.mainLevel).toBe(2);
-    expect(getDepotChoices(run, 1)).not.toContain('mastery_drum');
+    expect(applyDepotChoice(run, 1, 'sub', rng)).toBe(true);
+    expect(b.subLevel).toBe(2);
     b.mainLevel = 3;
     b.subLevel = 3;
-    expect(getDepotChoices(run, 1)).toEqual(expect.arrayContaining(['mastery_drum', 'mastery_breech', 'mastery_sub']));
     expect(getDepotChoices(run, 1)).not.toContain('main');
-    applyDepotChoice(run, 1, 'mastery_breech', rng);
-    expect(b.mainMastery).toBe('breech');
-    expect(getDepotChoices(run, 1)).not.toContain('mastery_drum');
-    applyDepotChoice(run, 1, 'mastery_sub', rng);
-    expect(b.subMastery).toBe(true);
+    expect(getDepotChoices(run, 1)).not.toContain('sub');
 
-    // reinforce (max 2 per run)
-    const maxHull = b.maxHull;
-    b.hull = maxHull;
-    expect(applyDepotChoice(run, 1, 'reinforce', rng)).toBe(true);
-    expect(b.maxHull).toBe(maxHull + 1);
-    expect(b.hull).toBe(maxHull + 1);
-    expect(b.reinforceCount).toBe(1);
-    applyDepotChoice(run, 1, 'reinforce', rng);
-    expect(b.maxHull).toBe(maxHull + 2);
-    expect(getDepotChoices(run, 1)).not.toContain('reinforce');
+    // refill: full sub-weapon ammo, hidden once full
+    b.specialAmmo = 0;
+    expect(getDepotChoices(run, 1)).toContain('refill');
+    expect(applyDepotChoice(run, 1, 'refill', rng)).toBe(true);
+    expect(b.specialAmmo).toBe(maxAmmoFor(b.subWeapon as WeaponType, b));
+    expect(getDepotChoices(run, 1)).not.toContain('refill');
 
-    // refine: only stackable relics below max
-    expect(getDepotChoices(run, 1)).not.toContain('refine');
-    const stackable = RELICS.find((r) => r.rarity === 'common' && getRelicMaxStacks(r) > 1)!;
-    grantRelicToBuild(b, stackable.id, true, run);
-    expect(getDepotChoices(run, 1)).toContain('refine');
-    applyDepotChoice(run, 1, 'refine', rng);
-    expect(b.relics[stackable.id]).toBe(2);
-
-    // purge: removes all stacks of the first cursed relic
-    expect(getDepotChoices(run, 1)).not.toContain('purge');
-    const cursed = RELICS.filter((r) => r.rarity === 'cursed');
-    grantRelicToBuild(b, cursed[0].id, true, run);
-    grantRelicToBuild(b, cursed[1].id, true, run);
-    applyDepotChoice(run, 1, 'purge', rng);
-    expect(b.relics[cursed[0].id]).toBeUndefined();
-    expect(b.relics[cursed[1].id]).toBe(1);
-
-    // base
+    // base: +2, clamped to max
+    const beforeBase = Math.max(0, run.flagMaxHp - DEPOT_BASE_REPAIR - 1);
+    run.flagHp = beforeBase;
+    expect(applyDepotChoice(run, 1, 'base', rng)).toBe(true);
+    expect(run.flagHp).toBe(Math.min(run.flagMaxHp, beforeBase + DEPOT_BASE_REPAIR));
     run.flagHp = run.flagMaxHp - 1;
     expect(applyDepotChoice(run, 1, 'base', rng)).toBe(true);
     expect(run.flagHp).toBe(run.flagMaxHp);
     expect(getDepotChoices(run, 1)).not.toContain('base');
+
+    // supply: +80 Gold only
+    b.specialAmmo = 0;
+    const gold = b.gold;
+    expect(applyDepotChoice(run, 1, 'supply', rng)).toBe(true);
+    expect(b.gold).toBe(gold + DEPOT_SUPPLY_GOLD);
+    expect(b.specialAmmo).toBe(0);
   });
 });
 
@@ -253,6 +239,56 @@ describe('Black Market variants', () => {
     expect(applyOffer(intel, intel.players['1'], 'reroll_law', ACT_LAWS[0].id, 0, new DelphiRng(2))).toBe(true);
     expect(intel.actLaws).toHaveLength(1);
     expect(intel.actLaws![0]).not.toBe(ACT_LAWS[0].id);
+  });
+});
+
+describe('Sub-weapon refits', () => {
+  it('a refit comes with the new gun base load, and never takes carried ammo away', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const b = run.players['1'];
+
+    // Dry refit: the new sub arrives with its own base ammo
+    b.specialAmmo = 0;
+    expect(applyOffer(run, b, 'sub_swap', String(SUB_MORTAR))).toBe(true);
+    expect(b.subWeapon).toBe(SUB_MORTAR);
+    expect(b.specialAmmo).toBe(subAmmoBase(SUB_MORTAR));
+
+    // Surplus is kept: refitting never loses rounds you already carry
+    b.specialAmmo = subAmmoBase(SUB_MORTAR) + 6;
+    applyOffer(run, b, 'sub_swap', String(WeaponType.Armor));
+    expect(b.subWeapon).toBe(WeaponType.Armor);
+    expect(b.specialAmmo).toBe(subAmmoBase(SUB_MORTAR) + 6);
+  });
+
+  it('Bandolier is a boss relic that locks the sub-weapon mount', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const b = run.players['1'];
+    expect(getRelicDef('bandolier')?.rarity).toBe('boss');
+    expect(canSwapSub(b, run)).toBeNull(); // unlocked without the relic
+
+    // Sanity: the same draft seeds do offer sub refits to an unlocked build
+    const draftsSub = () =>
+      Array.from({ length: 80 }, (_, i) => generateDraftOptions(run, false, false, new DelphiRng(900 + i))).some((opts) =>
+        opts.some((o) => o.kind === 'sub_swap')
+      );
+    expect(draftsSub()).toBe(true);
+
+    grantRelicToBuild(b, 'bandolier');
+    expect(canSwapSub(b, run)).not.toBeNull();
+
+    const before = b.subWeapon;
+    const ammo = b.specialAmmo;
+    expect(applyOffer(run, b, 'sub_swap', String(SUB_MORTAR))).toBe(false);
+    expect(b.subWeapon).toBe(before);
+    expect(b.specialAmmo).toBe(ammo);
+
+    // No sub refits from drafts or the Arms Dealer any more (main-gun refits still show up)
+    expect(draftsSub()).toBe(false);
+    for (let i = 0; i < 20; i++) {
+      const stock = generateShopStock(atMarket(run, 'arms_dealer'), new DelphiRng(70 + i));
+      expect(stock.some((s) => s.kind === 'sub_swap')).toBe(false);
+      expect(stock.filter((s) => s.kind === 'main_swap')).toHaveLength(2);
+    }
   });
 });
 

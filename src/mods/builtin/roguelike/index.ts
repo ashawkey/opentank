@@ -57,7 +57,7 @@ import {
   onEnemySpawn,
 } from './systems/foeSystem';
 import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, getWardenTaunter, interceptPlayerHullDamage } from './systems/playerPassives';
-import { foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
+import { chillPlayer, foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -241,6 +241,8 @@ export const ironProtocolMod: ModPlugin = {
       ctx.bulletLife = Math.max(1, ctx.bulletLife + stats.bulletLifeBonus);
       ctx.bulletSpeed = Math.trunc(ctx.bulletSpeed * stats.bulletSpeedMult);
       ctx.bulletMaxSpeed = Math.trunc(ctx.bulletMaxSpeed * stats.bulletSpeedMult);
+      // Fire Lv2 burns hotter: the shell itself hits for 1 more (the patch is unchanged)
+      if (ctx.weapon === WeaponType.Fire && b.subWeapon === WeaponType.Fire && b.subLevel >= 2) ctx.bulletLife += 1;
       if (ctx.weapon === WeaponType.Normal) {
         // Main-cannon range is its own stat: flight time shrinks with shell speed so
         // travel distance = vanilla distance * rangeMult (speed only changes time-to-target)
@@ -294,6 +296,14 @@ export const ironProtocolMod: ModPlugin = {
       const run = getRunState(engine);
       if (!run.active) return;
       handleBulletKill(engine, run, ctx.bullet);
+    });
+
+    // 13b. Frost chill ignores the Shield of Moon (the shell itself is still blocked)
+    api.on('onBulletBlocked', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active || frostShellLevel(run, ctx.bullet.id) <= 0) return;
+      if (ctx.tank.isPlayer) chillPlayer(run, ctx.tank);
+      else onFrostShellHit(run, ctx.bullet.id, ctx.tank);
     });
 
     // 14. Custom Boss AI & Survival Blitz hunters (chase and attack the nearest player)

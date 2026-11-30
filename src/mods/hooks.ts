@@ -50,6 +50,14 @@ export interface BulletKillContext {
   spawnImpactFx: boolean;
 }
 
+export interface BulletBlockedContext {
+  engine: GameEngine;
+  /** Shell stopped by the shield (the engine still destroys it right after this hook) */
+  bullet: BulletEntity;
+  /** Shield owner (Shield of Moon / stacked aux) */
+  tank: TankEntity;
+}
+
 export interface BeforeFlagDestroyContext {
   engine: GameEngine;
   flag: FlagEntity;
@@ -284,6 +292,7 @@ export interface EngineHookMap {
   afterBulletSpawn: AfterBulletSpawnContext;
   onBulletHitWall: BulletHitWallContext;
   onBulletKill: BulletKillContext;
+  onBulletBlocked: BulletBlockedContext;
   beforeEnemyAiControl: BeforeEnemyAiControlContext;
   computeEnemyAiParams: ComputeEnemyAiParamsContext;
   beforeTankDamage: BeforeTankDamageContext;

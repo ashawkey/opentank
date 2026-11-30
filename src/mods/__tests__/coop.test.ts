@@ -10,6 +10,7 @@ import { ironProtocolMod, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
 import { CoopFlow, getDepotRepairAmount } from '../builtin/roguelike/core/coopFlow';
 import { getSelectableNodeIds } from '../builtin/roguelike/core/runDirector';
 import { getMenu, getRunState, grantRelicToBuild } from '../builtin/roguelike/state';
+import { DEPOT_SUPPLY_GOLD } from '../builtin/roguelike/systems/depotSystem';
 import { FIELD_EVENT_MAP } from '../builtin/roguelike/content/events';
 import type { RunState } from '../builtin/roguelike/types';
 
@@ -102,13 +103,14 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'vote_node', nodeId: depotNode.id });
     expect(getRunState(engine).phase).toBe('depot');
     flow.dispatch({ t: 'depot', choice: 'heal' }); // full hull: refused
-    flow.dispatch({ t: 'depot', choice: 'purge' }); // no curse: refused
+    run.players['1'].subLevel = 3;
+    flow.dispatch({ t: 'depot', choice: 'sub' }); // Lv3: refused
     expect(getRunState(engine).phase).toBe('depot');
     const gold = getRunState(engine).players['1'].gold;
     flow.dispatch({ t: 'depot', choice: 'supply' });
     run = getRunState(engine);
     expect(run.phase).toBe('sector_map');
-    expect(run.players['1'].gold).toBe(gold + 40);
+    expect(run.players['1'].gold).toBe(gold + DEPOT_SUPPLY_GOLD);
   });
 
   it('local 2P: shared screens, P1 chooses then P2, each with their own reward / shop / gold', () => {

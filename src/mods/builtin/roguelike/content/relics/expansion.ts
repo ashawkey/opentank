@@ -89,11 +89,11 @@ export const EXPANSION_RELICS: readonly RelicDef[] = [
   },
   {
     id: 'bandolier',
-    rarity: 'common',
+    rarity: 'boss',
     name: { en: 'Bandolier', zh: '弹药带' },
     description: {
-      en: 'Every battle starts with an Ammo Crate refill for your sub-weapon (+40% base ammo, min 4).',
-      zh: '每场战斗开始时额外补充等同于 1 个弹药箱的副武器弹药（基础弹药的 40%，至少 4 发）。',
+      en: 'Every battle starts with a full Ammo Crate refill for your sub-weapon, but you can no longer swap sub-weapons.',
+      zh: '每场战斗开始时补充 1 个弹药箱的副武器弹药（等于基础弹量的 100%），但你无法再更换副武器。',
     },
     visualKey: 'relic_bandolier',
     tags: ['ammo'],
@@ -248,7 +248,10 @@ export const EXPANSION_RELICS: readonly RelicDef[] = [
     id: 'shell_recycler',
     rarity: 'rare',
     name: { en: 'Shell Recycler', zh: '弹壳回收机' },
-    description: { en: 'Every 6th main cannon shot restores 1 sub-weapon ammo.', zh: '每第 6 次主炮射击回复 1 发副武器弹药。' },
+    description: {
+      en: 'Main cannon shots bank sub-weapon ammo: 6-12 shots per round, crowd-clearing subs need more.',
+      zh: '主炮射击会积累副武器弹药：每 6~12 发回复 1 发（范围型副炮需求更高）。',
+    },
     visualKey: 'relic_shell_recycler',
     maxStacks: 2,
     stackDesc: { en: 'Each stack restores +1 more ammo.', zh: '每层多回复 1 发。' },
@@ -378,7 +381,10 @@ export const EXPANSION_RELICS: readonly RelicDef[] = [
     id: 'boss_ammo_printer',
     rarity: 'boss',
     name: { en: 'Ammo Printer', zh: '弹药打印机' },
-    description: { en: 'Regain 1 sub-weapon ammo every 2s, but sub-weapon max ammo -50%.', zh: '每 2 秒回复 1 发副武器弹药，但副武器弹药上限 -50%。' },
+    description: {
+      en: 'Regain 1 sub-weapon ammo every 2-4s (crowd-clearing subs are slower), but sub-weapon max ammo -50%.',
+      zh: '每 2~4 秒回复 1 发副武器弹药（范围型副炮更慢），但副武器弹药上限 -50%。',
+    },
     visualKey: 'relic_boss_ammo_printer',
     tags: ['ammo'],
   },

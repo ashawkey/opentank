@@ -14,6 +14,7 @@ import { RELICS } from '../builtin/roguelike/content/relics';
 import { BOSS_SIGNATURE_RELICS } from '../builtin/roguelike/content/relics/bossSignature';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { createFreshRunState, getRunState, grantRelicToBuild } from '../builtin/roguelike/state';
+import { chillFoe, foeSpeedPct, getFoe } from '../builtin/roguelike/systems/specialWeapons';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 import type { SectorNode } from '../builtin/roguelike/types';
 
@@ -435,5 +436,78 @@ describe('Iron Protocol Act Bosses', () => {
     p.specialWeapon = WeaponType.Rapid;
     engine.tryFireWeapon(p, WeaponType.Rapid);
     expect(engine.bullets.filter((x) => x.ownerId === p.id && x.weapon === WeaponType.Rapid).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('mines blast bosses through phase invulnerability / shield layers, and Frost caps boss slow at 50%', () => {
+    const plantMine = (engine: GameEngine, run: ReturnType<typeof getRunState>, boss: { x: number; y: number; id: number }, level = 1) => {
+      const p = engine.tanks.find((t) => t.isPlayer)!;
+      engine.mines.push({
+        id: run.nextLocalId++,
+        tileX: Math.round(boss.x / 16),
+        tileY: Math.round(boss.y / 16),
+        x: boss.x,
+        y: boss.y,
+        team: 1,
+        ownerId: p.id,
+        level,
+        life: 3,
+        armMs: 0,
+        alpha: 1,
+        animPhase: 0,
+        dead: false,
+      });
+    };
+
+    // 1. Shielded boss (Hive Carrier, 3 shield layers): the mine blast still burns the hull
+    {
+      const { engine, run } = startBoss(401, 'hive_carrier');
+      let boss = engine.tanks.find((t) => !t.isPlayer && run.bosses.some((b) => b.tankId === t.id))!;
+      for (let i = 0; i < 400; i++) {
+        const p = engine.tanks.find((t) => t.isPlayer);
+        if (p) p.invulnMs = 999999;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+        boss = engine.tanks.find((t) => !t.isPlayer && run.bosses.some((b) => b.tankId === t.id))!;
+        if (boss.invulnMs <= 0 && boss.spawnAnimMs <= 0 && i > 120) break;
+      }
+      expect(run.bosses.find((b) => b.tankId === boss.id)?.shield?.layers ?? 0).toBeGreaterThan(0);
+      const hp = boss.armor;
+      plantMine(engine, run, boss);
+      for (let i = 0; i < 40; i++) {
+        const p = engine.tanks.find((t) => t.isPlayer);
+        if (p) p.invulnMs = 999999;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      }
+      expect(boss.armor).toBe(hp - 3);
+    }
+
+    // 2. Phase-invulnerable boss (Omega Core while its pylons stand): the blast still lands
+    {
+      const { engine, run } = startBoss(402, 'omega_core');
+      const boss = engine.tanks.find((t) => !t.isPlayer && run.bosses.some((b) => b.tankId === t.id))!;
+      for (let i = 0; i < 120; i++) {
+        const p = engine.tanks.find((t) => t.isPlayer);
+        if (p) p.invulnMs = 999999;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      }
+      expect(boss.invulnMs).toBeGreaterThan(0); // pylons still up
+      const hp = boss.armor;
+      plantMine(engine, run, boss);
+      for (let i = 0; i < 20; i++) {
+        const p = engine.tanks.find((t) => t.isPlayer);
+        if (p) p.invulnMs = 999999;
+        engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+      }
+      expect(boss.armor).toBe(hp - 3);
+      expect(boss.invulnMs).toBeGreaterThan(0); // the pylon phase is untouched
+    }
+
+    // 3. Frost: bosses cap at the Lv1 50% slow (a re-applied 80% would freeze the fight)
+    {
+      const { engine, run } = startBoss(403, 'siege_crusher');
+      const boss = engine.tanks.find((t) => !t.isPlayer && run.bosses.some((b) => b.tankId === t.id))!;
+      chillFoe(run, boss, 2);
+      expect(getFoe(run, boss.id)?.chill).toBe(50);
+      expect(foeSpeedPct(run, boss.id)).toBe(50);
+    }
   });
 });

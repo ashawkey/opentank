@@ -1,7 +1,7 @@
 import { WeaponType } from '../../../../../data/constants';
 import { MAX_SHIELD_LAYERS, canUpgradeWeapon, switchSubWeapon } from '../../state';
 import type { FieldEventDef } from '../../types';
-import { joinOutcome, needGold, needHull, onlyChassis } from './helpers';
+import { joinOutcome, needGold, needHull, onlyChassis, canSwapSub } from './helpers';
 
 /** Events with a special option for one chassis (ids compared as strings: later chassis work too) */
 export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
@@ -81,8 +81,11 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
         id: 'take_mines',
         label: { en: 'Salvage the mine crates', zh: '回收地雷箱' },
         hint: { en: 'Switch sub-weapon to Mine and refill ammo.', zh: '副武器换为战术地雷并补满弹药。' },
+        requires: canSwapSub,
         resolve: (c) => {
-          switchSubWeapon(c.build, WeaponType.Mine);
+          if (!switchSubWeapon(c.build, WeaponType.Mine)) {
+            return { en: 'Your sub-weapon mount is locked.', zh: '副武器已锁定。' };
+          }
           c.refillAmmo();
           return { en: 'Sub-weapon is now Mine, ammo full.', zh: '副武器换为战术地雷，弹药已满。' };
         },

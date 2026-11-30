@@ -3,6 +3,7 @@ import type { TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
+import { FROST_SLOW_PCT } from '../content/weapons';
 import {
   MAX_MAG_SIZE_MULT,
   MIN_FIRE_INTERVAL_MS,
@@ -28,7 +29,6 @@ export interface EffectiveBuildStats {
   /** Main cannon only: flight distance multiplier, independent of shell speed */
   rangeMult: number;
   goldMult: number;
-  ammoRegenPerKill: number;
   magnetRadiusPx: number;
   /** Main-cannon magazine stats */
   magSize: number;
@@ -74,8 +74,8 @@ export const SPIN_UP_MAX_PCT = 30;
 /** Enemy Jammer veterans: player reload +40% within this range */
 export const JAMMER_RANGE_PX = 4 * TILE_SIZE;
 export const JAMMER_RELOAD_PCT = 40;
-/** Enemy Frost tanks: chilled players move 30% slower */
-export const PLAYER_CHILL_SPEED_PCT = -30;
+/** Enemy Frost tanks: chilled players move 50% slower (same one-hit slow as the player's Frost gun) */
+export const PLAYER_CHILL_SPEED_PCT = -FROST_SLOW_PCT[0];
 
 /** True if a live fire burns on or next to the 32px tank whose top-left is (x, y) */
 export function isNearFire(engine: GameEngine, x: number, y: number): boolean {
@@ -120,7 +120,6 @@ export function computeEffectiveBuildStats(
     bulletSpeedPct: 0,
     rangePct: 0,
     goldMultPct: 0,
-    ammoRegenFlat: 1, // Base +1 sub-weapon ammo per kill
     magnetRadiusFlat: 0,
   };
   const isMain = weaponForFire === WeaponType.Normal;
@@ -197,7 +196,6 @@ export function computeEffectiveBuildStats(
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),
     goldMult: Math.max(0.5, 1 + acc.goldMultPct / 100),
-    ammoRegenPerKill: Math.max(0, acc.ammoRegenFlat),
     magnetRadiusPx: BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
     magSize,
     fireIntervalMs,

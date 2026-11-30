@@ -19,14 +19,8 @@ import { getActiveMarket, getMarketVariant } from '../content/markets';
 import { CoopFlow, DRAFT_SKIP_GOLD, getDepotRepairAmount, isHeldPhase } from '../core/coopFlow';
 import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
-import { getMenu, getPlayerBuild, getWeaponLevel, runPlayerNums, totalGold } from '../state';
-import {
-  DEPOT_SUPPLY_GOLD,
-  describeDepotChoice,
-  getDepotChoices,
-  getPurgeTarget,
-  getRefinableRelics,
-} from '../systems/depotSystem';
+import { getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, runPlayerNums, totalGold } from '../state';
+import { DEPOT_BASE_REPAIR, DEPOT_SUPPLY_GOLD, describeDepotChoice, getDepotChoices } from '../systems/depotSystem';
 import { getEventChoiceBlock } from '../systems/lootSystem';
 import { formatUnlockLabel, isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
 import type { ChassisId, DepotChoiceId, RelicDef, RunState } from '../types';
@@ -774,34 +768,17 @@ export class RunScreens {
     const interactive = this.interactive();
     const choices = getDepotChoices(run, pn);
     const arrow = (color: string) => ` <span style="color:${color}">▶</span> `;
-    const chips = (ids: string[]) =>
-      ids
-        .map((id) => getRelicDef(id))
-        .filter((d): d is RelicDef => !!d)
-        .map((d) => relicChipHtml(d, lang, b.relics[d.id] ?? 1))
-        .join('');
-
     const iconFor = (c: DepotChoiceId): string => {
       switch (c) {
         case 'heal':
           return glyph('repair_hull', 1.5);
+        case 'base':
+          return sprite('Flag', 0, 1);
         case 'main':
         case 'sub':
           return offerIconHtml(b, 'upgrade', c, 1.5);
-        case 'mastery_drum':
-          return glyph('extended_drum', 1.5);
-        case 'mastery_breech':
-          return glyph('quick_breech', 1.5);
-        case 'mastery_sub':
-          return glyph(weaponGlyphKey(b.subWeapon), 1.5);
-        case 'reinforce':
-          return glyph('reactive_armor', 1.5);
-        case 'refine':
-          return glyph('spare_parts', 1.5);
-        case 'purge':
-          return glyph(getPurgeTarget(b) ?? 'cursed_rusted_hull', 1.5);
-        case 'base':
-          return sprite('Flag', 0, 1);
+        case 'refill':
+          return glyph('ammo_scavenger', 1.5);
         case 'supply':
           return offerIconHtml(b, 'gold_pack', 'gold_pack', 1.5);
       }
@@ -812,23 +789,15 @@ export class RunScreens {
           const amt = getDepotRepairAmount(run, pn);
           return `${pips(b.hull, b.maxHull, 'hull')}${arrow('#a3e635')}${pips(Math.min(b.maxHull, b.hull + amt), b.maxHull, 'hull')}`;
         }
+        case 'base':
+          return `${pips(run.flagHp, run.flagMaxHp, 'hull')}${arrow('#7dd3fc')}${pips(Math.min(run.flagMaxHp, run.flagHp + DEPOT_BASE_REPAIR), run.flagMaxHp, 'hull')}`;
         case 'main':
         case 'sub': {
           const lvl = getWeaponLevel(b, c);
           return `${bmp(`L${lvl}`, 'Text2')}${arrow('#fde047')}${bmp(`L${lvl + 1}`, 'Text2')}`;
         }
-        case 'mastery_drum':
-        case 'mastery_breech':
-        case 'mastery_sub':
-          return `${bmp('L3', 'Text2')}${arrow('#fde047')}${bmp('L3+', 'Text2')}`;
-        case 'reinforce':
-          return `${pips(b.hull, b.maxHull, 'hull')}${arrow('#a3e635')}${pips(Math.min(b.maxHull + 1, b.hull + 1), b.maxHull + 1, 'hull')}`;
-        case 'refine':
-          return chips(getRefinableRelics(b));
-        case 'purge':
-          return chips([getPurgeTarget(b) ?? '']);
-        case 'base':
-          return `${pips(run.flagHp, run.flagMaxHp, 'hull')}${arrow('#7dd3fc')}${pips(run.flagHp + 1, run.flagMaxHp, 'hull')}`;
+        case 'refill':
+          return `${bmp(`×${b.specialAmmo}`, 'Text2')}${arrow('#fde047')}${bmp(`×${maxAmmoFor(b.subWeapon, b)}`, 'Text2')}`;
         case 'supply':
           return `<span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold}</b></span>${arrow('#fde047')}<span class="rl-stat">${coin()}<b style="color:#fde047">${b.gold + DEPOT_SUPPLY_GOLD}</b></span>`;
       }

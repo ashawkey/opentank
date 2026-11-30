@@ -448,4 +448,44 @@ describe('GameEngine Hook integration (Roguelike Mod scenarios)', () => {
     expect(engine.state).toBe('stage_out');
     expect(engine.stageOut?.won).toBe(true);
   });
+
+  it('emits onBulletBlocked when the Shield of Moon stops a shell (the vanilla block is unchanged)', () => {
+    const engine = new GameEngine([makeMinimalStage()], {}, 4242);
+    engine.startNewGame(false);
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.spawnAnimMs = 0;
+    pTank.invulnMs = 0;
+    for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
+    engine.tanks = engine.tanks.filter((t) => !t.dead);
+    engine.enemyPool = [];
+    engine.enemiesRemainingToSpawn = 0;
+    engine.bullets = [];
+
+    // A shield tank 4 tiles above the player, shield facing down; its AI is held so the facing never changes
+    const shield = createEnemyTank(0, pTank.x, pTank.y - 4 * 16, DIFFICULTIES[2], engine.rng);
+    shield.spawnAnimMs = 0;
+    shield.invulnMs = 0;
+    shield.armor = 10;
+    shield.maxArmor = 10;
+    shield.isRed = false;
+    shield.auxItem = AuxItem.ShieldOfMoon;
+    shield.dir = Direction.Down;
+    engine.tanks.push(shield);
+    engine.hooks.on('beforeEnemyAiControl', (ctx) => {
+      if (ctx.tank.id === shield.id) ctx.cancel = true;
+    });
+
+    let blocked = 0;
+    engine.hooks.on('onBulletBlocked', (ctx) => {
+      expect(ctx.tank.id).toBe(shield.id);
+      blocked++;
+    });
+
+    engine.spawnBullet({ weapon: WeaponType.Rapid, dir: Direction.Up, team: 1, ownerId: pTank.id, x: pTank.x + 8, y: pTank.y - 8 });
+    for (let i = 0; i < 40 && engine.bullets.some((b) => !b.dead); i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(blocked).toBe(1);
+    expect(shield.armor).toBe(10); // damage still blocked
+    expect(engine.bullets.some((b) => !b.dead && b.ownerId === pTank.id)).toBe(false); // shell destroyed
+  });
 });

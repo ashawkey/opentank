@@ -19,7 +19,7 @@
 
 | 文件 | 职责 |
 | :--- | :--- |
-| `src/mods/hooks.ts` | `HookRegistry` 实现与 34 个 Hook 上下文类型定义（`EngineHookMap`） |
+| `src/mods/hooks.ts` | `HookRegistry` 实现与 35 个 Hook 上下文类型定义（`EngineHookMap`） |
 | `src/mods/index.ts` | Mod 模块统一导出入口 |
 | `src/mods/modHost.ts` | `ModHost`：Mod 注册、启用/禁用、依赖、加载顺序、UI Overlay 与战役注册（`api.registerBattle`） |
 | `src/mods/externalMods.ts` | 桌面版外部 Mod 加载：扫描 `mods/`、校验 `manifest.json`、导入入口模块 |
@@ -104,6 +104,7 @@ engine.hooks.clear();
 | `beforeTankDamage` | `damageTank()` 扣血前 | `engine`, `tank`, `damage`, `attackerTeam`, `attackerId`, `skipGroundSideEffects`, `cancel` | 可修改 `ctx.damage`（暴击/减伤）、`ctx.skipGroundSideEffects`，或设 `ctx.cancel = true` 免疫伤害 |
 | `afterTankDamage` | `damageTank()` 结算扣血/击杀后 | `engine`, `tank`, `damage`, `attackerTeam`, `attackerId`, `killed` | 适合实现吸血、反伤、受击触发特效 |
 | `onTankKilled` | 任意坦克死亡时（包括普通击杀和炸弹/无敌基地秒杀） | `engine`, `tank`, `attackerTeam`, `attackerId`, `directKill` | 适合实现击杀掉金币、亡语爆炸、任务计数 |
+| `onBulletBlocked` | 月之护盾（`getShieldRect`）挡住一发炮弹时（引擎随后仍会销毁该炮弹） | `engine`, `bullet`, `tank` | 适合实现“格挡但仍生效”的命中效果（如 Iron Protocol 冰霜弹的寒冷无视月之护盾） |
 
 ### 4.5 掉落与道具（Cookie）
 
@@ -347,7 +348,7 @@ export default {
 
 * **已完成（Phase 1 - Hook 基础层）**
   * `HookRegistry` 确定性事件与管线钩子
-  * 34 个覆盖关卡、仿真、数值、战斗、掉落、存档与渲染的 Hook 点
+  * 35 个覆盖关卡、仿真、数值、战斗、掉落、存档与渲染的 Hook 点
   * `engine.modData` 持久化、重开关卡回滚与帧同步哈希集成
   * `ModHost` 启用/禁用/依赖/加载顺序管理，桌面版 `mods/` + `manifest.json` 外部 Mod 加载
 * **规划中（后续阶段）**

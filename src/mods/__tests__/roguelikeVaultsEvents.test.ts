@@ -14,6 +14,7 @@ import { NOTHING_TO_TRADE } from '../builtin/roguelike/content/events/helpers';
 import { CRATE_REPAIR, placeVaultLoot } from '../builtin/roguelike/content/vaultCrates';
 import { VAULT_VARIANTS, drawVaultVariant } from '../builtin/roguelike/content/vaults';
 import { getRelicDef } from '../builtin/roguelike/content/relics';
+import { SUB_MORTAR, ammoScavengerKillsPerRound } from '../builtin/roguelike/content/weapons';
 import { BOSS_CANNON_COOLDOWN_MS, bossCannon } from '../builtin/roguelike/content/bosses/common';
 import { createFreshRunState, getRunState, grantRelicToBuild, MAX_SHIELD_LAYERS, syncBuildCapacities } from '../builtin/roguelike/state';
 import { getEventChoiceBlock, resolveFieldEventChoice } from '../builtin/roguelike/systems/lootSystem';
@@ -295,8 +296,9 @@ describe('Iron Protocol treasure vault variants', () => {
     expect(run.vault!.crates[repairId]).toBeUndefined();
     expect(p.armor).toBe(6);
 
-    // Ammo Scavenger nerfed to +1 ammo per kill; bossCannon enforces minimum cooldown
-    expect(getRelicDef('ammo_scavenger')?.modifiers?.ammoRegenFlat).toBe(1);
+    // Ammo Scavenger is kill-credit based (per-weapon cost), not a flat +1 ammo per kill; bossCannon enforces minimum cooldown
+    expect(getRelicDef('ammo_scavenger')?.modifiers).toBeUndefined();
+    expect(ammoScavengerKillsPerRound(SUB_MORTAR, 1)).toBeGreaterThanOrEqual(10);
     const enemy = engine.tanks.find((t) => !t.isPlayer && !t.dead);
     if (enemy) {
       enemy.fireCooldownMs = 0;

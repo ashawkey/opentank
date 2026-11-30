@@ -1,16 +1,19 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, WeaponType } from '../../data/constants';
+import { AuxItem, CookieType, DIFFICULTIES, Direction, FIXED_TICK_MS, MAP_COLS, MAP_ROWS, WeaponType } from '../../data/constants';
 import { BattleManager, ROGUELIKE_BATTLE_ID } from '../../data/battleManager';
 import { createEnemyTank, resetEntityIdCounter, TankEntity } from '../../engine/entities';
 import { GameEngine } from '../../engine/gameEngine';
+import { isIce } from '../../engine/tileMap';
 import { DelphiRng } from '../../engine/rng';
 import { emptyInput } from '../../input/inputManager';
 import { ModHost } from '../modHost';
 import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
 import { ACT_LAWS, actLawCount, drawActLaws } from '../builtin/roguelike/content/actLaws';
 import { RELICS } from '../builtin/roguelike/content/relics';
-import { SUB_ARC, SUB_FROST, SUB_MORTAR, SUB_WEAPONS } from '../builtin/roguelike/content/weapons';
+import { SUB_ARC, SUB_FROST, SUB_MORTAR, SUB_WEAPONS, FROST_SLOW_MS, FROST_SLOW_PCT } from '../builtin/roguelike/content/weapons';
 import { generateSectorMap } from '../builtin/roguelike/core/runDirector';
+import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
+import { getEligibleRelics } from '../builtin/roguelike/systems/lootSystem';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { createFreshRunState, getRunState, grantRelicToBuild, switchSubWeapon } from '../builtin/roguelike/state';
 import { promoteTankToElite } from '../builtin/roguelike/systems/combatSystem';
@@ -239,7 +242,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(elite.armor).toBe(hp - 4);
   });
 
-  it('virtual sub-weapons: Mortar auto-locks guided strikes, Arc chains, Frost chills then freezes; none leak bullet slots', () => {
+  it('virtual sub-weapons: Mortar auto-locks guided strikes, Arc chains, Frost slows on the first hit; none leak bullet slots', () => {
     const { engine, run, b, pTank, spawnEnemy } = boot(304);
     expect(SUB_WEAPONS).toHaveLength(8);
     for (const w of [SUB_MORTAR, SUB_ARC, SUB_FROST]) expect(RL_GLYPH[['', '', '', '', '', '', 'sub_mortar', 'sub_arc', 'sub_frost'][w]]).toBeTypeOf('number');
@@ -256,31 +259,39 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(pTank.activeSlots).toBe(0); // the discarded carrier shell must free its slot
     expect(engine.explosions.length).toBe(0); // ...and must not detonate at the muzzle
     expect(run.blasts.some((bl) => bl.kind === 'bombard' && bl.team === 1 && bl.trackId === target.id)).toBe(true);
+    const lv1Radius = run.blasts[0].radiusPx;
     target.x += 2 * 16; // it moves away: the shell follows
     step(engine, 30);
-    expect(target.armor).toBe(8);
+    expect(target.armor).toBe(8); // Lv1 main shell hits for 2
     // Regression: the mortar keeps firing while it has ammo (the old carrier leaked bullet slots)
     for (let i = 0; i < 9; i++) {
       pTank.fireCooldownMs = 0;
       expect(engine.tryFireWeapon(pTank, WeaponType.Explose), `shot ${i + 2}`).toBe(true);
     }
     expect(pTank.specialAmmo).toBe(0);
-    // Lv2 cluster: 3 shells spread over the 3 nearest enemies
+    // Lv2: still one shell on the nearest enemy, but the blast widens from 26px to 44px so it catches neighbours
     b.subLevel = 2;
     pTank.specialAmmo = 5;
     run.blasts = [];
-    const near2 = spawnEnemy(pTank.x + 4 * 16, pTank.y, 10);
-    const near3 = spawnEnemy(pTank.x - 5 * 16, pTank.y, 10);
+    ensureFoe(run, target.id).stunMs = 1e6; // frozen hulls: the blast and the neighbour stay where they are
+    const neighbour = spawnEnemy(target.x + 3 * 16, target.y, 10);
+    neighbour.fireCooldownMs = 1e6;
+    ensureFoe(run, neighbour.id).stunMs = 1e6;
     pTank.fireCooldownMs = 0;
     engine.tryFireWeapon(pTank, WeaponType.Explose);
-    expect(new Set(run.blasts.map((bl) => bl.trackId))).toEqual(new Set([target.id, near2.id, near3.id]));
+    expect(run.blasts).toHaveLength(1); // one shell, not a cluster
+    expect(run.blasts[0].trackId).toBe(target.id);
+    expect(run.blasts[0].radiusPx).toBeGreaterThan(lv1Radius);
+    const t0 = target.armor;
+    const n0 = neighbour.armor;
     step(engine, 40);
+    expect(t0 - target.armor).toBe(3); // the locked target still takes the full shell
+    expect(n0 - neighbour.armor).toBe(3); // ...and the widened blast catches the tank 3 tiles away
     target.dead = true;
-    near2.dead = true;
-    near3.dead = true;
+    neighbour.dead = true;
     b.subLevel = 1;
 
-    // Arc: instant chain to nearby enemies in front
+    // Arc: instant chain to nearby enemies in front (first target 2 damage, chained targets 1)
     switchSubWeapon(b, SUB_ARC);
     b.subLevel = 2;
     const e1 = spawnEnemy(pTank.x, pTank.y - 3 * 16, 10);
@@ -288,29 +299,75 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     pTank.fireCooldownMs = 0;
     pTank.specialAmmo = 10;
     engine.tryFireWeapon(pTank, WeaponType.Explose);
-    expect(e1.armor).toBe(9);
+    expect(e1.armor).toBe(8);
     expect(e2.armor).toBe(9);
     expect(pTank.activeSlots).toBe(0);
     expect(engine.explosions.length).toBe(0);
     e1.dead = true;
     e2.dead = true;
 
-    // Frost: 3 hits freeze (stun) the target
+    // Frost: one hit slows immediately (50% at Lv1), it never stacks into a freeze
     switchSubWeapon(b, SUB_FROST);
     b.subLevel = 1;
     const ice = spawnEnemy(pTank.x, pTank.y - 4 * 16, 30);
     ice.fireCooldownMs = 1e6;
-    for (let i = 0; i < 3; i++) {
+    const fireFrost = () => {
       ice.x = pTank.x;
       ice.y = pTank.y - 4 * 16;
       pTank.fireCooldownMs = 0;
       pTank.specialAmmo = 10;
       expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
       for (let k = 0; k < 30 && engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead); k++) step(engine, 1);
-    }
-    expect(ice.armor).toBe(27);
-    expect(getFoe(run, ice.id)?.stunMs ?? 0).toBeGreaterThan(0);
+    };
+    fireFrost();
+    expect(ice.armor).toBe(29);
+    expect(getFoe(run, ice.id)?.chill).toBe(50);
+    expect(getFoe(run, ice.id)?.stunMs ?? 0).toBe(0);
     expect(pTank.activeSlots).toBe(0);
+
+    // Lv2: the single hit slows 80% (a second hit does not stack past that)
+    b.subLevel = 2;
+    fireFrost();
+    fireFrost();
+    expect(getFoe(run, ice.id)?.chill).toBe(80);
+    expect(getFoe(run, ice.id)?.stunMs ?? 0).toBe(0);
+
+    // Lv3: +1 shell damage and the impact freezes a 4x4 patch of ground into ice
+    b.subLevel = 3;
+    ice.armor = 30;
+    const tx = Math.round((ice.x + 16) / 16);
+    const ty = Math.round((ice.y + 16) / 16);
+    const iceIn = () => {
+      let n = 0;
+      for (let y = ty - 6; y <= ty + 6; y++) for (let x = tx - 6; x <= tx + 6; x++) if (isIce(engine.map.get0(x, y))) n++;
+      return n;
+    };
+    for (let y = ty - 6; y <= ty + 6; y++) {
+      for (let x = tx - 6; x <= tx + 6; x++) {
+        engine.map.set1(x, y, -1, false);
+        if (x > 0 && y > 0 && x < MAP_COLS - 1 && y < MAP_ROWS - 1) engine.map.set0(x, y, -1);
+      }
+    }
+    expect(iceIn()).toBe(0);
+    fireFrost();
+    expect(ice.armor).toBe(28);
+    expect(iceIn()).toBe(16);
+
+    // Shield of Moon stops the shell but not the chill (frost ignores the moon shield)
+    ice.dead = true;
+    b.subLevel = 1;
+    const guarded = spawnEnemy(pTank.x, pTank.y - 4 * 16, 30);
+    guarded.fireCooldownMs = 1e6;
+    guarded.auxItem = AuxItem.ShieldOfMoon;
+    guarded.dir = Direction.Down; // the shield faces the player firing up
+    ensureFoe(run, guarded.id).stunMs = 1e6; // stun keeps the AI from turning the shield away
+    pTank.fireCooldownMs = 0;
+    pTank.specialAmmo = 10;
+    expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
+    for (let k = 0; k < 30 && engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead); k++) step(engine, 1);
+    expect(guarded.armor).toBe(30); // blocked
+    expect(getFoe(run, guarded.id)?.chill).toBe(50); // ...but chilled anyway
+    expect(ensureFoe(run, guarded.id).stunMs).toBeGreaterThan(1e5);
 
     // Frost shells draw with their own sprite (RlBullet.png); ordinary shells keep the vanilla sheet
     pTank.fireCooldownMs = 0;
@@ -325,6 +382,134 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     engine.tryFireWeapon(pTank, WeaponType.Normal);
     const plain = engine.bullets.find((x) => x.ownerId === pTank.id && !x.dead && x.weapon === WeaponType.Normal)!;
     expect(sprite(plain)).toBe('B_Repid');
+  });
+
+  it('Arc Gun reaches 7 tiles, never wastes a shot, and Superconductor adds a chain target + damage', () => {
+    const { engine, run, b, pTank, spawnEnemy } = boot(311);
+    switchSubWeapon(b, SUB_ARC);
+    pTank.dir = Direction.Up;
+    const fireArc = () => {
+      pTank.fireCooldownMs = 0;
+      pTank.specialAmmo = 10;
+      expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
+    };
+
+    // Range is 7 tiles now: this target was out of reach of the old 5-tile arc, and it takes 2 damage
+    const far = spawnEnemy(pTank.x, pTank.y - 6 * 16, 20);
+    fireArc();
+    expect(far.armor).toBe(18);
+    far.dead = true;
+
+    // Nothing in front: the arc locks the nearest enemy behind instead of wasting the shot
+    const behind = spawnEnemy(pTank.x, pTank.y + 4 * 16, 20);
+    fireArc();
+    expect(behind.armor).toBe(18);
+    behind.dead = true;
+
+    // Chain: the first target takes 2, every chained target 1
+    const front = spawnEnemy(pTank.x, pTank.y - 3 * 16, 20);
+    const next = spawnEnemy(pTank.x + 4 * 16, pTank.y - 3 * 16, 20);
+    fireArc();
+    expect(front.armor).toBe(18);
+    expect(next.armor).toBe(19);
+    front.dead = true;
+    next.dead = true;
+
+    // Superconductor: +1 chained target and +1 damage on every hit; only offered with the Arc Gun mounted
+    expect(getEligibleRelics(b, ['rare']).some((r) => r.id === 'arc_superconductor')).toBe(true);
+    switchSubWeapon(b, SUB_MORTAR);
+    expect(getEligibleRelics(b, ['rare']).some((r) => r.id === 'arc_superconductor')).toBe(false);
+    switchSubWeapon(b, SUB_ARC);
+    b.subLevel = 1;
+    grantRelicToBuild(b, 'arc_superconductor', false, run);
+    const a = spawnEnemy(pTank.x, pTank.y - 3 * 16, 20);
+    const c = spawnEnemy(pTank.x + 4 * 16, pTank.y - 3 * 16, 20);
+    const d = spawnEnemy(pTank.x + 8 * 16, pTank.y - 3 * 16, 20);
+    fireArc(); // Lv1 base = 2 targets, Superconductor = 3
+    expect(a.armor).toBe(17);
+    expect(c.armor).toBe(18);
+    expect(d.armor).toBe(18);
+  });
+
+  it('Lv2 upgrades are no longer dead levels: Rapid refunds ammo, Fire hits for 2', () => {
+    const { engine, run, b, pTank } = boot(312);
+    const fireLife = (weapon: WeaponType) =>
+      engine.hooks.emit('computeFireStats', {
+        engine,
+        tank: pTank,
+        weapon,
+        maxSlots: 24,
+        slotCost: 8,
+        cooldownDelta: 900,
+        bulletLife: 1,
+        bulletSpeed: 4000,
+        bulletAccel: 0,
+        bulletMaxSpeed: 4000,
+        bulletLifetimeMs: 1200,
+        consumeAmmo: true,
+        cancel: false,
+      }).bulletLife;
+
+    // Fire Lv2: the shell itself hits for 2 (the patch stays at 1 damage / tick)
+    switchSubWeapon(b, WeaponType.Fire);
+    b.subLevel = 1;
+    expect(fireLife(WeaponType.Fire)).toBe(1);
+    b.subLevel = 2;
+    expect(fireLife(WeaponType.Fire)).toBe(2);
+    b.subLevel = 3;
+    expect(fireLife(WeaponType.Fire)).toBe(2);
+
+    // Rapid Lv2: every 3rd shot is free (the old Lv3 perk), Lv3 keeps its 3-shell burst
+    switchSubWeapon(b, WeaponType.Rapid);
+    b.subLevel = 2;
+    pTank.specialWeapon = WeaponType.Rapid;
+    pTank.specialAmmo = 10;
+    for (let i = 0; i < 3; i++) {
+      pTank.fireCooldownMs = 0;
+      expect(engine.tryFireWeapon(pTank, WeaponType.Rapid)).toBe(true);
+      step(engine, 1);
+    }
+    expect(pTank.specialAmmo).toBe(8); // 3 shots spent, 1 refunded
+  });
+
+  it('enemy Frost tanks use the same one-hit 50% slow (no stacks, no freeze, and it ignores the Shield of Moon)', () => {
+    const { engine, run, b, pTank, spawnEnemy } = boot(319);
+    const foe = spawnEnemy(pTank.x, pTank.y - 4 * 16, 30);
+    const meta = ensureFoe(run, foe.id);
+    meta.variant = 'frost';
+    meta.stunMs = 1e6; // stun keeps the hull (and its gun) in place
+    const slowPct = () => {
+      const saved = b.chillMs;
+      b.chillMs = 0;
+      const base = computeEffectiveBuildStats(run, b).maxSpeedMult;
+      b.chillMs = saved;
+      return Math.round((base - computeEffectiveBuildStats(run, b).maxSpeedMult) * 100);
+    };
+
+    // A Frost cannon shell landing on the player chills it exactly like the player's Frost gun: 50%, no stun
+    engine.damageTank(pTank, 1, 0, foe.id);
+    expect(b.chillMs).toBe(FROST_SLOW_MS);
+    expect(slowPct()).toBe(FROST_SLOW_PCT[0]);
+
+    // A second hit only refreshes the timer: the slow never stacks
+    engine.damageTank(pTank, 1, 0, foe.id);
+    expect(b.chillMs).toBe(FROST_SLOW_MS);
+    expect(slowPct()).toBe(FROST_SLOW_PCT[0]);
+
+    // Shield of Moon blocks the shell but not the chill (both sides share the rule)
+    grantRelicToBuild(b, 'aux_moon_shield', true, run); // the per-tick build sync owns tank.auxItem
+    b.chillMs = 0;
+    pTank.invulnMs = 0;
+    pTank.auxItem = AuxItem.ShieldOfMoon;
+    pTank.dir = Direction.Down; // the shield faces the frost tank above
+    step(engine, 1);
+    expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(true);
+    const hullBefore = b.hull;
+    engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Down, team: 0, ownerId: foe.id, x: pTank.x + 8, y: foe.y + 40 });
+    for (let i = 0; i < 40 && engine.bullets.some((x) => !x.dead && x.ownerId === foe.id); i++) step(engine, 1);
+    expect(b.hull).toBe(hullBefore); // blocked
+    expect(b.chillMs).toBe(FROST_SLOW_MS); // ...but chilled anyway
+    expect(slowPct()).toBe(FROST_SLOW_PCT[0]);
   });
 
   it('kills during a Shockwave never chain into more tactical drops; pickup relics raise their drop rate', () => {
@@ -368,7 +553,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
   });
 
   it('new relics are complete and drafted; maps & battles stay deterministic with every v2 system on', () => {
-    for (const id of ['extended_drum', 'last_round', 'reload_shock', 'first_round', 'quick_top_off', 'mortar_battery']) {
+    for (const id of ['extended_drum', 'last_round', 'reload_shock', 'first_round', 'quick_top_off', 'mortar_battery', 'arc_superconductor']) {
       expect(RELICS.some((r) => r.id === id), id).toBe(true);
       expect(RL_GLYPH[id], id).toBeTypeOf('number');
     }

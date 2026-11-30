@@ -17,6 +17,7 @@ export {
   type AfterBulletSpawnContext,
   type BulletHitWallContext,
   type BulletKillContext,
+  type BulletBlockedContext,
   type BeforeEnemyAiControlContext,
   type BeforeTankDamageContext,
   type AfterTankDamageContext,

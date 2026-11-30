@@ -7,6 +7,8 @@ import { getChassisDef } from '../content/chassis';
 import { RELICS, getRelicDef, getRelicMaxStacks } from '../content/relics';
 import {
   MAIN_GUNS,
+  SUB_ARC,
+  SUB_MORTAR,
   SUB_WEAPONS,
   getMainGunDef,
   getSubWeaponLevelText,
@@ -17,6 +19,7 @@ import {
   addGold,
   ammoCookieRefillFor,
   canGainRelic,
+  canSwapSubWeapon,
   canUpgradeWeapon,
   getPlayerBuild,
   getRelicStacks,
@@ -109,7 +112,7 @@ const MINE_PREREQ_RELICS: ReadonlySet<string> = new Set(['mine_satchel', 'minefi
 const RICOCHET_PREREQ_RELICS: ReadonlySet<string> = new Set(['rubber_shells', 'ricochet_seeker', 'splinter_ricochet']);
 const FIRE_PREREQ_RELICS: ReadonlySet<string> = new Set(['ember_tracks', 'scorch_marker', 'pyro_detonator']);
 /** Relics that only work with one sub-weapon mounted */
-const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = { mortar_battery: 6 };
+const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = { mortar_battery: SUB_MORTAR, arc_superconductor: SUB_ARC };
 
 function hasMineSource(b: PlayerBuildState): boolean {
   return (
@@ -223,7 +226,8 @@ function pickSwap(
   excludeMain?: ReadonlySet<string>,
   excludeSub?: ReadonlySet<string>
 ): { kind: OfferKind; refId: string } {
-  if (rng.random(2) === 0) {
+  // Bandolier locks the sub-weapon mount: refits are main-gun only
+  if (rng.random(2) === 0 || !canSwapSubWeapon(build)) {
     const all = MAIN_GUNS.filter((g) => g.id !== build.mainGun);
     const fresh = excludeMain && excludeMain.size > 0 ? all.filter((g) => !excludeMain.has(g.id)) : all;
     const guns = fresh.length > 0 ? fresh : all;
@@ -360,8 +364,10 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
       }
       const guns = pickDistinct(MAIN_GUNS.filter((g) => g.id !== build.mainGun).map((g) => g.id), 2, rng);
       for (const g of guns) stock.push({ uid: uid(), kind: 'main_swap', refId: g, price: price(SHOP_PRICES.swap), sold: false });
-      const subs = pickDistinct(SUB_WEAPONS.filter((w) => w !== build.subWeapon), 2, rng);
-      for (const w of subs) stock.push({ uid: uid(), kind: 'sub_swap', refId: String(w), price: price(SHOP_PRICES.swap), sold: false });
+      if (canSwapSubWeapon(build)) {
+        const subs = pickDistinct(SUB_WEAPONS.filter((w) => w !== build.subWeapon), 2, rng);
+        for (const w of subs) stock.push({ uid: uid(), kind: 'sub_swap', refId: String(w), price: price(SHOP_PRICES.swap), sold: false });
+      }
       pushServices();
       return stock;
     }
@@ -424,8 +430,7 @@ export function applyOffer(
       switchMainGun(build, refId as MainGunId);
       return true;
     case 'sub_swap':
-      switchSubWeapon(build, Number(refId) as WeaponType);
-      return true;
+      return switchSubWeapon(build, Number(refId) as WeaponType);
     case 'repair_hull':
       return repairHull(build, SHOP_REPAIR_HULL_AMOUNT) > 0;
     case 'repair_base':

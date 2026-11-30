@@ -110,4 +110,19 @@ GLYPHS = {k: _pad(v) for k, v in {
         "..............RRRRR.",
         "...............RRR..",
     ],
+    # superconductor coil: a lightning bolt caged in a cryo-blue ring
+    'arc_superconductor': [
+        "..AAAAAAAAAAAAA..",
+        ".A.............A.",
+        ".A.....YY......A.",
+        ".A....YY...AA..A.",
+        ".A...YYY..AAAA.A.",
+        ".A...YY..AAAAAA.A",
+        ".A..YYYYYY..AA..A",
+        ".A.....YY..AA...A",
+        ".A....YY..AA....A",
+        ".A...YY..AA.....A",
+        ".A.............A.",
+        "..AAAAAAAAAAAAA..",
+    ],
 }.items()}

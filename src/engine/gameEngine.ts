@@ -2012,6 +2012,9 @@ export class GameEngine {
         const auxFn = this.hooks.has('checkTankAux') ? this.auxChecker : undefined;
         const shieldRect = getShieldRect(tank, auxFn);
         if (shieldRect && rectsOverlap(shieldBulletRect, shieldRect)) {
+          if (this.hooks.has('onBulletBlocked')) {
+            this.hooks.emit('onBulletBlocked', { engine: this, bullet: b, tank });
+          }
           if (b.weapon === WeaponType.Armor && b.life >= 6) {
             tank.auxItem = AuxItem.None;
             tank.invulnMs = Math.max(tank.invulnMs, 1500);

@@ -2,7 +2,7 @@ import { DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } 
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { isIce } from '../../../../engine/tileMap';
-import { SUB_ARC, SUB_FROST, SUB_MORTAR, isVirtualSub } from '../content/weapons';
+import { FROST_SLOW_MS, FROST_SLOW_PCT, SUB_ARC, SUB_FROST, SUB_MORTAR, isVirtualSub } from '../content/weapons';
 import { getPlayerBuild, hasRelic } from '../state';
 import type { DangerTelegraph, FoeMeta, PlayerBuildState, RunState } from '../types';
 import { pushStrike } from './strikes';
@@ -14,16 +14,21 @@ import { pushStrike } from './strikes';
  * Every unblockable enemy attack is telegraphed (DangerTelegraph, drawn as a red warning) before it lands.
  */
 
-export const ARC_RANGE_PX = 5 * TILE_SIZE;
-const ARC_CHAIN_PX = 4 * TILE_SIZE;
+export const ARC_RANGE_PX = 7 * TILE_SIZE;
+const ARC_CHAIN_PX = 5 * TILE_SIZE;
 /** Mortar: auto-locks the nearest enemy within this radius (any direction); the guided shell tracks it */
 export const MORTAR_RANGE_TILES = 9;
 const MORTAR_FLIGHT_MS = 500;
+/** Lv1 blast radius: catches the target's immediate neighbours (touching hulls, 32px apart) */
+export const MORTAR_RADIUS_PX = 26;
+/** Lv2+ blast radius: roughly doubles the reach (a tank 3 tiles away is still caught) */
+export const MORTAR_LV2_RADIUS_PX = 44;
 /** Fallback landing point when nothing is in range */
 const MORTAR_BLIND_TILES = 6;
-const FROST_FREEZE_MS = [1500, 2000, 2000] as const;
-export const CHILL_STACK_SPEED_PCT = 20;
-const CHILL_MS = 3000;
+/** Frost shell slow percent of a sub-weapon level (Lv1 50%, Lv2+ 80%), shared with the enemy Frost tank */
+export function frostSlowPct(level: number): number {
+  return FROST_SLOW_PCT[Math.max(1, Math.min(3, level)) - 1];
+}
 
 /** Enemy variant attack tuning (telegraph ms, damage) */
 export const FOE_MORTAR_WARN_MS = 1100;
@@ -31,8 +36,8 @@ export const FOE_ARC_WARN_MS = 650;
 export const FOE_ARC_RANGE_PX = 4 * TILE_SIZE;
 const FOE_MORTAR_CD_MS = 4200;
 const FOE_ARC_CD_MS = 3200;
-/** Chilled player (enemy frost shell): duration */
-export const PLAYER_CHILL_MS = 2500;
+/** Chilled player (enemy frost shell): duration; the slow itself comes from FROST_SLOW_PCT (core/statPipeline) */
+export const PLAYER_CHILL_MS = FROST_SLOW_MS;
 
 export function foeKey(id: number): string {
   return String(id);
@@ -47,7 +52,7 @@ export function ensureFoe(run: RunState, id: number): FoeMeta {
   return (foes[foeKey(id)] ??= { traits: [] });
 }
 
-/** True while the enemy's AI is stunned (Arc Lv3, Commander death, frost freeze) */
+/** True while the enemy's AI is stunned (Arc Lv3, Commander death, bosses' own effects) */
 export function isFoeStunned(run: RunState, id: number): boolean {
   return (getFoe(run, id)?.stunMs ?? 0) > 0;
 }
@@ -74,8 +79,30 @@ function enemiesOf(engine: GameEngine, team: number): TankEntity[] {
   return engine.tanks.filter((t) => !t.dead && t.spawnAnimMs <= 0 && (team > 0 ? !t.isPlayer : t.isPlayer));
 }
 
-/** Arc chain: from (x, y) hit the nearest target within range, then hop to new targets */
-function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, startX: number, startY: number, dir: Direction | null, range: number, hops: number, dmg: number, stunMs: number): number {
+/** Nearest arc target from (cx, cy) within maxD; `dir` keeps only the forward half-plane. */
+function findArcTarget(pool: readonly TankEntity[], hit: ReadonlySet<number>, cx: number, cy: number, maxD: number, dir: Direction | null): TankEntity | null {
+  let best: TankEntity | null = null;
+  let bestD = maxD;
+  for (const e of pool) {
+    if (hit.has(e.id)) continue;
+    const ex = e.x + 16;
+    const ey = e.y + 16;
+    if (dir !== null && (ex - cx) * DIR_DX[dir] + (ey - cy) * DIR_DY[dir] < -8) continue;
+    const d = Math.hypot(ex - cx, ey - cy);
+    if (d <= bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  return best;
+}
+
+/**
+ * Arc chain: from (x, y) hit the nearest target within range, then hop to new targets.
+ * The first hop prefers the forward half-plane but falls back to any direction, so a shot is never wasted;
+ * the first target takes `firstDmg`, every chained target takes `chainDmg`.
+ */
+function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, startX: number, startY: number, dir: Direction | null, range: number, hops: number, firstDmg: number, chainDmg: number, stunMs: number): number {
   const team = ownerTank.team;
   const pool = enemiesOf(engine, team);
   const hit = new Set<number>();
@@ -83,29 +110,13 @@ function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, star
   let cx = startX;
   let cy = startY;
   for (let i = 0; i < hops; i++) {
-    let best: TankEntity | null = null;
-    let bestD = i === 0 ? range : ARC_CHAIN_PX;
-    for (const e of pool) {
-      if (hit.has(e.id)) continue;
-      const ex = e.x + 16;
-      const ey = e.y + 16;
-      // First hop: only targets in the forward half-plane
-      if (i === 0 && dir !== null) {
-        const fwd = (ex - cx) * DIR_DX[dir] + (ey - cy) * DIR_DY[dir];
-        if (fwd < -8) continue;
-      }
-      const d = Math.hypot(ex - cx, ey - cy);
-      if (d <= bestD) {
-        bestD = d;
-        best = e;
-      }
-    }
+    const best = i === 0 ? (findArcTarget(pool, hit, cx, cy, range, dir) ?? findArcTarget(pool, hit, cx, cy, range, null)) : findArcTarget(pool, hit, cx, cy, ARC_CHAIN_PX, null);
     if (!best) break;
     hit.add(best.id);
     cx = best.x + 16;
     cy = best.y + 16;
     pts.push(cx, cy);
-    if (!(best.isPlayer && best.invulnMs > 0)) engine.damageTank(best, dmg, team, ownerTank.id, true);
+    if (!(best.isPlayer && best.invulnMs > 0)) engine.damageTank(best, i === 0 ? firstDmg : chainDmg, team, ownerTank.id, true);
     if (stunMs > 0 && !best.dead) stunFoe(run, best, stunMs);
   }
   if (pts.length > 2) pushArcFx(run, pts, team);
@@ -114,16 +125,14 @@ function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, star
   return hit.size;
 }
 
-/** Applies Frost chill to an enemy (3 stacks = freeze) */
+/** Applies Frost chill to an enemy: one hit slows immediately (no stacking, no freeze).
+ *  Bosses cap at the Lv1 slow: a permanently re-applied 80% would freeze the whole fight. */
 export function chillFoe(run: RunState, tank: TankEntity, level: number): void {
   if (tank.isPlayer) return;
   const f = ensureFoe(run, tank.id);
-  f.chill = (f.chill ?? 0) + 1;
-  f.chillMs = CHILL_MS;
-  if (f.chill >= 3) {
-    f.chill = 0;
-    stunFoe(run, tank, FROST_FREEZE_MS[Math.max(1, Math.min(3, level)) - 1]);
-  }
+  const boss = run.bosses.some((bm) => bm.tankId === tank.id);
+  f.chill = Math.max(f.chill ?? 0, boss ? FROST_SLOW_PCT[0] : frostSlowPct(level));
+  f.chillMs = FROST_SLOW_MS;
 }
 
 /** Speed multiplier (x100) of a chilled / stunned foe */
@@ -131,7 +140,7 @@ export function foeSpeedPct(run: RunState, id: number): number {
   const f = getFoe(run, id);
   if (!f) return 100;
   if ((f.stunMs ?? 0) > 0) return 0;
-  return Math.max(30, 100 - (f.chill ?? 0) * CHILL_STACK_SPEED_PCT);
+  return Math.max(20, 100 - (f.chill ?? 0));
 }
 
 /** Turns a 4x4 patch (centered on the tile corner nearest the impact, so it lines up with 2x2 hulls) into ice (layer 0, only on plain ground) */
@@ -149,16 +158,20 @@ function freezeGround(engine: GameEngine, cx: number, cy: number): void {
   }
 }
 
-/** Mortar targets: up to `count` nearest enemies within range, any direction (nearest first) */
-function mortarTargets(engine: GameEngine, tank: TankEntity, count: number): TankEntity[] {
+/** Mortar target: the nearest enemy within range, any direction */
+function mortarTarget(engine: GameEngine, tank: TankEntity): TankEntity | null {
   const cx = tank.x + 16;
   const cy = tank.y + 16;
-  return enemiesOf(engine, tank.team)
-    .map((e) => ({ e, d: Math.hypot(e.x + 16 - cx, e.y + 16 - cy) }))
-    .filter((x) => x.d <= MORTAR_RANGE_TILES * TILE_SIZE)
-    .sort((a, b) => a.d - b.d || a.e.id - b.e.id)
-    .slice(0, count)
-    .map((x) => x.e);
+  let best: TankEntity | null = null;
+  let bestD = MORTAR_RANGE_TILES * TILE_SIZE;
+  for (const e of enemiesOf(engine, tank.team)) {
+    const d = Math.hypot(e.x + 16 - cx, e.y + 16 - cy);
+    if (d > bestD) continue;
+    if (d === bestD && best !== null && e.id > best.id) continue; // stable tie-break by id
+    bestD = d;
+    best = e;
+  }
+  return best;
 }
 
 /**
@@ -180,43 +193,42 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
   const bonus = hasRelic(b, 'hot_loaded_rounds') ? 1 : 0;
   if (b.subWeapon === SUB_MORTAR) {
     discardCarrier(engine, carrier);
-    // Lv1: one guided shell on the nearest enemy; Lv2+: a 3-shell cluster on the 3 nearest (repeats if fewer)
-    const shells = level >= 2 ? 3 : 1;
-    const targets = mortarTargets(engine, tank, shells);
+    // One guided shell on the nearest enemy at every level; Lv2 widens the blast instead of splitting it
+    const target = mortarTarget(engine, tank);
+    // Nothing in range: blind-fire 6 tiles ahead so the shot is never wasted silently
+    const x = target ? target.x + 16 : Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, tank.x + 16 + DIR_DX[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
+    const y = target ? target.y + 16 : Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, tank.y + 16 + DIR_DY[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
     const salvo = hasRelic(b, 'mortar_battery') ? 2 : 1;
-    for (let s = 0; s < shells; s++) {
-      const t = targets.length > 0 ? targets[s % targets.length] : null;
-      // Nothing in range: blind-fire 6 tiles ahead so the shot is never wasted silently
-      const x = t ? t.x + 16 : Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, tank.x + 16 + DIR_DX[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
-      const y = t ? t.y + 16 : Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, tank.y + 16 + DIR_DY[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
-      for (let i = 0; i < salvo; i++) {
-        pushStrike(run, {
-          x,
-          y,
-          radiusPx: s === 0 ? 26 : 22,
-          timerMs: MORTAR_FLIGHT_MS + s * 120 + i * 200,
-          team: tank.team,
-          ownerId: tank.id,
-          damage: (s === 0 ? 2 + (level >= 3 ? 1 : 0) : 1) + bonus,
-          kind: 'bombard',
-          fire: level >= 3 && s === 0,
-          trackId: t?.id,
-        });
-      }
+    for (let i = 0; i < salvo; i++) {
+      pushStrike(run, {
+        x,
+        y,
+        radiusPx: level >= 2 ? MORTAR_LV2_RADIUS_PX : MORTAR_RADIUS_PX,
+        timerMs: MORTAR_FLIGHT_MS + i * 200,
+        team: tank.team,
+        ownerId: tank.id,
+        damage: level + 1 + bonus, // 2 / 3 / 4 by level
+        kind: 'bombard',
+        fire: level >= 3,
+        trackId: target?.id,
+      });
     }
     engine.playSfx('S_Explose');
     return true;
   }
   if (b.subWeapon === SUB_ARC) {
     discardCarrier(engine, carrier);
-    const hops = level + 1;
-    arcChain(engine, run, tank, tank.x + 16 + DIR_DX[tank.dir] * 14, tank.y + 16 + DIR_DY[tank.dir] * 14, tank.dir, ARC_RANGE_PX, hops, 1 + bonus, level >= 3 ? 500 : 0);
+    // Superconductor: one extra chain target and +1 damage on every hit
+    const superconductor = hasRelic(b, 'arc_superconductor') ? 1 : 0;
+    const hops = level + 1 + superconductor;
+    arcChain(engine, run, tank, tank.x + 16 + DIR_DX[tank.dir] * 14, tank.y + 16 + DIR_DY[tank.dir] * 14, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
     return true;
   }
   if (b.subWeapon === SUB_FROST) {
     // Frost: keep the carrier as a non-exploding Rapid-like shell; on-hit chill is applied in onFrostHit
     carrier.weapon = WeaponType.Rapid;
-    carrier.life = 1 + bonus;
+    // Lv3 adds a point of shell damage (Lv1/Lv2 stay at 1 so the slow is the payoff)
+    carrier.life = 1 + (level >= 3 ? 1 : 0) + bonus;
     carrier.lifetimeMs = 2200;
     if (level >= 2) {
       carrier.speed = Math.trunc(carrier.speed * 1.3);
@@ -237,7 +249,7 @@ export function frostShellLevel(run: RunState, bulletId: number): number {
   return run.ricochetCounts?.[`frost:${bulletId}`] ?? 0;
 }
 
-/** A shell hit a tank: Frost shells chill it */
+/** A shell hit (or was blocked by) a tank: Frost shells chill it, Shield of Moon included */
 export function onFrostShellHit(run: RunState, bulletId: number, target: TankEntity): void {
   const level = run.ricochetCounts?.[`frost:${bulletId}`];
   if (!level) return;
@@ -327,7 +339,7 @@ export function updateDangers(engine: GameEngine, run: RunState, dt: number): vo
   }
 }
 
-/** Enemy frost shell hit a player: chill (move -30% for 2.5s) */
+/** Enemy frost shell hit a player: the same one-hit 50% slow the player's Frost gun applies (no stacking, no freeze) */
 export function chillPlayer(run: RunState, tank: TankEntity): void {
   if (!tank.isPlayer) return;
   const b = getPlayerBuild(run, tank.playerNum as 1 | 2);

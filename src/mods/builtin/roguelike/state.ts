@@ -23,9 +23,9 @@ export function createPlayerMenuState(): PlayerMenuState {
   return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, eventId: null, outcome: null };
 }
 
-/** Sub-weapon ammo granted by an Ammo Crate (Caisson) pickup or Bandolier at battle start */
+/** Sub-weapon ammo granted by an Ammo Crate (Caisson) pickup or Bandolier at battle start: one full base load */
 export function ammoCookieRefillFor(weapon: SubWeaponId): number {
-  return Math.max(4, Math.round(subAmmoBase(weapon) * 0.4));
+  return subAmmoBase(weapon);
 }
 
 /** Extended Magazine: +50% max sub-weapon ammo per stack */
@@ -257,15 +257,24 @@ export function upgradeWeapon(build: PlayerBuildState, slot: WeaponSlot): boolea
   return true;
 }
 
-/** Swapping keeps the slot's level (you upgrade the mount, not the gun). */
+/** Bandolier (boss): the sub-weapon mount is locked, so no refits are offered or accepted */
+export function canSwapSubWeapon(build: PlayerBuildState): boolean {
+  return !hasRelic(build, 'bandolier');
+}
+
+/** Swapping keeps the slot's level (you upgrade the mount, not the gun). Returns false while the mount is locked. */
 export function switchMainGun(build: PlayerBuildState, gun: MainGunId): void {
   build.mainGun = gun;
   build.magAmmo = undefined; // refilled to the new gun's magazine at the next battle
 }
 
-export function switchSubWeapon(build: PlayerBuildState, weapon: SubWeaponId): void {
+export function switchSubWeapon(build: PlayerBuildState, weapon: SubWeaponId): boolean {
+  if (!canSwapSubWeapon(build)) return false;
   build.subWeapon = weapon;
-  build.specialAmmo = subAmmoBase(weapon);
+  // A refit comes with the new gun's base load: swapping to a different sub never leaves you dry
+  // (and never takes ammo away if you already carry more, up to the new gun's cap).
+  build.specialAmmo = Math.min(maxAmmoFor(weapon, build), Math.max(build.specialAmmo, subAmmoBase(weapon)));
+  return true;
 }
 
 export function repairHull(build: PlayerBuildState, amount: number): number {

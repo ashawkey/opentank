@@ -17,7 +17,7 @@ import { actPoolOf, getBossBehavior } from '../content/bosses';
 import { blockAt, blockBehind, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
-import { getMainGunProfile, getMuzzleSway, subAmmoBase, subCarrierWeapon } from '../content/weapons';
+import { getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subCarrierWeapon } from '../content/weapons';
 import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
   addGold,
@@ -34,7 +34,7 @@ import {
 import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
-import { onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
+import { grantSubAmmoOnKill, onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
 import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
 import { isStrike, resolveStrike, trackStrike } from './strikes';
 
@@ -62,8 +62,42 @@ function findEnemyShield(run: RunState, tankId: number): EnemyShield | undefined
   return run.elites.find((e) => e.tankId === tankId)?.shield ?? run.bosses.find((b) => b.tankId === tankId)?.shield;
 }
 
+/** True while a mine blast is being applied: a ground hazard, so enemy shield layers only stop shots */
+let mineBlastActive = false;
+
+/** Enemy shield layers left on a tank (0 when it has none) */
+export function enemyShieldLayers(run: RunState, tankId: number): number {
+  return findEnemyShield(run, tankId)?.layers ?? 0;
+}
+
+/**
+ * Center damage the engine explosion of a `level` mine deals (createExplosion: power 250 + 25*level).
+ * Lv1/Lv2 = 3, Lv3 = 4.
+ */
+export function mineBlastDamage(level: number): number {
+  const lvl = Math.max(0, Math.min(3, level));
+  return Math.max(1, Math.round(((250 + lvl * 25) * 1000) / 100000 + 0.25));
+}
+
+/** Applies mine blast damage that the engine explosion would skip (boss phase invulnerability / shield layers) */
+export function applyMineBlast(
+  engine: GameEngine,
+  tank: TankEntity,
+  damage: number,
+  team: number,
+  ownerId: number
+): void {
+  mineBlastActive = true;
+  try {
+    engine.damageTank(tank, damage, team, ownerId, true);
+  } finally {
+    mineBlastActive = false;
+  }
+}
+
 /** Enemy shield takes the whole hit (returns true) and every hit resets its regen timer */
 export function absorbEnemyShieldHit(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
+  if (mineBlastActive) return false; // ground blasts bypass the shield bubble
   const sh = findEnemyShield(run, tank.id);
   if (!sh) return false;
   sh.regenMs = 0;
@@ -134,8 +168,16 @@ export function getMineSlowDurationMs(mineLevel: number): number {
   return MINE_SLOW_DURATION_MS[lv] ?? 10000;
 }
 
-/** Converts vanilla permanent mine-slow on players into a timed debuff (L1=10s, L2=15s, L3=20s) */
+/** Converts vanilla permanent mine-slow on players into a timed debuff (L1=10s, L2=15s, L3=20s),
+ *  and lets player mines blast bosses even when the engine explosion would skip them. */
 export function handleRoguelikeMineTrigger(engine: GameEngine, run: RunState, mine: MineEntity, tank: TankEntity): void {
+  if (mine.team > 0 && !tank.isPlayer && run.bosses.some((bm) => bm.tankId === tank.id)) {
+    // A blast is a ground hazard, not a shot: a phase-invulnerable boss takes it, and enemy shield
+    // layers (which only stop shots) do not absorb it. When neither applies the engine blast lands.
+    if (tank.invulnMs > 0 || enemyShieldLayers(run, tank.id) > 0) {
+      applyMineBlast(engine, tank, mineBlastDamage(mine.level), mine.team, mine.ownerId);
+    }
+  }
   if (!tank.isPlayer || !tank.slowed) return;
   const b = buildForPlayerTank(run, tank);
   const dur = getMineSlowDurationMs(mine.level);
@@ -200,11 +242,9 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.mineSlowMs = 0;
     b.mineSlowMaxMs = 0;
 
-    // Every battle starts with at least the weapon's base ammo (+50% per Extended Magazine);
-    // Bandolier adds one Ammo Crate refill (+40% base ammo, min 4) per stack.
-    const extMagMult = 1 + getRelicStacks(b, 'extended_mag') * 0.5;
-    const baseAmmo = Math.round(subAmmoBase(b.subWeapon) * extMagMult);
-    b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), Math.max(b.specialAmmo, baseAmmo));
+    // Sub-weapon ammo is a run resource: it carries over exactly between battles, with no free top-up.
+    // Crates / refits are the way back to ammo; Bandolier is the only relic that still hands out a crate at battle start.
+    b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), b.specialAmmo);
     const bandolierStacks = getRelicStacks(b, 'bandolier');
     if (bandolierStacks > 0) {
       b.specialAmmo = Math.min(
@@ -666,14 +706,10 @@ function map2x2HasWall(engine: GameEngine, tx: number, ty: number): boolean {
 export const NITRO_BURST_MS = 4000;
 /** Trail Dispenser: px driven per free mine (15 tiles) */
 export const TRAIL_DISPENSER_PX = 15 * TILE_SIZE;
-/** Ammo Printer (Boss): ticks per +1 sub-weapon ammo (2s) */
-export const AMMO_PRINTER_TICKS = 100;
 /** Afterburner (Boss): ticks between flames dropped while moving */
 export const AFTERBURNER_TICKS = 8;
 /** Restless Engine (cursed): ms of idling that cost 1 Hull */
 export const RESTLESS_IDLE_MS = 3000;
-/** Shell Recycler: every Nth main-cannon shot restores ammo */
-export const SHELL_RECYCLER_EVERY = 6;
 /** Leech Rounds (Boss): every Nth kill this run repairs 1 Hull */
 export const LEECH_ROUNDS_EVERY = 12;
 /** Momentum Barrier: every Nth combo step recharges 1 Shield */
@@ -704,7 +740,7 @@ function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEnti
     spawnFireBlock(engine, tx, ty, pt.team, pt.id, 0);
   }
 
-  if (hasRelic(b, 'boss_ammo_printer') && playing && engine.tickCount % AMMO_PRINTER_TICKS === 0) {
+  if (hasRelic(b, 'boss_ammo_printer') && playing && engine.tickCount % ammoPrinterTicks(b.subWeapon) === 0) {
     pt.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), pt.specialAmmo + 1);
     b.specialAmmo = pt.specialAmmo;
   }
@@ -806,7 +842,7 @@ export function handleAfterBulletSpawn(
     const shot = b.mainShotCount;
     b.mainShotCount = (shot + 1) & 0xffff;
     const recycler = getRelicStacks(b, 'shell_recycler');
-    if (recycler > 0 && (shot + 1) % SHELL_RECYCLER_EVERY === 0) {
+    if (recycler > 0 && (shot + 1) % shellRecyclerShots(b.subWeapon) === 0) {
       tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + recycler);
       b.specialAmmo = tank.specialAmmo;
     }
@@ -853,6 +889,12 @@ export function handleAfterBulletSpawn(
   }
 
   if (weapon === WeaponType.Explose && handlePlayerVirtualSub(engine, run, tank, b, main)) return;
+
+  // Rapid Lv2 already refunds every 3rd shot (the vanilla Lv3 perk arrives one level early)
+  if (weapon === WeaponType.Rapid && b.subWeapon === WeaponType.Rapid && b.subLevel === 2 && tank.shotCounter % 3 === 0) {
+    tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + 1);
+    b.specialAmmo = tank.specialAmmo;
+  }
 
   if (weapon === WeaponType.Rapid && b.subWeapon === WeaponType.Rapid && b.subLevel >= 3) {
     for (const sp of [-2, 2]) {
@@ -1092,17 +1134,14 @@ export function handleRoguelikeTankKilled(
   applyExpansionKillEffects(engine, run, b, attackerTeam, combos);
 
   const attackerTank = engine.tanks.find((t) => t.id === attackerId && !t.dead);
-  const stats = computeEffectiveBuildStats(run, b, engine, attackerTank);
 
   // Rail Capacitor (Railgun): kills refill the magazine; Autoloader: kills return 1 round
   if (attackerTank && hasRelic(b, 'rail_capacitor') && b.mainGun === 'railgun') refillMagazine(engine, run, b, attackerTank);
   else if (attackerTank && hasRelic(b, 'autoloader')) returnOneRound(engine, run, b, attackerTank);
   onPlayerKill(engine, run, b);
 
-  if (attackerTank && stats.ammoRegenPerKill > 0) {
-    attackerTank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), attackerTank.specialAmmo + stats.ammoRegenPerKill);
-    b.specialAmmo = attackerTank.specialAmmo;
-  }
+  // Ammo Scavenger: kills bank toward one sub-weapon round (per-weapon cost, no per-kill regen)
+  if (attackerTank) grantSubAmmoOnKill(b, attackerTank);
 
   if (eliteMeta && hasRelic(b, 'salvage_plating') && attackerTank) {
     const healed = repairHull(b, getRelicStacks(b, 'salvage_plating'));

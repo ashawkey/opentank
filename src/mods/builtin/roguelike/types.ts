@@ -74,7 +74,6 @@ export interface StatModifiers {
   /** Shell flight time (= range) */
   rangePct?: number;
   goldMultPct?: number;
-  ammoRegenFlat?: number;
   magnetRadiusFlat?: number;
 }
 
@@ -130,7 +129,7 @@ export interface FoeMeta {
   traits: VeteranTraitId[];
   /** Remaining ms of stun (AI frozen) */
   stunMs?: number;
-  /** Frost chill stacks (each -20% speed) and their remaining duration */
+  /** Frost chill: slow percent (50 Lv1 / 80 Lv2+, bosses capped at 50) and its remaining duration */
   chill?: number;
   chillMs?: number;
   /** Generic per-foe ability cooldown (mortar / arc / sniper / medic) */
@@ -162,18 +161,7 @@ export interface DangerTelegraph {
 export type ActLawId = 'electronic_war' | 'artillery_cover' | 'steel_tide' | 'flank_breach' | 'scorched_earth';
 
 /** Repair Depot actions (systems/depotSystem.ts) */
-export type DepotChoiceId =
-  | 'heal'
-  | 'base'
-  | 'main'
-  | 'sub'
-  | 'mastery_drum'
-  | 'mastery_breech'
-  | 'mastery_sub'
-  | 'reinforce'
-  | 'refine'
-  | 'purge'
-  | 'supply';
+export type DepotChoiceId = 'heal' | 'base' | 'main' | 'sub' | 'refill' | 'supply';
 
 /** Main-cannon Lv3 specialization (Depot): 'drum' magazine +50%, 'breech' reload -30% */
 export type MainMasteryId = 'drum' | 'breech';
@@ -218,10 +206,10 @@ export interface PlayerBuildState {
   mainLevel: number; // 1..3
   subWeapon: SubWeaponId;
   subLevel: number; // 1..3 (also drives vanilla powerLvl)
-  /** Depot specializations (optional for older saves) */
+  /** Legacy depot specializations (optional for older saves; no longer granted) */
   mainMastery?: MainMasteryId;
   subMastery?: boolean;
-  /** Depot "Reinforce" uses this run (max 2) */
+  /** Legacy depot "Reinforce" uses (optional for older saves; no longer granted) */
   reinforceCount?: number;
   /** Main-cannon magazine: rounds left, true while the reload runs, ms since the last shot, top-off timer */
   magAmmo?: number;
@@ -235,7 +223,9 @@ export interface PlayerBuildState {
   overheatMs?: number;
   /** Scavenger Gilded Hull: hits bought off with Gold this battle */
   gildedUses?: number;
-  /** Frost chill on the player (enemy Frost tanks): remaining ms */
+  /** Kill credit banked toward the next Ammo Scavenger round (per sub-weapon, see AMMO_SCAVENGER_KILLS) */
+  subKillCredit?: number;
+  /** Frost chill on the player (enemy Frost tanks): remaining ms of the 50% slow */
   chillMs?: number;
   /** Bombard Beacon (auto_turret) timer */
   turretCdMs?: number;

@@ -13,7 +13,7 @@ import { BASE_RELICS } from '../builtin/roguelike/content/relics/base';
 import { EXPANSION_RELICS } from '../builtin/roguelike/content/relics/expansion';
 import { advanceToNextAct } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
-import { SUB_WEAPONS } from '../builtin/roguelike/content/weapons';
+import { AMMO_SCAVENGER_KILLS, SUB_MORTAR, SUB_WEAPONS, ammoPrinterTicks, ammoScavengerKillsPerRound, shellRecyclerShots, subAmmoBase } from '../builtin/roguelike/content/weapons';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { CHASSIS_TANK_SPRITE_COL } from '../builtin/roguelike/render/visualRegistry';
 import {
@@ -582,6 +582,87 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(b.magReloading).toBe(false);
   });
 
+  it('Shell Recycler and Ammo Printer refill slower for crowd-clearing sub-weapons', () => {
+    const { engine, run, b, pTank, fireMain } = bootRoguelike(222);
+    grantRelicToBuild(b, 'shell_recycler');
+    b.mainShotCount = 0;
+    b.subWeapon = SUB_MORTAR;
+    pTank.specialAmmo = 0;
+    b.specialAmmo = 0;
+    const mortarShots = shellRecyclerShots(SUB_MORTAR);
+    expect(mortarShots).toBeGreaterThan(shellRecyclerShots(WeaponType.Rapid));
+    for (let i = 0; i < mortarShots - 1; i++) fireMain();
+    expect(pTank.specialAmmo).toBe(0);
+    fireMain(); // the Nth shot pays out
+    expect(pTank.specialAmmo).toBe(1);
+  });
+
+  it('Ammo Printer prints slower for crowd-clearing sub-weapons', () => {
+    const { engine, run, b, pTank } = bootRoguelike(223);
+    grantRelicToBuild(b, 'boss_ammo_printer', true, run);
+    expect(ammoPrinterTicks(SUB_MORTAR)).toBe(200);
+    expect(ammoPrinterTicks(WeaponType.Rapid)).toBe(100);
+    b.subWeapon = SUB_MORTAR;
+    pTank.specialAmmo = 0;
+    b.specialAmmo = 0;
+    engine.tickCount = 399; // 2s in: a Rapid printer would have paid out, a mortar one has not
+    updateRoguelikeTick(engine, run, FIXED_TICK_MS);
+    expect(pTank.specialAmmo).toBe(0);
+    engine.tickCount = 400;
+    updateRoguelikeTick(engine, run, FIXED_TICK_MS);
+    expect(pTank.specialAmmo).toBe(1);
+
+    b.subWeapon = WeaponType.Rapid;
+    pTank.specialAmmo = 0;
+    b.specialAmmo = 0;
+    engine.tickCount = 500;
+    updateRoguelikeTick(engine, run, FIXED_TICK_MS);
+    expect(pTank.specialAmmo).toBe(1);
+  });
+
+  it('Ammo Scavenger banks kills per sub-weapon: no sub-weapon gets a round per kill', () => {
+    const { b, pTank, spawnEnemy, kill } = bootRoguelike(221);
+    pTank.specialAmmo = 0;
+    b.specialAmmo = 0;
+    kill(spawnEnemy(200, 100));
+    expect(pTank.specialAmmo).toBe(0); // no base regen any more
+
+    // Every sub-weapon costs at least 3 kills per round, even at max stacks (crowd clearers 8+)
+    for (const weapon of SUB_WEAPONS) {
+      for (let stacks = 1; stacks <= 3; stacks++) expect(ammoScavengerKillsPerRound(weapon, stacks), `${weapon}/${stacks}`).toBeGreaterThanOrEqual(3);
+    }
+    for (const w of [SUB_MORTAR, 7, 8] as const) expect(AMMO_SCAVENGER_KILLS[w][2], `aoe ${w}`).toBeGreaterThanOrEqual(6);
+
+    // Rapid: 5 kills per round at 1 stack
+    b.subWeapon = WeaponType.Rapid;
+    pTank.specialWeapon = WeaponType.Rapid;
+    grantRelicToBuild(b, 'ammo_scavenger');
+    for (let i = 0; i < 4; i++) kill(spawnEnemy(200, 100));
+    expect(pTank.specialAmmo).toBe(0);
+    kill(spawnEnemy(200, 100)); // 5th kill
+    expect(pTank.specialAmmo).toBe(1);
+
+    // Mortar clears crowds with one shell, so the same round costs 12 kills
+    b.subWeapon = SUB_MORTAR;
+    pTank.specialWeapon = WeaponType.Explose;
+    b.subKillCredit = 0;
+    for (let i = 0; i < 11; i++) kill(spawnEnemy(200, 100));
+    expect(pTank.specialAmmo).toBe(1);
+    kill(spawnEnemy(200, 100)); // 12th kill
+    expect(pTank.specialAmmo).toBe(2);
+
+    // Stacks lower the cost: 3 stacks bring the mortar down to 8 kills per round
+    grantRelicToBuild(b, 'ammo_scavenger');
+    grantRelicToBuild(b, 'ammo_scavenger');
+    expect(ammoScavengerKillsPerRound(SUB_MORTAR, 3)).toBe(8);
+    b.subKillCredit = 0;
+    for (let i = 0; i < 7; i++) kill(spawnEnemy(200, 100));
+    expect(pTank.specialAmmo).toBe(2);
+    kill(spawnEnemy(200, 100)); // 8th kill
+    expect(pTank.specialAmmo).toBe(3);
+    expect(b.specialAmmo).toBe(3);
+  });
+
   it('kill relics: Tax Collector, Streak Bounty, Gambler\'s Die, Leech Rounds, Minelord, Buddy Beacon', () => {
     const { engine, run, b, pTank, spawnEnemy, kill } = bootRoguelike(205);
     const lastCoin = () => run.coins[run.coins.length - 1];
@@ -636,9 +717,9 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     b.specialAmmo = 0;
     initRoguelikeBattleField(engine, run);
     expect(b.speedBurstMs).toBe(4000);
-    // Bandolier adds one Ammo Crate refill (+40% base, min 4) on top of base ammo, not full ammo
-    expect(ammoCookieRefillFor(WeaponType.Rapid)).toBe(20);
-    expect(b.specialAmmo).toBe(50 + 20);
+    // Bandolier is now the only battle-start top-up: one Ammo Crate refill (= 1 full base load) per stack, no base floor
+    expect(ammoCookieRefillFor(WeaponType.Rapid)).toBe(50);
+    expect(b.specialAmmo).toBe(50);
     expect(b.specialAmmo).toBeLessThan(maxAmmoFor(WeaponType.Rapid, b));
     expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.45);
 
@@ -646,16 +727,26 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     b.subWeapon = WeaponType.Armor;
     b.specialAmmo = 0;
     initRoguelikeBattleField(engine, run);
-    expect(ammoCookieRefillFor(WeaponType.Armor)).toBe(4);
-    expect(b.specialAmmo).toBe(10 + 4);
+    expect(ammoCookieRefillFor(WeaponType.Armor)).toBe(10);
+    expect(b.specialAmmo).toBe(10);
 
     b.subWeapon = WeaponType.Mine;
     b.specialAmmo = 0;
     initRoguelikeBattleField(engine, run);
-    expect(ammoCookieRefillFor(WeaponType.Mine)).toBe(6);
-    expect(b.specialAmmo).toBe(15 + 6);
+    expect(ammoCookieRefillFor(WeaponType.Mine)).toBe(15);
+    expect(b.specialAmmo).toBe(15);
+
+    // Without Bandolier the leftover ammo carries over unchanged (no free refill to base)
+    delete b.relics['bandolier'];
+    b.specialAmmo = 7;
+    initRoguelikeBattleField(engine, run);
+    expect(b.specialAmmo).toBe(7);
+    b.specialAmmo = 0;
+    initRoguelikeBattleField(engine, run);
+    expect(b.specialAmmo).toBe(0);
 
     // Still caps at maxAmmoFor when starting near full
+    grantRelicToBuild(b, 'bandolier');
     b.specialAmmo = maxAmmoFor(WeaponType.Mine, b) - 2;
     initRoguelikeBattleField(engine, run);
     expect(b.specialAmmo).toBe(maxAmmoFor(WeaponType.Mine, b));
@@ -745,6 +836,23 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
         expect(() => handleRoguelikeCookiePickup(engine, run, pTank, cookie), `sub ${w}`).not.toThrow();
         expect(pTank.specialAmmo, `sub ${w}`).toBeGreaterThan(0);
       }
+    }
+  });
+
+  it('Ammo Crate cookies hand out one full base load, capped by the ammo cap', () => {
+    const { engine, run, b, pTank } = bootRoguelike(210);
+    for (const w of SUB_WEAPONS) {
+      switchSubWeapon(b, w);
+      pTank.specialAmmo = 0;
+      b.specialAmmo = 0;
+      handleRoguelikeCookiePickup(engine, run, pTank, CookieType.Caisson);
+      expect(pTank.specialAmmo, `sub ${w}`).toBe(subAmmoBase(w));
+
+      // At the cap the crate clamps instead of overflowing
+      pTank.specialAmmo = maxAmmoFor(w, b) - 2;
+      b.specialAmmo = pTank.specialAmmo;
+      handleRoguelikeCookiePickup(engine, run, pTank, CookieType.Caisson);
+      expect(pTank.specialAmmo, `cap ${w}`).toBe(maxAmmoFor(w, b));
     }
   });
 

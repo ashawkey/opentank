@@ -77,12 +77,15 @@ export const BASE_RELICS: readonly RelicDef[] = [
     id: 'ammo_scavenger',
     rarity: 'common',
     name: { en: 'Ammo Scavenger', zh: '弹药拾荒者' },
-    description: { en: 'Kills restore +1 sub-weapon ammo.', zh: '每次击杀额外回复 1 发副武器弹药。' },
+    description: {
+      en: 'Kills bank ammo: 5-12 kills return 1 sub-weapon round, crowd-clearing subs need more.',
+      zh: '击杀会积累弹药：每 5~12 次击杀回复 1 发副武器弹药（范围型副炮需求更高）。',
+    },
     visualKey: 'relic_scavenger',
     tags: ['ammo'],
-    modifiers: { ammoRegenFlat: 1 },
 
-    maxStacks: 3,  },
+    maxStacks: 3,
+    stackDesc: { en: 'Each stack needs fewer kills.', zh: '每层所需击杀数降低。' },  },
   {
     id: 'scrap_magnet',
     rarity: 'common',
@@ -182,7 +185,7 @@ export const BASE_RELICS: readonly RelicDef[] = [
     id: 'extended_mag',
     rarity: 'common',
     name: { en: 'Extended Magazine', zh: '扩容弹鼓' },
-    description: { en: 'Sub-weapon max ammo and battle-start ammo +50%.', zh: '副武器弹药上限与开局弹药 +50%。' },
+    description: { en: 'Sub-weapon max ammo +50%.', zh: '副武器弹药上限 +50%。' },
     visualKey: 'relic_extended_mag',
     tags: ['ammo'],
     maxStacks: 2,

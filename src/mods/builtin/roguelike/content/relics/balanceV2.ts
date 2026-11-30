@@ -58,4 +58,12 @@ export const BALANCE_V2_RELICS: readonly RelicDef[] = [
     visualKey: 'relic_mortar_battery',
     tags: ['ammo', 'sub:mortar'],
   },
+  {
+    id: 'arc_superconductor',
+    rarity: 'rare',
+    name: { en: 'Superconductor', zh: '超导线圈' },
+    description: { en: 'Arc Gun chains 1 more target and hits +1 damage.', zh: '电弧炮额外连锁 1 个目标，且每次命中伤害 +1。' },
+    visualKey: 'relic_arc_superconductor',
+    tags: ['damage', 'sub:arc'],
+  },
 ];

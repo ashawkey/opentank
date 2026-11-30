@@ -1,9 +1,9 @@
 import { DIR_DX, DIR_DY, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { TOP_OFF_IDLE_MS, reloadMsToCooldown } from '../content/weapons';
+import { TOP_OFF_IDLE_MS, ammoScavengerKillsPerRound, reloadMsToCooldown } from '../content/weapons';
 import { SPIN_UP_MAX_PCT, SPIN_UP_PCT_PER_SHOT, computeEffectiveBuildStats } from '../core/statPipeline';
-import { getPlayerBuild, getRelicStacks, hasRelic } from '../state';
+import { getPlayerBuild, getRelicStacks, hasRelic, maxAmmoFor } from '../state';
 import type { PlayerBuildState, RunState } from '../types';
 import { pushStrike } from './strikes';
 
@@ -73,6 +73,7 @@ export function resetBattlePassives(engine: GameEngine, run: RunState, b: Player
   b.chillMs = 0;
   b.gildedUses = 0;
   b.turretCdMs = BEACON_MS;
+  b.subKillCredit = 0;
 }
 
 /** Fire-stats hook for the player main cannon. Returns the engine cooldownDelta, or null to cancel the shot. */
@@ -180,6 +181,25 @@ export function returnOneRound(engine: GameEngine, run: RunState, b: PlayerBuild
   } else {
     b.magAmmo = Math.min(stats.magSize, (b.magAmmo ?? 0) + 1);
   }
+}
+
+/**
+ * Ammo Scavenger: every kill banks credit for the current sub-weapon; a round comes back once enough
+ * kills are banked (per-weapon cost, see AMMO_SCAVENGER_KILLS). Multikills can bank more than one round.
+ */
+export function grantSubAmmoOnKill(b: PlayerBuildState, tank: TankEntity): void {
+  const stacks = getRelicStacks(b, 'ammo_scavenger');
+  if (stacks <= 0) return;
+  const need = ammoScavengerKillsPerRound(b.subWeapon, stacks);
+  const credit = (b.subKillCredit ?? 0) + 1;
+  if (credit < need) {
+    b.subKillCredit = credit;
+    return;
+  }
+  const rounds = Math.floor(credit / need);
+  b.subKillCredit = credit - rounds * need;
+  tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + rounds);
+  b.specialAmmo = tank.specialAmmo;
 }
 
 /** afterBulletSpawn: apply the per-shot flags to the engine's main shell (volley shells copy them) */

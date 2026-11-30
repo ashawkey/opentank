@@ -233,6 +233,14 @@ export const SUB_MORTAR = 6 as const;
 export const SUB_ARC = 7 as const;
 export const SUB_FROST = 8 as const;
 
+/**
+ * Frost chill, shared by the player's Frost gun and the enemy Frost tank: one hit slows immediately,
+ * it never stacks and never freezes. Lv1 50%, Lv2+ 80%.
+ */
+export const FROST_SLOW_PCT = [50, 80, 80] as const;
+/** Duration of a Frost chill (refreshed by every hit) */
+export const FROST_SLOW_MS = 3000;
+
 /** Every sub-weapon offered by refits (append-only: refit picks index into this list) */
 export const SUB_WEAPONS: readonly SubWeaponId[] = [
   WeaponType.Rapid,
@@ -264,6 +272,74 @@ export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; c
   [SUB_FROST]: { ammoBase: 20, cooldownBase: 260 },
 };
 
+/**
+ * Ammo Scavenger: kills needed per restored sub-weapon round, by relic stack (1..3).
+ * Like the ammo crate (a fixed share of each weapon's own ammo base), the kill cost is per weapon:
+ * subs that clear a crowd with one shell (Mortar / Arc) or chip a target from range (Frost) already get
+ * several kills per round, so they need far more kills to earn one back. The cheapest row is 3 kills per
+ * round at max stacks, so no sub-weapon can turn this relic into a round per kill.
+ */
+export const AMMO_SCAVENGER_KILLS: Readonly<Record<SubWeaponId, readonly [number, number, number]>> = {
+  [WeaponType.Normal]: [5, 4, 3], // never a sub-weapon: the row only satisfies the SubWeaponId union
+  [WeaponType.Rapid]: [5, 4, 3],
+  [WeaponType.Fire]: [5, 4, 3],
+  [WeaponType.Armor]: [5, 4, 3],
+  [WeaponType.Explose]: [8, 6, 5],
+  [WeaponType.Mine]: [7, 5, 4],
+  [SUB_MORTAR]: [12, 10, 8],
+  [SUB_ARC]: [12, 10, 8],
+  [SUB_FROST]: [9, 7, 6],
+};
+
+/** Kills needed for one restored round of this sub-weapon (stacks clamp to 1..3) */
+export function ammoScavengerKillsPerRound(weapon: SubWeaponId, stacks: number): number {
+  const row = AMMO_SCAVENGER_KILLS[weapon] ?? AMMO_SCAVENGER_KILLS[WeaponType.Rapid];
+  return row[Math.max(1, Math.min(3, stacks)) - 1];
+}
+
+/**
+ * Shell Recycler: main-cannon shots needed per restored sub-weapon round. Same idea as the ammo crate and
+ * the Ammo Scavenger table: a sub-weapon that clears crowds with one round needs more main-cannon shots
+ * to earn it back. Stacks add rounds per trigger, they do not shorten the trigger.
+ */
+export const SHELL_RECYCLER_SHOTS: Readonly<Record<SubWeaponId, number>> = {
+  [WeaponType.Normal]: 6, // never a sub-weapon: the row only satisfies the SubWeaponId union
+  [WeaponType.Rapid]: 6,
+  [WeaponType.Fire]: 6,
+  [WeaponType.Armor]: 6,
+  [WeaponType.Explose]: 9,
+  [WeaponType.Mine]: 8,
+  [SUB_MORTAR]: 12,
+  [SUB_ARC]: 12,
+  [SUB_FROST]: 10,
+};
+
+/** Main-cannon shots needed for one Shell Recycler round */
+export function shellRecyclerShots(weapon: SubWeaponId): number {
+  return SHELL_RECYCLER_SHOTS[weapon] ?? SHELL_RECYCLER_SHOTS[WeaponType.Rapid];
+}
+
+/**
+ * Ammo Printer (Boss relic): ticks (50Hz) between restored rounds, per sub-weapon. Crowd-clearing subs
+ * print slower: 2s for single-target guns, up to 4s for Mortar / Arc.
+ */
+export const AMMO_PRINTER_TICKS_BY_SUB: Readonly<Record<SubWeaponId, number>> = {
+  [WeaponType.Normal]: 100, // never a sub-weapon: the row only satisfies the SubWeaponId union
+  [WeaponType.Rapid]: 100,
+  [WeaponType.Fire]: 100,
+  [WeaponType.Armor]: 125,
+  [WeaponType.Explose]: 150,
+  [WeaponType.Mine]: 150,
+  [SUB_MORTAR]: 200,
+  [SUB_ARC]: 200,
+  [SUB_FROST]: 175,
+};
+
+/** Ticks between Ammo Printer rounds */
+export function ammoPrinterTicks(weapon: SubWeaponId): number {
+  return AMMO_PRINTER_TICKS_BY_SUB[weapon] ?? AMMO_PRINTER_TICKS_BY_SUB[WeaponType.Rapid];
+}
+
 /** Sub-weapon level text. Level also maps 1:1 to vanilla powerLvl (Lv1 -> 1 ... Lv3 -> 3). */
 export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText, LocalizedText, LocalizedText]>> = {
   [SUB_MORTAR]: [
@@ -271,27 +347,33 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
       en: 'Locks onto the nearest enemy within 9 tiles in any direction; the guided shell follows it and lands in 0.5s (3x3, 2 damage).',
       zh: '锁定 9 格内任意方向最近的敌军，制导炮弹跟随目标，0.5 秒后落下（3×3，2 伤害）。',
     },
-    { en: 'Cluster: 2 more shells lock onto the next nearest enemies (or the same target).', zh: '集束：额外 2 发炮弹锁定次近的敌军（没有则同一目标）。' },
-    { en: 'Main shell damage +1; impacts leave a 2s patch of fire.', zh: '主弹伤害 +1，落地后残留 2 秒火区。' },
+    { en: 'Wider blast (about 3 tiles across) and 3 damage: still one shell on the nearest enemy, and the splash now catches the tanks around it.', zh: '爆炸范围扩大（约 3 格半径），伤害提升到 3：仍只锁定最近的敌军打一发，冲击波可覆盖周围的目标。' },
+    { en: '4 damage; impacts leave a 2s patch of fire.', zh: '伤害提升到 4，落地后残留 2 秒火区。' },
   ],
   [SUB_ARC]: [
-    { en: 'Instant arc to the nearest enemy within 5 tiles ahead, chains to 2 targets.', zh: '向前方 5 格内最近的敌军瞬发电弧，连锁 2 个目标。' },
+    {
+      en: 'Instant arc to the nearest enemy within 7 tiles (any direction if none ahead); 2 damage, chains to 2 targets at 1 damage each.',
+      zh: '向 7 格内最近的敌军瞬发电弧（前方没有则锁任意方向）；首目标 2 点伤害，连锁 2 个目标各 1 点伤害。',
+    },
     { en: 'Chains to 3 targets.', zh: '连锁 3 个目标。' },
     { en: 'Chains to 4 targets and stuns each for 0.5s.', zh: '连锁 4 个目标，被击中的敌军眩晕 0.5 秒。' },
   ],
   [SUB_FROST]: [
-    { en: 'Frost shell: each hit chills (-20% speed), 3 chills freeze for 1.5s.', zh: '冰霜弹：每次命中叠 1 层寒冷（-20% 移速），3 层冻结 1.5 秒。' },
-    { en: 'Freeze lasts 2s, shell speed +30%.', zh: '冻结 2 秒，弹速 +30%。' },
-    { en: 'Impacts freeze a 4x4 patch of ground into ice.', zh: '命中点生成 4×4 冰面。' },
+    {
+      en: 'Frost shell: one hit slows the target 50% for 3s (no stacking, no freeze; the chill ignores the Shield of Moon).',
+      zh: '冰霜弹：命中即减速 50%，持续 3 秒（不叠加、不冻结；寒冷无视月之护盾）。',
+    },
+    { en: 'Slow rises to 80% (bosses cap at 50%); shell speed +30%.', zh: '减速提升至 80%（首领封顶 50%），弹速 +30%。' },
+    { en: 'Shell damage +1; impacts freeze a 4x4 patch of ground into ice.', zh: '弹丸伤害 +1；命中点生成 4×4 冰面。' },
   ],
   [WeaponType.Rapid]: [
     { en: 'Fast tracer stream.', zh: '高速曳光弹连射。' },
-    { en: 'Staggered double stream.', zh: '交错双列弹幕。' },
+    { en: 'Staggered double stream; every 3rd shot is free.', zh: '交错双列弹幕；每 3 发返还 1 发弹药。' },
     { en: '+2 angled tracers per shot.', zh: '每次额外射出 2 发斜向曳光弹。' },
   ],
   [WeaponType.Fire]: [
     { en: 'Ignites a patch of fire.', zh: '落点点燃一片火焰。' },
-    { en: 'Hotter, longer-lasting fire.', zh: '火焰更猛烈、持续更久。' },
+    { en: 'Hotter: +1 shell damage and a longer-lasting fire.', zh: '更猛烈：炮弹伤害 +1，火焰持续更久。' },
     { en: 'Impacts also explode.', zh: '命中时额外引发爆炸。' },
   ],
   [WeaponType.Armor]: [

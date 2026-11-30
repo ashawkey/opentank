@@ -1,6 +1,6 @@
 import { getChassisDef } from '../chassis';
 import { getRelicDef, getRelicMaxStacks } from '../relics';
-import { getPlayerBuild, removeRelicFromBuild, runPlayerNums, syncBuildCapacities } from '../../state';
+import { canSwapSubWeapon, getPlayerBuild, removeRelicFromBuild, runPlayerNums, syncBuildCapacities } from '../../state';
 import type { EventCtx, EventOutcome, PlayerBuildState, Rarity, RunState } from '../../types';
 
 /** Shared building blocks for the expansion field events (gold / relic / partner gates and trades) */
@@ -56,6 +56,10 @@ export const needStackable: Requires = (b) =>
 export function needHull(n: number): Requires {
   return (b) => (b.hull >= n ? null : { en: `Needs ${n}+ Hull.`, zh: `车体需 ≥ ${n}。` });
 }
+
+/** Bandolier (boss relic) locks the sub-weapon mount */
+export const canSwapSub: Requires = (b) =>
+  canSwapSubWeapon(b) ? null : { en: 'Sub-weapon locked by Bandolier.', zh: '弹药带已锁定副武器。' };
 
 /** Chassis-gated option (ids compared as strings so chassis added later work too) */
 export function onlyChassis(ids: readonly string[], who: EventOutcome): Requires {

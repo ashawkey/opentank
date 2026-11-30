@@ -5,7 +5,7 @@ Guide for AI coding agents and contributors working in `tank-122-web` (a 1:1 Web
 ## Quick Commands
 
 - `npm run dev` — Start Vite dev server
-- `npm test` — Run Vitest unit test suite (currently 19 test files, 196 tests)
+- `npm test` — Run Vitest unit test suite (currently 18 test files, 204 tests)
 - `npm run build` — Type-check (`tsc`) and build production bundle (`vite build`)
 - `npm run preview` — Preview built bundle
 
@@ -93,7 +93,7 @@ web-remake/
    - HTML modals in `src/main.ts` overlay the canvas and coordinate pausing with `engine.paused`.
 
 5. **Mod / Hook System (`src/mods/`)**
-   - `engine.hooks` (`HookRegistry`) provides 34 synchronous, priority-ordered hook points with a zero-allocation `has(name)` fast path when unused.
+   - `engine.hooks` (`HookRegistry`) provides 35 synchronous, priority-ordered hook points with a zero-allocation `has(name)` fast path when unused.
    - Mod-owned persistent state lives in `engine.modData` (`getModData` / `setModData` / `clearModData`), which automatically integrates with `SaveSlotData`, `restartCurrentStage()` snapshots, and `computeSyncHash()`.
    - Web build ships built-in mods only (`src/mods/builtin/`); the desktop (Tauri) build also auto-loads `mods/<folder>/manifest.json` next to the executable via `src/mods/externalMods.ts` + `list_mods` / `tankmod://` in `src-tauri/src/lib.rs`.
    - See `docs/mod-system.md` for the complete Hook reference, external mod format, and usage examples.
