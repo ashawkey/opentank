@@ -14,6 +14,7 @@
  */
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
+import { getLastAct1BossId, rememberAct1BossId } from '../systems/metaProgression';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
   addGold,
@@ -456,8 +457,10 @@ export class CoopFlow {
         fresh.flagHp += WARDEN_BASE_HP_BONUS;
       }
     }
-    fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng);
+    const prevAct1Boss = getLastAct1BossId();
+    fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng, prevAct1Boss ? [prevAct1Boss] : []);
     recordActBoss(fresh);
+    rememberAct1BossId(fresh.sectorMap.nodes.find((n) => n.type === 'boss')?.bossId);
     // Wall-clock id is fine here: it is host-only state that the guest adopts via the snapshot
     fresh.runId = Date.now();
     this.enterMap(fresh);

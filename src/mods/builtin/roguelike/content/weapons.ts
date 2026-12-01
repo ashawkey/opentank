@@ -269,7 +269,7 @@ export function subCarrierWeapon(w: SubWeaponId): WeaponType {
 export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; cooldownBase: number }>> = {
   [SUB_MORTAR]: { ammoBase: 12, cooldownBase: 360 },
   [SUB_ARC]: { ammoBase: 24, cooldownBase: 220 },
-  [SUB_FROST]: { ammoBase: 20, cooldownBase: 260 },
+  [SUB_FROST]: { ammoBase: 50, cooldownBase: 75 },
 };
 
 /**
@@ -288,7 +288,7 @@ export const AMMO_SCAVENGER_KILLS: Readonly<Record<SubWeaponId, readonly [number
   [WeaponType.Mine]: [7, 5, 4],
   [SUB_MORTAR]: [12, 10, 8],
   [SUB_ARC]: [12, 10, 8],
-  [SUB_FROST]: [9, 7, 6],
+  [SUB_FROST]: [5, 4, 3],
 };
 
 /** Kills needed for one restored round of this sub-weapon (stacks clamp to 1..3) */
@@ -311,7 +311,7 @@ export const SHELL_RECYCLER_SHOTS: Readonly<Record<SubWeaponId, number>> = {
   [WeaponType.Mine]: 8,
   [SUB_MORTAR]: 12,
   [SUB_ARC]: 12,
-  [SUB_FROST]: 10,
+  [SUB_FROST]: 6,
 };
 
 /** Main-cannon shots needed for one Shell Recycler round */
@@ -332,7 +332,7 @@ export const AMMO_PRINTER_TICKS_BY_SUB: Readonly<Record<SubWeaponId, number>> = 
   [WeaponType.Mine]: 150,
   [SUB_MORTAR]: 200,
   [SUB_ARC]: 200,
-  [SUB_FROST]: 175,
+  [SUB_FROST]: 100,
 };
 
 /** Ticks between Ammo Printer rounds */
@@ -360,11 +360,11 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
   ],
   [SUB_FROST]: [
     {
-      en: 'Frost shell: one hit slows the target 50% for 3s (no stacking, no freeze; the chill ignores the Shield of Moon).',
-      zh: '冰霜弹：命中即减速 50%，持续 3 秒（不叠加、不冻结；寒冷无视月之护盾）。',
+      en: 'Rapid frost stream: 1 damage every 2 hits; every hit slows 50% for 3s (no freeze; ignores Shield of Moon).',
+      zh: '高频冰霜连射：每命中 2 发造成 1 点伤害；命中即减速 50%，持续 3 秒（不冻结，无视月之护盾）。',
     },
-    { en: 'Slow rises to 80% (bosses cap at 50%); shell speed +30%.', zh: '减速提升至 80%（首领封顶 50%），弹速 +30%。' },
-    { en: 'Shell damage +1; impacts freeze a 4x4 patch of ground into ice.', zh: '弹丸伤害 +1；命中点生成 4×4 冰面。' },
+    { en: 'Staggered double stream, every 3rd shot is free; slow rises to 80% (bosses cap at 50%).', zh: '交错双列连射，每 3 发返还 1 发弹药；减速提升至 80%（首领封顶 50%）。' },
+    { en: '+2 angled frost bolts per shot; impacts freeze a 4x4 patch of ground into ice.', zh: '每次额外射出 2 发斜向冰霜弹；命中点生成 4×4 冰面。' },
   ],
   [WeaponType.Rapid]: [
     { en: 'Fast tracer stream.', zh: '高速曳光弹连射。' },

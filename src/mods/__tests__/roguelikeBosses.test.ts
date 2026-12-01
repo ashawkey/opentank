@@ -126,6 +126,10 @@ describe('Iron Protocol Act Bosses', () => {
     // Endless Act 4 uses the Act 1 pool and skips the two Act 1 bosses already met
     const a1 = getBossPool(1).map((b) => b.spec.id);
     for (let s = 0; s < 10; s++) expect(drawActBoss(4, new DelphiRng(s), a1.slice(0, 2))).toBe(a1[2]);
+    // Cross-run anti-repeat: passing the previous run's Act 1 boss avoids drawing it back-to-back
+    for (const prev of a1) {
+      for (let s = 0; s < 20; s++) expect(drawActBoss(1, new DelphiRng(200 + s), [prev])).not.toBe(prev);
+    }
     // Pool exhausted: repeats are allowed again
     expect(a1).toContain(drawActBoss(7, new DelphiRng(3), a1));
   });

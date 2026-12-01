@@ -134,6 +134,8 @@ export interface FoeMeta {
   /** Frost chill: slow percent (50 Lv1 / 80 Lv2+, bosses capped at 50) and its remaining duration */
   chill?: number;
   chillMs?: number;
+  /** Frost stream hits taken (every 2nd hit deals 1 damage so even 1-HP foes survive the first hit chilled) */
+  frostHits?: number;
   /** Generic per-foe ability cooldown (mortar / arc / sniper / medic) */
   abilityCdMs?: number;
   /** Reactive Armor: the first hit is still to be absorbed */
@@ -590,4 +592,6 @@ export interface RoguelikeMetaProfile {
   totalElitesKilled?: number;
   totalGoldEarned?: number;
   totalBossesKilled?: number;
+  /** Most recent Act 1 boss drawn for a new run (avoided on the next run so Act 1 doesn't repeat back-to-back) */
+  lastAct1BossId?: BossId;
 }

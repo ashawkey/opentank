@@ -631,7 +631,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     for (const weapon of SUB_WEAPONS) {
       for (let stacks = 1; stacks <= 3; stacks++) expect(ammoScavengerKillsPerRound(weapon, stacks), `${weapon}/${stacks}`).toBeGreaterThanOrEqual(3);
     }
-    for (const w of [SUB_MORTAR, 7, 8] as const) expect(AMMO_SCAVENGER_KILLS[w][2], `aoe ${w}`).toBeGreaterThanOrEqual(6);
+    for (const w of [SUB_MORTAR, 7] as const) expect(AMMO_SCAVENGER_KILLS[w][2], `aoe ${w}`).toBeGreaterThanOrEqual(6);
 
     // Rapid: 5 kills per round at 1 stack
     b.subWeapon = WeaponType.Rapid;
@@ -837,6 +837,40 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
         expect(pTank.specialAmmo, `sub ${w}`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it('heavy AP shells shatter a player Shield of Moon and remove the aux_moon_shield relic', () => {
+    const { engine, b, pTank, spawnEnemy } = bootRoguelike(211);
+    grantRelicToBuild(b, 'aux_moon_shield');
+    pTank.auxItem = AuxItem.ShieldOfMoon;
+    pTank.invulnMs = 0;
+    pTank.dir = Direction.Up;
+    expect(b.relics['aux_moon_shield']).toBe(1);
+    expect(b.auxCores).toContain(AuxItem.ShieldOfMoon);
+
+    // Enemy fires a heavy AP shell (life >= 6) straight down into the player's frontal Moon Shield
+    const foe = spawnEnemy(pTank.x, pTank.y - 4 * 16);
+    foe.dir = Direction.Down;
+    engine.spawnBullet({
+      weapon: WeaponType.Armor,
+      dir: Direction.Down,
+      team: 0,
+      ownerId: foe.id,
+      x: pTank.x + 8,
+      y: pTank.y - 12,
+      life: 8,
+      speed: 7500,
+      maxSpeed: 7500,
+      lifetimeMs: 2000,
+    });
+    for (let i = 0; i < 15 && engine.bullets.some((bl) => !bl.dead); i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+
+    expect(b.relics['aux_moon_shield']).toBeUndefined();
+    expect(b.auxCores).not.toContain(AuxItem.ShieldOfMoon);
+    expect(pTank.auxItem).toBe(AuxItem.None);
+    expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(false);
   });
 
   it('Ammo Crate cookies hand out one full base load, capped by the ammo cap', () => {

@@ -3,7 +3,7 @@ import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { isIce } from '../../../../engine/tileMap';
 import { FROST_SLOW_MS, FROST_SLOW_PCT, SUB_ARC, SUB_FROST, SUB_MORTAR, isVirtualSub } from '../content/weapons';
-import { getPlayerBuild, hasRelic } from '../state';
+import { getPlayerBuild, hasRelic, maxAmmoFor } from '../state';
 import type { DangerTelegraph, FoeMeta, PlayerBuildState, RunState } from '../types';
 import { pushStrike } from './strikes';
 
@@ -230,16 +230,41 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
     return true;
   }
   if (b.subWeapon === SUB_FROST) {
-    // Frost: keep the carrier as a non-exploding Rapid-like shell; on-hit chill is applied in onFrostHit
+    // Frost: high-cadence Rapid-like stream; low damage (1 dmg per 2 hits) so every enemy feels the chill
     carrier.weapon = WeaponType.Rapid;
-    // Lv3 adds a point of shell damage (Lv1/Lv2 stay at 1 so the slow is the payoff)
-    carrier.life = 1 + (level >= 3 ? 1 : 0) + bonus;
-    carrier.lifetimeMs = 2200;
+    carrier.life = 1 + bonus;
     if (level >= 2) {
-      carrier.speed = Math.trunc(carrier.speed * 1.3);
-      carrier.maxSpeed = Math.trunc(carrier.maxSpeed * 1.3);
+      // Staggered double stream & every 3rd shot free (matching Rapid Lv2)
+      const off = (tank.shotCounter & 1) * 8 - 4;
+      carrier.x += DIR_DY[tank.dir] * off;
+      carrier.y += DIR_DX[tank.dir] * off;
+      if (tank.shotCounter % 3 === 0) {
+        tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + 1);
+        b.specialAmmo = tank.specialAmmo;
+      }
     }
     tagFrostShell(run, carrier.id, level);
+    if (level >= 3) {
+      // +2 angled frost bolts per shot (matching Rapid Lv3)
+      for (const sp of [-2, 2]) {
+        const extra = engine.spawnBullet({
+          weapon: WeaponType.Rapid,
+          dir: carrier.dir,
+          team: carrier.team,
+          ownerId: carrier.ownerId,
+          x: carrier.x,
+          y: carrier.y,
+          powerLvl: carrier.powerLvl,
+          life: carrier.life,
+          speed: carrier.speed,
+          accel: carrier.accel,
+          maxSpeed: carrier.maxSpeed,
+          lifetimeMs: carrier.lifetimeMs,
+          perpSpread: sp,
+        });
+        tagFrostShell(run, extra.id, level);
+      }
+    }
     return true;
   }
   return false;
@@ -259,6 +284,14 @@ export function onFrostShellHit(run: RunState, bulletId: number, target: TankEnt
   const level = run.ricochetCounts?.[`frost:${bulletId}`];
   if (!level) return;
   chillFoe(run, target, level);
+}
+
+/** Frost stream deals 1 damage every 2nd hit so even 1-HP enemies survive the first hit and feel the slow */
+export function consumeFrostHitDamage(run: RunState, target: TankEntity): boolean {
+  if (target.isPlayer) return true;
+  const f = ensureFoe(run, target.id);
+  f.frostHits = (f.frostHits ?? 0) + 1;
+  return (f.frostHits & 1) === 0;
 }
 
 /** A Frost shell died: Lv3 leaves ice */

@@ -1,7 +1,7 @@
-import { AuxItem, WeaponType } from '../../../data/constants';
+import { AuxItem, WEAPONS, WeaponType } from '../../../data/constants';
 import type { ModApi, ModPlugin } from '../../modHost';
 import { FOE_VARIANTS } from './content/veterans';
-import { VIRTUAL_SUB_SPECS, isVirtualSub } from './content/weapons';
+import { SUB_FROST, VIRTUAL_SUB_SPECS, isVirtualSub } from './content/weapons';
 import { CoopFlow, isHeldPhase } from './core/coopFlow';
 import { findSectorNode, generateSectorMap } from './core/runDirector';
 import { computeEffectiveBuildStats } from './core/statPipeline';
@@ -57,7 +57,7 @@ import {
   onEnemySpawn,
 } from './systems/foeSystem';
 import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, getWardenTaunter, interceptPlayerHullDamage } from './systems/playerPassives';
-import { chillPlayer, foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
+import { chillPlayer, consumeFrostHitDamage, foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -263,6 +263,15 @@ export const ironProtocolMod: ModPlugin = {
         const virt = isVirtualSub(b.subWeapon) && ctx.weapon === WeaponType.Explose ? VIRTUAL_SUB_SPECS[b.subWeapon] : null;
         const base = virt ? virt.cooldownBase * (6 - ctx.tank.speedLvl) : ctx.cooldownDelta;
         ctx.cooldownDelta = Math.max(50, Math.trunc(base * stats.fireCooldownMult));
+        if (ctx.weapon === WeaponType.Explose && b.subWeapon === SUB_FROST) {
+          const rapid = WEAPONS[WeaponType.Rapid];
+          ctx.slotCost = rapid.slotCost;
+          ctx.bulletSpeed = Math.trunc(rapid.initSpeed * stats.bulletSpeedMult);
+          ctx.bulletAccel = rapid.accelPerSec;
+          ctx.bulletMaxSpeed = Math.trunc(rapid.maxSpeed * stats.bulletSpeedMult);
+          ctx.bulletLifetimeMs = 2200;
+          if (b.subLevel >= 3) ctx.maxSlots += 16;
+        }
         if (ctx.weapon === WeaponType.Rapid && b.subWeapon === WeaponType.Rapid && b.subLevel >= 3) ctx.maxSlots += 16;
       }
     });
@@ -298,12 +307,25 @@ export const ironProtocolMod: ModPlugin = {
       handleBulletKill(engine, run, ctx.bullet);
     });
 
-    // 13b. Frost chill ignores the Shield of Moon (the shell itself is still blocked)
+    // 13b. Frost chill ignores the Shield of Moon (the shell itself is still blocked);
+    // heavy AP shells (life >= 6) shatter a player's Shield of Moon and remove its relic.
     api.on('onBulletBlocked', (ctx) => {
       const run = getRunState(engine);
-      if (!run.active || frostShellLevel(run, ctx.bullet.id) <= 0) return;
-      if (ctx.tank.isPlayer) chillPlayer(run, ctx.tank);
-      else onFrostShellHit(run, ctx.bullet.id, ctx.tank);
+      if (!run.active) return;
+      if (frostShellLevel(run, ctx.bullet.id) > 0) {
+        if (ctx.tank.isPlayer) chillPlayer(run, ctx.tank);
+        else onFrostShellHit(run, ctx.bullet.id, ctx.tank);
+      }
+      if (ctx.tank.isPlayer && ctx.bullet.weapon === WeaponType.Armor && ctx.bullet.life >= 6) {
+        const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
+        if (hasRelic(b, 'aux_moon_shield')) removeRelicFromBuild(b, 'aux_moon_shield');
+        b.auxCores = b.auxCores.filter((a) => a !== AuxItem.ShieldOfMoon);
+        engine.spawnFloatingText('MOON SHIELD SHATTERED!', ctx.tank.x - 20, ctx.tank.y - 16, 'Text', {
+          kind: 'localized',
+          en: 'MOON SHIELD SHATTERED!',
+          zh: '月之护盾碎裂!',
+        });
+      }
     });
 
     // 14. Custom Boss AI & Survival Blitz hunters (chase and attack the nearest player)
@@ -423,10 +445,17 @@ export const ironProtocolMod: ModPlugin = {
           ctx.cancel = true;
           return;
         }
+        let hitByFrost = false;
         for (const bl of engine.bullets) {
           if (!bl.dead && bl.ownerId === ctx.attackerId && Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24) {
+            if (frostShellLevel(run, bl.id) > 0) hitByFrost = true;
             onFrostShellHit(run, bl.id, ctx.tank);
           }
+        }
+        if (hitByFrost && !isShockwaveDamageActive && !consumeFrostHitDamage(run, ctx.tank)) {
+          ctx.cancel = true;
+          engine.playSfx('HitTank2');
+          return;
         }
         let dmg = ctx.damage;
         if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {

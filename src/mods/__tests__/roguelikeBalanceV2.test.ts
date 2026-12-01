@@ -306,7 +306,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     e1.dead = true;
     e2.dead = true;
 
-    // Frost: one hit slows immediately (50% at Lv1), it never stacks into a freeze
+    // Frost: rapid low-damage stream — 1st hit chills 50% without damaging (so 1-HP foes feel the slow), 2nd hit deals 1 damage
     switchSubWeapon(b, SUB_FROST);
     b.subLevel = 1;
     const ice = spawnEnemy(pTank.x, pTank.y - 4 * 16, 30);
@@ -320,10 +320,12 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       for (let k = 0; k < 30 && engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead); k++) step(engine, 1);
     };
     fireFrost();
-    expect(ice.armor).toBe(29);
+    expect(ice.armor).toBe(30); // 1st hit: chilled without dealing damage
     expect(getFoe(run, ice.id)?.chill).toBe(50);
     expect(getFoe(run, ice.id)?.stunMs ?? 0).toBe(0);
     expect(pTank.activeSlots).toBe(0);
+    fireFrost();
+    expect(ice.armor).toBe(29); // 2nd hit: deals 1 damage
 
     // Lv2: the single hit slows 80% (a second hit does not stack past that)
     b.subLevel = 2;
@@ -332,7 +334,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(getFoe(run, ice.id)?.chill).toBe(80);
     expect(getFoe(run, ice.id)?.stunMs ?? 0).toBe(0);
 
-    // Lv3: +1 shell damage and the impact freezes a 4x4 patch of ground into ice
+    // Lv3: +2 angled frost bolts per shot and impacts freeze a 4x4 patch of ground into ice
     b.subLevel = 3;
     ice.armor = 30;
     const tx = Math.round((ice.x + 16) / 16);
@@ -349,9 +351,12 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       }
     }
     expect(iceIn()).toBe(0);
-    fireFrost();
-    expect(ice.armor).toBe(28);
-    expect(iceIn()).toBe(16);
+    pTank.fireCooldownMs = 0;
+    pTank.specialAmmo = 10;
+    expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
+    expect(engine.bullets.filter((x) => x.ownerId === pTank.id && !x.dead).length).toBe(3); // center + 2 angled bolts
+    for (let k = 0; k < 30 && engine.bullets.some((x) => x.ownerId === pTank.id && !x.dead); k++) step(engine, 1);
+    expect(iceIn()).toBeGreaterThanOrEqual(16);
 
     // Shield of Moon stops the shell but not the chill (frost ignores the moon shield)
     ice.dead = true;

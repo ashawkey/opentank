@@ -39,6 +39,7 @@ export function loadMetaProfile(): RoguelikeMetaProfile {
         ? (parsed.unlockedChassis as ChassisId[])
         : def.unlockedChassis,
       discoveredRelics: Array.isArray(parsed.discoveredRelics) ? parsed.discoveredRelics : [],
+      lastAct1BossId: typeof parsed.lastAct1BossId === 'string' ? parsed.lastAct1BossId : undefined,
     };
   } catch {
     return createDefaultMetaProfile();
@@ -52,6 +53,17 @@ export function saveMetaProfile(meta: RoguelikeMetaProfile): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function getLastAct1BossId(): string | undefined {
+  return loadMetaProfile().lastAct1BossId;
+}
+
+export function rememberAct1BossId(bossId: string | undefined): void {
+  if (!bossId || typeof localStorage === 'undefined') return;
+  const meta = loadMetaProfile();
+  meta.lastAct1BossId = bossId;
+  saveMetaProfile(meta);
 }
 
 export function isChassisUnlocked(meta: RoguelikeMetaProfile, id: ChassisId): boolean {

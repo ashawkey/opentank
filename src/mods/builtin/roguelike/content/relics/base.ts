@@ -316,7 +316,10 @@ export const BASE_RELICS: readonly RelicDef[] = [
     id: 'aux_moon_shield',
     rarity: 'rare',
     name: { en: 'Shield of Moon Core', zh: '月之护盾核心' },
-    description: { en: 'Block shots and blasts from the front.', zh: '格挡来自正前方的子弹与爆炸。' },
+    description: {
+      en: 'Block shots and blasts from the front; shatters when hit by a heavy AP shell.',
+      zh: '格挡来自正前方的子弹与爆炸；被穿甲弹击中时会碎裂失效。',
+    },
     visualKey: 'relic_aux_moon',
     tags: ['shields'],
     grantsAux: AuxItem.ShieldOfMoon,
