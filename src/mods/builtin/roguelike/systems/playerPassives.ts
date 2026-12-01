@@ -1,7 +1,7 @@
 import { DIR_DX, DIR_DY, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
-import { TOP_OFF_IDLE_MS, ammoScavengerKillsPerRound, reloadMsToCooldown } from '../content/weapons';
+import { TOP_OFF_IDLE_MS, ammoScavengerKillsPerRound, getMainGunProfile, reloadMsToCooldown } from '../content/weapons';
 import { SPIN_UP_MAX_PCT, SPIN_UP_PCT_PER_SHOT, computeEffectiveBuildStats } from '../core/statPipeline';
 import { getPlayerBuild, getRelicStacks, hasRelic, maxAmmoFor } from '../state';
 import type { PlayerBuildState, RunState } from '../types';
@@ -107,8 +107,11 @@ export function computeMainCannonShot(engine: GameEngine, run: RunState, b: Play
       pendingShotFlags.set(tank.id, { noIntercept, guard: 0 });
       return reloadMsToCooldown(stats.magReloadMs);
     }
+    // Single-round cannons (Tungsten / Railgun L1-L2) have intervalMs=0; derive a sensible cadence from reloadMs
+    const gunProfile = getMainGunProfile(b.mainGun, b.mainLevel);
+    const baseIntervalMs = gunProfile.intervalMs > 0 ? stats.fireIntervalMs : Math.max(400, Math.round(stats.magReloadMs * 0.55));
     pendingShotFlags.set(tank.id, { noIntercept, guard: 0 });
-    return reloadMsToCooldown(stats.fireIntervalMs * (1 - (HEAT_SPEEDUP * heat) / HEAT_MAX));
+    return reloadMsToCooldown(baseIntervalMs * (1 - (HEAT_SPEEDUP * heat) / HEAT_MAX));
   }
 
   if (b.magReloading) return null;

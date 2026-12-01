@@ -589,12 +589,12 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.volleys.length).toBe(0);
     expect(engine.bullets.every((x) => x.life >= 2)).toBe(true);
 
-    // Bosses take at most 5 damage per hit
+    // Bosses soft-attenuate hits above 5 (5 + ceil((dmg-5)/2), capped at 8 per hit / 8 per 120ms burst)
     const boss = engine.tanks.find((t) => t.id === run.bosses[0].tankId)!;
     boss.invulnMs = 0;
     const bossHp = boss.armor;
     engine.damageTank(boss, 50, 1, pTank.id);
-    expect(boss.armor).toBe(bossHp - 5);
+    expect(boss.armor).toBe(bossHp - 8);
 
     // The Aegis twin carries a 2-layer shield: each layer eats a whole hit, then one layer regrows after 6s
     const betaMeta = run.bosses.find((bm) => bm.role === 'beta')!;

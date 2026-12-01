@@ -217,7 +217,7 @@ export const EXPANSION_RELICS: readonly RelicDef[] = [
     description: { en: 'While moving, fire interval -20%.', zh: '移动中主炮射击间隔 -20%。' },
     visualKey: 'relic_run_and_gun',
     maxStacks: 2,
-    stackDesc: { en: 'Each stack adds another -15%.', zh: '每层再 -15%。' },
+    stackDesc: { en: 'Each stack adds another -20%.', zh: '每层再 -20%。' },
     tags: ['speed', 'reload'],
   },
   {

@@ -67,7 +67,7 @@ export function drawFieldEvent(
     if (excludeIds?.has(followUp.id)) continue;
     if (seen.includes(followUp.id)) continue;
     counted.push(p);
-    chainWeights.set(followUp.id, Math.min(p.def.capWeight, p.def.baseWeight * 2 ** p.waits));
+    chainWeights.set(followUp.id, Math.min(p.def.capWeight * 2, p.def.baseWeight * 3 * 2 ** p.waits));
   }
 
   const weightOf = (e: FieldEventDef) => chainWeights.get(e.id) ?? e.weight ?? 10;

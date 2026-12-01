@@ -42,7 +42,7 @@ export const ACT_LAWS: readonly ActLawDef[] = [
   {
     id: 'scorched_earth',
     name: { en: 'Scorched Earth', zh: '焦土' },
-    desc: { en: 'Battles start with fires burning, and enemies are immune to fire.', zh: '战斗开局时地图上已有火区燃烧，且敌军免疫火焰。' },
+    desc: { en: 'Battles start with hostile fire patches burning across the field.', zh: '战斗开局时战场上已有敌方火区燃烧（仅灼伤我方）。' },
     color: '#fb923c',
   },
 ];

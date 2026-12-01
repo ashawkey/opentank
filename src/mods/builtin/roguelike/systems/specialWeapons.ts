@@ -198,7 +198,7 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
     // Nothing in range: blind-fire 6 tiles ahead so the shot is never wasted silently
     const x = target ? target.x + 16 : Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, tank.x + 16 + DIR_DX[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
     const y = target ? target.y + 16 : Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, tank.y + 16 + DIR_DY[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
-    const salvo = hasRelic(b, 'mortar_battery') ? 2 : 1;
+    const salvo = 1 + (hasRelic(b, 'mortar_battery') ? 1 : 0) + (hasRelic(b, 'sig_twin_coil') ? 1 : 0);
     for (let i = 0; i < salvo; i++) {
       pushStrike(run, {
         x,
@@ -221,7 +221,12 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
     // Superconductor: one extra chain target and +1 damage on every hit
     const superconductor = hasRelic(b, 'arc_superconductor') ? 1 : 0;
     const hops = level + 1 + superconductor;
-    arcChain(engine, run, tank, tank.x + 16 + DIR_DX[tank.dir] * 14, tank.y + 16 + DIR_DY[tank.dir] * 14, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
+    const sx = tank.x + 16 + DIR_DX[tank.dir] * 14;
+    const sy = tank.y + 16 + DIR_DY[tank.dir] * 14;
+    arcChain(engine, run, tank, sx, sy, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
+    if (hasRelic(b, 'sig_twin_coil')) {
+      arcChain(engine, run, tank, sx + DIR_DY[tank.dir] * 10, sy + DIR_DX[tank.dir] * 10, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
+    }
     return true;
   }
   if (b.subWeapon === SUB_FROST) {

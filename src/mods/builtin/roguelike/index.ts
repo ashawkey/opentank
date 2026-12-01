@@ -82,8 +82,8 @@ export const ironProtocolMod: ModPlugin = {
     version: '2.0.0',
     author: 'Official Built-in',
     description: {
-      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 9 tank chassis, swappable main & sub weapons (Lv1-3), 100 one-line relics, persistent Hull, elite affixes, 6 treasure vault variants, 45 field events & 8 multi-phase Act Bosses drawn per Act.',
-      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、9 款坦克底盘、可换装可升级的主炮与副武器、100 件简明遗物、跨关持续的车体、精英词缀、6 种宝库变体、45 个奇遇事件与每战区随机抽取的 8 名多阶段首领。',
+      en: 'Full Roguelike overhaul: 3-Act 12-floor branching map, 9 tank chassis, swappable main & sub weapons (Lv1-3), 126 one-line relics, persistent Hull, elite affixes, 6 treasure vault variants, 61 field events & 8 multi-phase Act Bosses drawn per Act.',
+      zh: '大型内置 Roguelike 玩法重制：三幕 12 层分支路线图、9 款坦克底盘、可换装可升级的主炮与副武器、126 件简明遗物、跨关持续的车体、精英词缀、6 种宝库变体、61 个奇遇事件与每战区随机抽取的 8 名多阶段首领。',
     },
     source: 'builtin',
   },
@@ -438,15 +438,18 @@ export const ironProtocolMod: ModPlugin = {
         if (isBoss || run.elites.some((em) => em.tankId === ctx.tank.id)) dmg += getRelicStacks(b, 'hunter_protocol');
         dmg += getExpansionBonusDamage(engine, b, ctx.tank, ctx.attackerId);
         if (isBoss && !isShockwaveDamageActive) {
-          dmg = Math.min(BOSS_MAX_DAMAGE_PER_HIT, dmg);
-          // Per-window burst cap (max 6 damage per 6 ticks = 120ms) so multi-shell shotguns can't bypass BOSS_MAX_DAMAGE_PER_HIT
+          // Soft attenuation above BOSS_MAX_DAMAGE_PER_HIT (5) so heavy cannons still feel rewarding without one-shotting
+          if (dmg > BOSS_MAX_DAMAGE_PER_HIT) {
+            dmg = Math.min(8, BOSS_MAX_DAMAGE_PER_HIT + Math.ceil((dmg - BOSS_MAX_DAMAGE_PER_HIT) / 2));
+          }
+          // Per-window burst cap (max 8 damage per 6 ticks = 120ms) so multi-shell shotguns can't one-shot bosses
           const v = (bossMeta.vars ??= {});
           const winTick = v._burstTick ?? -999;
           if (engine.tickCount - winTick >= 6) {
             v._burstTick = engine.tickCount;
             v._burstDmg = 0;
           }
-          const remaining = Math.max(0, 6 - (v._burstDmg ?? 0));
+          const remaining = Math.max(0, 8 - (v._burstDmg ?? 0));
           if (remaining <= 0) {
             ctx.cancel = true;
             return;

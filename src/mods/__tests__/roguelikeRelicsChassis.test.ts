@@ -230,7 +230,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       falcon: { gun: 'railgun', hull: 4, relics: [] },
       tempest: { gun: 'gatling', hull: 5, relics: [] },
       scavenger: { gun: 'scatter', hull: 4, relics: [] },
-      warden: { gun: 'standard', hull: 6, relics: [] },
+      warden: { gun: 'standard', hull: 7, relics: [] },
     };
     for (const id of NEW_CHASSIS) {
       const c = CHASSIS_LIST.find((x) => x.id === id)!;

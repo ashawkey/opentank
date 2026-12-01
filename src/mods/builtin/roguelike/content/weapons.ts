@@ -84,7 +84,7 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     levels: [
       { en: '2 parallel shells, 6-round magazine, long reload.', zh: '同时发射 2 发平行炮弹，6 发弹匣，换弹较慢。' },
       { en: '2 parallel shells, faster reload, range +15%.', zh: '同时发射 2 发平行炮弹，换弹加快，射程 +15%。' },
-      { en: '2 parallel shells, 8-round magazine, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，8 发弹匣，伤害 +1（可贯穿）。' },
+      { en: '2 parallel shells, 7-round magazine, damage +1 (pierces).', zh: '同时发射 2 发平行炮弹，7 发弹匣，伤害 +1（可贯穿）。' },
     ],
   },
   {
@@ -161,13 +161,13 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
   // 8 rounds 400ms apart, then a 1.8s reload
   standard: [
     P({ mag: 8, intervalMs: 400, reloadMs: 1800 }),
-    P({ mag: 10, intervalMs: 360, reloadMs: 1700, muzzle: 'alternate' }),
+    P({ mag: 10, intervalMs: 340, reloadMs: 1450, muzzle: 'alternate' }),
     P({ mag: 12, intervalMs: 320, reloadMs: 1500, bulletLife: 1, muzzle: 'wave' }),
   ],
   twin: [
     P({ mag: 6, intervalMs: 460, reloadMs: 2100, shells: pair(5) }),
     P({ mag: 6, intervalMs: 420, reloadMs: 1800, rangePct: 15, shells: pair(6) }),
-    P({ mag: 8, intervalMs: 400, reloadMs: 1900, bulletLife: 1, rangePct: 15, shells: pair(7) }),
+    P({ mag: 7, intervalMs: 400, reloadMs: 2050, bulletLife: 1, rangePct: 15, shells: pair(7) }),
   ],
   scatter: [
     P({ mag: 5, intervalMs: 500, reloadMs: 2000, rangePct: -55, shells: fan([0, -7, 7]) }),
@@ -180,7 +180,7 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
     P({ mag: 40, intervalMs: 110, reloadMs: 2800, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
   ],
   ricochet: [
-    P({ mag: 6, intervalMs: 420, reloadMs: 1900, bounces: 1 }),
+    P({ mag: 6, intervalMs: 370, reloadMs: 1700, bounces: 1 }),
     P({ mag: 6, intervalMs: 390, reloadMs: 1600, bulletLife: 1, bulletSpeedPct: 25, rangePct: 25, bounces: 1 }),
     P({ mag: 8, intervalMs: 360, reloadMs: 1800, bulletLife: 1, bulletSpeedPct: 30, rangePct: 50, bounces: 2, muzzle: 'alternate' }),
   ],

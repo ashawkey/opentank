@@ -89,8 +89,9 @@ export const MIRROR_ACE: BossBehavior = {
     const hpRatio = tank.armor / Math.max(1, bm.maxHp);
     const late = run.protocol >= 10 ? 0.1 : 0;
     if (hpRatio <= 0.7 + late && bm.phase < 2) {
-      // Phase 2: two low-HP decoys in the same hull join the fight
+      // Phase 2: two low-HP decoys in the same hull join the fight, and a 2-layer shield activates
       bm.phase = 2;
+      bm.shield = { layers: 2, max: 2, regenMs: 0 };
       bossFloat(engine, tank, 'PHASE 2: DECOYS!', '二阶段：镜像分身!');
       for (const [px, py] of MIRROR_DECOY_ANCHORS) {
         const decoy = createEnemyTank(MIRROR_ARCH, (px + 1) * 16, (py + 1) * 16, DIFFICULTIES[engine.difficulty], engine.rng);
