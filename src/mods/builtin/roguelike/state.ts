@@ -289,6 +289,21 @@ export function grantAuxCore(build: PlayerBuildState, aux: AuxItem): void {
   }
 }
 
+const AUX_DISPLAY_PRIORITY: readonly AuxItem[] = [
+  AuxItem.ShieldOfMoon,
+  AuxItem.AmphiTank,
+  AuxItem.AntiSkid,
+  AuxItem.MemoryOfSea,
+];
+
+/** Visual AuxItem to render on the player tank: ShieldOfMoon > AmphiTank > AntiSkid > MemoryOfSea. */
+export function getDisplayAuxCore(build: PlayerBuildState): AuxItem {
+  for (const aux of AUX_DISPLAY_PRIORITY) {
+    if (build.auxCores.includes(aux)) return aux;
+  }
+  return AuxItem.None;
+}
+
 export function getPlayerBuild(run: RunState, playerNum: 1 | 2): PlayerBuildState {
   return run.players[playerNum === 2 ? '2' : '1'];
 }

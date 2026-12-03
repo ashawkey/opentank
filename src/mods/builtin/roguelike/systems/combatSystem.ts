@@ -1,5 +1,4 @@
 import {
-  AuxItem,
   CookieType,
   DIFFICULTIES,
   DIR_DX,
@@ -24,6 +23,7 @@ import {
   ammoCookieRefillFor,
   anyPlayerHasRelic,
   getActivePlayerBuilds,
+  getDisplayAuxCore,
   getPlayerBuild,
   getRelicStacks,
   hasRelic,
@@ -52,9 +52,10 @@ export const PLAYER_MAX_DAMAGE_PER_HIT = 2;
 /** Bosses take at most this much per hit so burst weapons can't skip the fight */
 export const BOSS_MAX_DAMAGE_PER_HIT = 5;
 /** Brief invulnerability after losing Hull / after the Shield breaks */
-export const HULL_HIT_INVULN_MS = 500;
+export const HULL_HIT_INVULN_MS = 750;
 export const SHIELD_BREAK_INVULN_MS = 1000;
-export const SHIELD_ABSORB_INVULN_MS = 300;
+export const SHIELD_ABSORB_INVULN_MS = 750;
+export const PLAYER_HIT_FLASH_MS = 250;
 /** Enemy shields (Aegis elites, some bosses): ms without damage before one layer regrows */
 export const ENEMY_SHIELD_REGEN_MS = { elite: 5000, boss: 8500 } as const;
 
@@ -259,7 +260,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
       tank.armor = Math.max(1, b.hull);
       tank.specialWeapon = subCarrierWeapon(b.subWeapon);
       tank.specialAmmo = b.specialAmmo;
-      tank.auxItem = b.auxCores[0] ?? AuxItem.None;
+      tank.auxItem = getDisplayAuxCore(b);
       tank.speedLvl = 1;
       // Vanilla powerLvl (Rapid spread, Fire/Explose/Mine level) is driven by the sub-weapon level
       tank.powerLvl = b.subLevel;
@@ -372,6 +373,7 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     b.hull = pt.armor;
     b.specialAmmo = pt.specialAmmo;
     pt.powerLvl = b.subLevel;
+    pt.auxItem = getDisplayAuxCore(b);
 
     if (pt.speed === 0) {
       b.stillTimerMs = Math.min(2000, b.stillTimerMs + dt);

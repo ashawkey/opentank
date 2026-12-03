@@ -13,7 +13,7 @@ import { chillPlayer, ensureFoe, getFoe, isFoeStunned, pushDanger, stunFoe, upda
  * Enemy escalation (balance v2): every Act brings new rules instead of only more HP.
  * - Act-tiered AI cadence and cannon cooldown (computeEnemyAiParams / computeFireStats)
  * - Veteran traits on ordinary enemies (Act 2+) and new weapon variants (Mortar / Frost / Arc tanks)
- * - Rule-based elite affixes (Phase, Armored, Reflect, Cloak, Scorch, Nullify, ...)
+ * - Rule-based elite affixes (Phase, Armored, Reflect, Scorch, Nullify, ...)
  * - Act Laws (Artillery Cover, Steel Tide, Flank Breach, Scorched Earth, Electronic Warfare)
  * Every unblockable attack is telegraphed first (red warning).
  */
@@ -33,9 +33,6 @@ const COMMANDER_DEATH_STUN_MS = 2000;
 /** Phase elites: blink to the player's flank */
 const PHASE_CD_MS = 4500;
 const PHASE_WARN_MS = 700;
-/** Cloak elites: invisible beyond this range */
-export const CLOAK_RANGE_PX = 6 * TILE_SIZE;
-const CLOAK_REVEAL_MS = 1000;
 /** Sniper veterans */
 const SNIPER_CD_MS = 5200;
 const SNIPER_WARN_MS = 650;
@@ -116,7 +113,7 @@ export function eliteAffixCount(run: RunState): number {
 export function rollEliteAffixes(engine: GameEngine, run: RunState): EliteAffixId[] {
   const count = eliteAffixCount(run);
   const pool = ELITE_AFFIX_LIST.filter((a) => {
-    const min = a === 'reflect' || a === 'cloak' || a === 'scorch' ? 2 : a === 'nullify' ? 3 : 1;
+    const min = a === 'reflect' || a === 'scorch' ? 2 : a === 'nullify' ? 3 : 1;
     return min <= Math.min(3, run.act);
   });
   const affixes: EliteAffixId[] = [];
@@ -145,10 +142,9 @@ function nearTank(engine: GameEngine, id: number, tank: TankEntity, range: numbe
   return !!o && Math.hypot(o.x - tank.x, o.y - tank.y) <= range;
 }
 
-/** computeFireStats for enemies: Act-tiered cannon cooldown; Heavy shells; Cloak reveal */
-export function adjustEnemyFire(run: RunState, tank: TankEntity, ctx: { weapon: WeaponType; cooldownDelta: number }): void {
+/** computeFireStats for enemies: Act-tiered cannon cooldown */
+export function adjustEnemyFire(run: RunState, _tank: TankEntity, ctx: { weapon: WeaponType; cooldownDelta: number }): void {
   if (ctx.weapon === WeaponType.Normal) ctx.cooldownDelta = Math.max(40, Math.round(ctx.cooldownDelta * actCannonCooldownMult(run.act)));
-  if (eliteHas(run, tank.id, 'cloak')) ensureFoe(run, tank.id).revealMs = CLOAK_REVEAL_MS;
 }
 
 /** afterBulletSpawn for enemies: Heavy shells survive one interception (Steel Tide law: every cannon) */
@@ -375,11 +371,4 @@ export function spawnScout(engine: GameEngine, x: number, y: number): TankEntity
   scout.maxArmor = 1;
   engine.tanks.push(scout);
   return scout;
-}
-
-/** Cloaked elites far from every player are hidden (render only) */
-export function isCloakHidden(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
-  if (!eliteHas(run, tank.id, 'cloak')) return false;
-  if ((getFoe(run, tank.id)?.revealMs ?? 0) > 0) return false;
-  return !engine.tanks.some((t) => t.isPlayer && !t.dead && Math.hypot(t.x - tank.x, t.y - tank.y) <= CLOAK_RANGE_PX);
 }

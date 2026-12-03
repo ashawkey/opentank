@@ -9,6 +9,7 @@ import { renderRoguelikeHud } from './render/hudOverlay';
 import { renderRoguelikePlayfield } from './render/playfieldOverlay';
 import {
   createFreshRunState,
+  getDisplayAuxCore,
   getPlayerBuild,
   anyPlayerHasRelic,
   getActivePlayerBuilds,
@@ -19,6 +20,7 @@ import {
 } from './state';
 import {
   HULL_HIT_INVULN_MS,
+  PLAYER_HIT_FLASH_MS,
   PLAYER_MAX_DAMAGE_PER_HIT,
   BOSS_MAX_DAMAGE_PER_HIT,
   SHIELD_ABSORB_INVULN_MS,
@@ -52,7 +54,6 @@ import {
   decorateEnemyShell,
   enemyAiOverride,
   interceptEnemyHit,
-  isCloakHidden,
   onEnemyHitsPlayer,
   onEnemySpawn,
 } from './systems/foeSystem';
@@ -320,6 +321,7 @@ export const ironProtocolMod: ModPlugin = {
         const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
         if (hasRelic(b, 'aux_moon_shield')) removeRelicFromBuild(b, 'aux_moon_shield');
         b.auxCores = b.auxCores.filter((a) => a !== AuxItem.ShieldOfMoon);
+        ctx.tank.auxItem = getDisplayAuxCore(b);
         engine.spawnFloatingText('MOON SHIELD SHATTERED!', ctx.tank.x - 20, ctx.tank.y - 16, 'Text', {
           kind: 'localized',
           en: 'MOON SHIELD SHATTERED!',
@@ -373,11 +375,14 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
 
       if (ctx.tank.isPlayer) {
+        if (ctx.tank.invulnMs > 0) {
+          ctx.cancel = true;
+          return;
+        }
         const b = getPlayerBuild(run, ctx.tank.playerNum as 1 | 2);
 
         // Remove vanilla hit-downgrade / aux-strip punishment in Roguelike mode
         ctx.skipGroundSideEffects = true;
-        if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
 
         // Fire immunity (updateFires sets fireDmgCooldownMs to 1500 or 750 right before damageTank)
         if (
@@ -389,13 +394,16 @@ export const ironProtocolMod: ModPlugin = {
           return;
         }
 
+        if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
+
         ctx.damage = Math.min(PLAYER_MAX_DAMAGE_PER_HIT, ctx.damage);
         b.shieldRegenTimerMs = 0;
 
-        // Shield absorbs whole hits first
+        // Shield absorbs whole hits first (unified hit-flash + brief invulnerability blink)
         if (b.shield > 0) {
           b.shield -= 1;
           ctx.cancel = true;
+          ctx.tank.hitFlashMs = Math.max(ctx.tank.hitFlashMs, PLAYER_HIT_FLASH_MS);
           engine.playSfx('HitTank2');
           ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, b.shield === 0 ? SHIELD_BREAK_INVULN_MS : SHIELD_ABSORB_INVULN_MS);
           handleShieldAbsorb(engine, run, b, ctx.tank, ctx.attackerId);
@@ -418,6 +426,7 @@ export const ironProtocolMod: ModPlugin = {
         }
 
         run.battlePerfect = false;
+        ctx.tank.hitFlashMs = Math.max(ctx.tank.hitFlashMs, PLAYER_HIT_FLASH_MS);
         ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
         return;
       }
@@ -494,7 +503,7 @@ export const ironProtocolMod: ModPlugin = {
         ctx.tank.armor = 1;
         b.hull = 1;
         ctx.tank.invulnMs = 3000;
-        if (ctx.tank.auxItem === AuxItem.MemoryOfSea) ctx.tank.auxItem = b.auxCores[0] ?? AuxItem.None;
+        if (ctx.tank.auxItem === AuxItem.MemoryOfSea) ctx.tank.auxItem = getDisplayAuxCore(b);
         engine.playSfx('UpRest');
         engine.spawnFloatingText('MEMORY SHATTERED!', ctx.tank.x - 16, ctx.tank.y - 16, 'Text', {
           kind: 'localized',
@@ -639,15 +648,11 @@ export const ironProtocolMod: ModPlugin = {
       ctx.index = ctx.bullet.dir * 2 + ((ctx.bullet.animFrame >> 2) & 1);
     });
 
-    // 22b. Enemy variant sprites (RlTank.png) & cloaked elites (render only)
+    // 22b. Enemy variant sprites (RlTank.png) (render only)
     api.on('resolveTankSprite', (ctx) => {
       if (ctx.tank.isPlayer) return;
       const run = getRunState(engine);
       if (!run.active || run.phase !== 'in_battle') return;
-      if (isCloakHidden(engine, run, ctx.tank)) {
-        ctx.alpha = 0.12;
-        return;
-      }
       const variant = getFoe(run, ctx.tank.id)?.variant;
       if (!variant) return;
       // Heavy hull for tougher archetypes, red hull for drop carriers

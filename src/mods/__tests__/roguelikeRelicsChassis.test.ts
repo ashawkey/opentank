@@ -7,6 +7,7 @@ import { DelphiRng } from '../../engine/rng';
 import { emptyInput } from '../../input/inputManager';
 import { ModHost } from '../modHost';
 import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
+import { ELITE_AFFIX_LIST } from '../builtin/roguelike/content/affixes';
 import { CHASSIS_LIST, getChassisDef } from '../builtin/roguelike/content/chassis';
 import { RELICS, getRelicDef } from '../builtin/roguelike/content/relics';
 import { BASE_RELICS } from '../builtin/roguelike/content/relics/base';
@@ -19,12 +20,14 @@ import { CHASSIS_TANK_SPRITE_COL } from '../builtin/roguelike/render/visualRegis
 import {
   ammoCookieRefillFor,
   createFreshRunState,
+  getDisplayAuxCore,
   getRunState,
   grantRelicToBuild,
   maxAmmoFor,
   switchSubWeapon,
   syncBuildCapacities,
 } from '../builtin/roguelike/state';
+import { pushStrike, resolveStrike } from '../builtin/roguelike/systems/strikes';
 import {
   applyPostBattleRecovery,
   handleBulletHitWall,
@@ -843,6 +846,85 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(b.auxCores).not.toContain(AuxItem.ShieldOfMoon);
     expect(pTank.auxItem).toBe(AuxItem.None);
     expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(false);
+  });
+
+  it('displays Aux core on the tank by priority (ShieldOfMoon > AmphiTank > AntiSkid > MemoryOfSea) and falls back when shattered', () => {
+    const { engine, run, b, pTank, spawnEnemy } = bootRoguelike(212);
+    grantRelicToBuild(b, 'aux_memory_sea');
+    expect(getDisplayAuxCore(b)).toBe(AuxItem.MemoryOfSea);
+    grantRelicToBuild(b, 'aux_antiskid');
+    expect(getDisplayAuxCore(b)).toBe(AuxItem.AntiSkid);
+    grantRelicToBuild(b, 'aux_amphi');
+    expect(getDisplayAuxCore(b)).toBe(AuxItem.AmphiTank);
+    grantRelicToBuild(b, 'aux_moon_shield');
+    expect(getDisplayAuxCore(b)).toBe(AuxItem.ShieldOfMoon);
+
+    // Even if another core is acquired after Shield of Moon, Shield of Moon stays highest priority
+    b.auxCores = [AuxItem.ShieldOfMoon, AuxItem.MemoryOfSea, AuxItem.AntiSkid, AuxItem.AmphiTank];
+    expect(getDisplayAuxCore(b)).toBe(AuxItem.ShieldOfMoon);
+
+    initRoguelikeBattleField(engine, run);
+    expect(pTank.auxItem).toBe(AuxItem.ShieldOfMoon);
+    expect(engine.hasTankAux(pTank, AuxItem.AmphiTank)).toBe(true);
+    expect(engine.hasTankAux(pTank, AuxItem.AntiSkid)).toBe(true);
+    expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(true);
+    expect(engine.hasTankAux(pTank, AuxItem.MemoryOfSea)).toBe(true);
+
+    // Shattering Shield of Moon with a heavy AP shell falls back to AmphiTank (next highest priority)
+    pTank.invulnMs = 0;
+    pTank.dir = Direction.Up;
+    const foe = spawnEnemy(pTank.x, pTank.y - 4 * 16);
+    foe.dir = Direction.Down;
+    engine.spawnBullet({
+      weapon: WeaponType.Armor,
+      dir: Direction.Down,
+      team: 0,
+      ownerId: foe.id,
+      x: pTank.x + 8,
+      y: pTank.y - 12,
+      life: 8,
+      speed: 7500,
+      maxSpeed: 7500,
+      lifetimeMs: 2000,
+    });
+    for (let i = 0; i < 15 && engine.bullets.some((bl) => !bl.dead); i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(pTank.auxItem).toBe(AuxItem.AmphiTank);
+    expect(engine.hasTankAux(pTank, AuxItem.ShieldOfMoon)).toBe(false);
+    expect(engine.hasTankAux(pTank, AuxItem.AmphiTank)).toBe(true);
+  });
+
+  it('grants unified hit-flash and brief invulnerability on enemy mortar strikes (shield & hull) and removes cloak affix', () => {
+    expect((ELITE_AFFIX_LIST as readonly string[]).includes('cloak')).toBe(false);
+
+    const { engine, run, b, pTank } = bootRoguelike(213);
+    // 1. Shield absorb from mortar strike gives hitFlashMs + brief invulnMs and blocks follow-up hits
+    b.maxShield = 2;
+    b.shield = 2;
+    pTank.invulnMs = 0;
+    pTank.hitFlashMs = 0;
+    pushStrike(run, { x: pTank.x + 16, y: pTank.y + 16, radiusPx: 26, timerMs: 1, team: 0, ownerId: 99, damage: 1, kind: 'mortar' });
+    resolveStrike(engine, run, run.blasts.pop()!);
+    expect(b.shield).toBe(1);
+    expect(pTank.hitFlashMs).toBeGreaterThanOrEqual(250);
+    expect(pTank.invulnMs).toBeGreaterThanOrEqual(750);
+
+    // Follow-up direct damage while invulnerable is cancelled centrally by beforeTankDamage
+    engine.damageTank(pTank, 2, 0, 99, true);
+    expect(b.shield).toBe(1);
+
+    // 2. Hull hit from mortar strike also gives hitFlashMs + brief invulnMs
+    b.shield = 0;
+    pTank.invulnMs = 0;
+    pTank.hitFlashMs = 0;
+    const armorBefore = pTank.armor;
+    pushStrike(run, { x: pTank.x + 16, y: pTank.y + 16, radiusPx: 26, timerMs: 1, team: 0, ownerId: 99, damage: 1, kind: 'mortar' });
+    resolveStrike(engine, run, run.blasts.pop()!);
+    expect(pTank.armor).toBe(armorBefore - 1);
+    expect(pTank.hitFlashMs).toBeGreaterThanOrEqual(250);
+    expect(pTank.invulnMs).toBeGreaterThanOrEqual(750);
   });
 
   it('Ammo Crate cookies hand out one full base load, capped by the ammo cap', () => {

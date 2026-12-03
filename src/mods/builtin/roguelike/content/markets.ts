@@ -27,7 +27,7 @@ export const MARKET_VARIANTS: readonly MarketVariantDef[] = [
     name: { en: 'Black Market', zh: '战地黑市' },
     blurb: { en: 'Relics, a weapon refit and repairs.', zh: '出售遗物、武器改装与维修服务。' },
     color: '#e7a3fb',
-    weight: 45,
+    weight: 50,
   },
   {
     id: 'arms_dealer',
@@ -39,9 +39,12 @@ export const MARKET_VARIANTS: readonly MarketVariantDef[] = [
   {
     id: 'smuggler',
     name: { en: 'Smuggler', zh: '走私贩' },
-    blurb: { en: 'Cursed relics at half price, plus standard relics and repairs.', zh: '诅咒遗物半价出售，同时供应常规遗物与维修。' },
+    blurb: {
+      en: 'Standard relics and repairs, plus one half-price cursed relic.',
+      zh: '以常规遗物与维修为主，附带 1 件半价诅咒遗物。',
+    },
     color: '#f87171',
-    weight: 20,
+    weight: 15,
   },
   {
     id: 'intel_post',

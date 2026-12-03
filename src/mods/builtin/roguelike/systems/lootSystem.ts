@@ -375,9 +375,8 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
       return stock;
     }
     case 'smuggler': {
+      for (let i = 0; i < 3 + extraSlots; i++) pushRelic(['common', 'rare']);
       pushRelic(['cursed'], SHOP_PRICES.cursedPct);
-      pushRelic(['cursed'], SHOP_PRICES.cursedPct);
-      for (let i = 0; i < 2 + extraSlots; i++) pushRelic(['common', 'rare']);
       pushServices();
       return stock;
     }

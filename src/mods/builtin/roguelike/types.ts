@@ -114,7 +114,6 @@ export type EliteAffixId =
   | 'splitter'
   | 'aegis'
   | 'reflect'
-  | 'cloak'
   | 'scorch'
   | 'nullify';
 
@@ -143,8 +142,6 @@ export interface FoeMeta {
   hitsTaken?: number;
   /** Armored elites: low-damage hits taken (every 2nd one lands) */
   softHits?: number;
-  /** Cloak elites: ms left visible after firing */
-  revealMs?: number;
 }
 
 /** Telegraphed enemy attack that cannot be blocked (shown with a red warning, see playfieldOverlay) */

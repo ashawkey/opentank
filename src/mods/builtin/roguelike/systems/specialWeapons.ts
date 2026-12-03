@@ -395,7 +395,6 @@ export function updateFoeTimers(run: RunState, dt: number): void {
   if (!run.foes) return;
   for (const f of Object.values(run.foes)) {
     if ((f.stunMs ?? 0) > 0) f.stunMs = Math.max(0, (f.stunMs ?? 0) - dt);
-    if ((f.revealMs ?? 0) > 0) f.revealMs = Math.max(0, (f.revealMs ?? 0) - dt);
     if ((f.chillMs ?? 0) > 0) {
       f.chillMs = Math.max(0, (f.chillMs ?? 0) - dt);
       if (f.chillMs === 0) f.chill = 0;

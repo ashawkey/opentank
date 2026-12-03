@@ -1,4 +1,4 @@
-import { AuxItem, DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
+import { DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
@@ -246,7 +246,7 @@ export function renderRoguelikePlayfield(
     dangerMark(ctx, ls.x + OX + 24, ls.y + OY - 10, urgent, ((tick >> 1) & 1) === 1);
   }
 
-  // 4. Players: shield bubble (native Tank_T style arcs), sniper lock, Moon-shield front plate
+  // 4. Players: shield bubble (native Tank_T style arcs), sniper lock
   for (const pt of engine.tanks) {
     if (!pt.isPlayer || pt.dead || pt.spawnAnimMs > 0) continue;
     const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
@@ -297,14 +297,6 @@ export function renderRoguelikePlayfield(
 
     if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
       brackets(ctx, cx - 20, cy - 20, 41, 41, blink ? '#ffffff' : GOLD.pale);
-    }
-
-    if (b.auxCores.includes(AuxItem.ShieldOfMoon) && pt.auxItem !== AuxItem.ShieldOfMoon) {
-      const fx = cx + DIR_DX[pt.dir] * 18;
-      const fy = cy + DIR_DY[pt.dir] * 18;
-      const horiz = pt.dir === 0 || pt.dir === 2;
-      rect(ctx, horiz ? fx - 12 : fx - 1, horiz ? fy - 1 : fy - 12, horiz ? 24 : 3, horiz ? 3 : 24, '#0b2a4a');
-      rect(ctx, horiz ? fx - 11 : fx, horiz ? fy : fy - 11, horiz ? 22 : 1, horiz ? 1 : 22, '#e0f7ff');
     }
   }
 

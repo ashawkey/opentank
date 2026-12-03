@@ -192,8 +192,8 @@ describe('Black Market variants', () => {
           expect(mains).not.toContain(build.mainGun);
           expect(subs).not.toContain(String(build.subWeapon));
         } else if (v.id === 'smuggler') {
-          expect(relics.filter((r) => r.rarity === 'cursed').length).toBe(2);
-          expect(relics.filter((r) => r.rarity === 'common' || r.rarity === 'rare').length).toBe(2);
+          expect(relics.filter((r) => r.rarity === 'cursed').length).toBe(1);
+          expect(relics.filter((r) => r.rarity === 'common' || r.rarity === 'rare').length).toBe(3);
           expect(stock.length).toBe(6);
           for (const s of stock.filter((s) => s.kind === 'relic' && getRelicDef(s.refId)!.rarity === 'cursed')) {
             expect(s.price).toBe(Math.round((SHOP_PRICES.common * 0.5 * getShopPriceMult(a, build)) / 5) * 5);

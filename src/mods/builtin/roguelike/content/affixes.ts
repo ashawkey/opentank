@@ -14,7 +14,7 @@ export interface AffixSpec {
 
 /**
  * Elite affixes are rules, not stat padding: each one checks a different build (StS "Gremlin Nob" style):
- * Armored punishes rapid low-damage fire, Reflect punishes spraying, Cloak punishes long-range sniping,
+ * Armored punishes rapid low-damage fire, Reflect punishes spraying,
  * Nullify punishes sustain, Haste blinks to your flank.
  */
 export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
@@ -75,14 +75,6 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     desc: { en: 'Every 4th shell that hits it is reflected back.', zh: '每第 4 发命中的炮弹会被反弹回去。' },
     minAct: 2,
   },
-  cloak: {
-    id: 'cloak',
-    name: { en: 'Cloak', zh: '隐形' },
-    shortTag: { en: 'CLOAK', zh: '隐形' },
-    color: '#94a3b8',
-    desc: { en: 'Invisible beyond 6 tiles; revealed for 1s after firing.', zh: '6 格外隐身，开火后显形 1 秒。' },
-    minAct: 2,
-  },
   scorch: {
     id: 'scorch',
     name: { en: 'Scorch', zh: '灼地' },
@@ -111,7 +103,6 @@ export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
   'splitter',
   'aegis',
   'reflect',
-  'cloak',
   'scorch',
   'nullify',
 ];
