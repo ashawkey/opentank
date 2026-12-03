@@ -201,9 +201,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(chrono.magSize).toBe(base.magSize + 4);
 
     // Gatling: long belt, very short interval, long reload
-    switchMainGun(b, 'gatling');
-    b.mainLevel = 3;
-    const gat = computeEffectiveBuildStats(run, createFreshRunState('tempest', 0).players['1'], undefined, undefined, WeaponType.Normal);
+    const gatBuild = createFreshRunState('vanguard', 0).players['1'];
+    switchMainGun(gatBuild, 'gatling');
+    const gat = computeEffectiveBuildStats(run, gatBuild, undefined, undefined, WeaponType.Normal);
     expect(gat.magSize).toBe(20);
     expect(gat.fireIntervalMs).toBeLessThanOrEqual(160);
     expect(gat.magReloadMs).toBeGreaterThanOrEqual(2800);
@@ -247,18 +247,21 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const run = createFreshRunState('vanguard', 0);
     const speedOf = (id: Parameters<typeof createFreshRunState>[0]) =>
       computeEffectiveBuildStats(run, createFreshRunState(id, 0).players['1']).maxSpeedMult;
+    expect(speedOf('vanguard')).toBeCloseTo(1.1);
     expect(speedOf('sapper')).toBeCloseTo(1.35);
     expect(speedOf('bastion')).toBeCloseTo(0.8);
+    expect(speedOf('amphibian')).toBeCloseTo(1.1);
+    expect(speedOf('falcon')).toBeCloseTo(1.2);
 
     const b = run.players['1'];
     grantRelicToBuild(b, 'turbo_tracks');
     grantRelicToBuild(b, 'boss_overdrive_engine');
-    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.75);
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.8);
     b.speedBurstMs = 1000;
     grantRelicToBuild(b, 'adrenaline_injector');
     expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBe(2); // capped
 
-    // Sapper: no active-mine limit (one per 10 tiles driven)
+    // Sapper: no active-mine limit (one per 15 tiles = 240px driven)
     const { engine } = bootRoguelike(2468);
     const r = getRunState(engine);
     const sb = r.players['1'];
@@ -266,11 +269,17 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const pTank = engine.tanks.find((t) => t.isPlayer)!;
     pTank.spawnAnimMs = 0;
     for (const e of engine.tanks) if (!e.isPlayer) e.dead = true;
+    // 10 tiles (160px) is no longer enough
+    pTank.x = 64;
+    pTank.speed = 0;
+    sb.distMovedPx = 160;
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.mines.filter((m) => !m.dead && m.team === pTank.team).length).toBe(0);
     let placed = 0;
     for (let i = 0; i < 6; i++) {
       pTank.x = 64 + i * 48; // distinct tiles
       pTank.speed = 1;
-      sb.distMovedPx = 160;
+      sb.distMovedPx = 240;
       const before = engine.mines.filter((m) => !m.dead && m.team === pTank.team).length;
       engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
       placed += engine.mines.filter((m) => !m.dead && m.team === pTank.team).length - before;

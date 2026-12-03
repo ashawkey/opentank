@@ -20,7 +20,6 @@ export function mainReloadLabel(run: RunState, b: PlayerBuildState, lang: Lang):
   const m = getMainMagStats(run, b);
   const sec = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
   const range = `${zh ? '射程' : 'RANGE'} ${Math.round(getMainRangeTiles(run, b))}`;
-  if (b.chassisId === 'tempest') return `${zh ? '射击间隔' : 'INTERVAL'} ${sec(m.fireIntervalMs)} · ${zh ? '过热锁定' : 'OVERHEAT'} ${sec(m.magReloadMs)} · ${range}`;
   const mag = m.magSize > 1 ? `${zh ? '弹匣' : 'MAG'} ${m.magSize} · ${zh ? '间隔' : 'INT'} ${sec(m.fireIntervalMs)} · ` : '';
   return `${mag}${zh ? '换弹' : 'RELOAD'} ${sec(m.magReloadMs)} · ${range}`;
 }

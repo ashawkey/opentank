@@ -9,7 +9,7 @@ import { VETERAN_TRAITS } from '../content/veterans';
 import { WeaponType } from '../../../../data/constants';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
-import { HEAT_MAX, WARDEN_TAUNT_PX } from '../systems/playerPassives';
+import { WARDEN_TAUNT_PX } from '../systems/playerPassives';
 import { ARC_FX_MS, PLAYER_CHILL_MS } from '../systems/specialWeapons';
 import type { RunState } from '../types';
 import {
@@ -254,15 +254,10 @@ export function renderRoguelikePlayfield(
     const cy = pt.y + 16 + OY;
 
     // Magazine under the hull: one pip per round; a yellow bar while the magazine reloads.
-    // Tempest shows barrel heat instead.
     const cd = pt.fireCooldownMs;
     const peak = reloadPeak.get(pt) ?? 0;
     const gy = cy + 18 > 478 ? cy - 20 : cy + 18;
-    if (b.chassisId === 'tempest') {
-      const heat = (b.heat ?? 0) / HEAT_MAX;
-      const locked = (b.overheatMs ?? 0) > 0;
-      gauge(ctx, cx - 12, gy, 24, 2, locked ? 1 : heat, locked ? (blink ? '#ffffff' : '#ef4444') : heat > 0.7 ? '#f97316' : '#facc15', { frame: false, back: 'rgba(0,0,0,0.6)' });
-    } else if (b.magReloading && cd > 0) {
+    if (b.magReloading && cd > 0) {
       if (cd > peak) reloadPeak.set(pt, cd);
       const full = Math.max(cd, peak);
       gauge(ctx, cx - 12, gy, 24, 2, 1 - cd / full, '#fde047', { frame: false, back: 'rgba(0,0,0,0.6)' });
@@ -275,14 +270,9 @@ export function renderRoguelikePlayfield(
         const w = size * step - (step > 1 ? 1 : 0);
         const x0 = Math.round(cx - w / 2);
         rect(ctx, x0 - 1, gy - 1, w + 2, 4, 'rgba(0,0,0,0.6)');
-        // Vanguard spin-up tints the loaded rounds orange
-        const hot = b.chassisId === 'vanguard' && (b.spinUpShots ?? 0) > 0;
-        for (let i = 0; i < size; i++) rect(ctx, x0 + i * step, gy, 1, 2, i < ammo ? (hot ? '#fb923c' : '#fde047') : '#3f3f46');
+        for (let i = 0; i < size; i++) rect(ctx, x0 + i * step, gy, 1, 2, i < ammo ? '#fde047' : '#3f3f46');
       }
     }
-    // Bastion buffered damage counter
-    const buffered = (b.pendingDamage ?? []).reduce((n, p) => n + Math.max(0, p.amount), 0);
-    if (buffered > 0) label(ctx, `-${buffered}`, cx + 14, cy - 24, blink ? '#ffffff' : '#f87171', { size: 9, weight: 900 });
     // Warden taunt radius
     if (b.chassisId === 'warden') ring(ctx, cx, cy, WARDEN_TAUNT_PX, 'rgba(96,165,250,0.3)', { dash: 2, gap: 6, phase: tick >> 2 });
 

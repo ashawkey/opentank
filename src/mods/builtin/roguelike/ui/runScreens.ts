@@ -22,7 +22,7 @@ import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
 import { getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, runPlayerNums, totalGold } from '../state';
 import { DEPOT_BASE_REPAIR, DEPOT_SUPPLY_GOLD, describeDepotChoice, getDepotChoices } from '../systems/depotSystem';
-import { getEventChoiceBlock } from '../systems/lootSystem';
+import { canRerollShopStock, getEventChoiceBlock } from '../systems/lootSystem';
 import { formatUnlockLabel, isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
 import type { ChassisId, DepotChoiceId, RelicDef, RunState } from '../types';
 import {
@@ -312,7 +312,7 @@ export class RunScreens {
             </div>
             <div class="rl-orange-bar"></div>
             <div class="rl-card-desc">${resolveLocalizedText(sel.description, lang)}</div>
-            <div class="rl-card-desc" style="margin-top:3px;"><b>★ ${resolveLocalizedText(sel.passiveName, lang)}</b>：${resolveLocalizedText(sel.passiveDesc, lang)}</div>
+            ${sel.passiveName && sel.passiveDesc ? `<div class="rl-card-desc" style="margin-top:3px;"><b>★ ${resolveLocalizedText(sel.passiveName, lang)}</b>：${resolveLocalizedText(sel.passiveDesc, lang)}</div>` : ''}
             <div class="rl-orange-bar"></div>
             <div class="rl-dossier-sec-title"><span>${zh ? '初始装备' : 'LOADOUT'}</span></div>
             <div style="display:flex;flex-direction:column;gap:3px;">
@@ -729,8 +729,9 @@ export class RunScreens {
         <div class="rl-scroll"><div class="rl-grid-3" id="rl-shop-grid"></div><div class="rl-orange-bar"></div><div class="rl-grid-2" id="rl-shop-services"></div></div>
         ${m.done ? this.waitBanner(run) || `<div class="rl-wait-banner done">${zh ? `P${pn} 已离开黑市` : `P${pn} left the market`}</div>` : this.waitBanner(run)}
       </div>`;
+    const canReroll = b.gold >= m.shopRerollCost && canRerollShopStock(m.shop);
     const right = interactive
-      ? `<button class="rl-btn" id="rl-shop-reroll" ${b.gold < m.shopRerollCost ? 'disabled' : ''}>${zh ? '刷新' : 'REROLL'} ${coin()}${m.shopRerollCost}</button>
+      ? `<button class="rl-btn" id="rl-shop-reroll" ${canReroll ? '' : 'disabled'}>${zh ? '刷新' : 'REROLL'} ${coin()}${m.shopRerollCost}</button>
          <button class="rl-btn rl-btn-gold" id="rl-shop-leave">${zh ? '完成' : 'DONE'} ▶</button>`
       : '';
     root.innerHTML = this.screen(
@@ -746,14 +747,11 @@ export class RunScreens {
     const services = root.querySelector('#rl-shop-services') as HTMLElement;
     for (const item of m.shop ?? []) {
       const isService = item.kind === 'repair_hull' || item.kind === 'repair_base' || item.kind === 'reroll_law';
-      const selling = item.kind === 'sell_relic';
-      const canAfford = !item.sold && (selling || b.gold >= item.price);
+      const canAfford = !item.sold && b.gold >= item.price;
       const card = document.createElement('div');
       const priceTag = item.sold
-        ? `<div class="rl-card-meta rl-sold">${zh ? (selling ? '已卖出' : '已售出') : 'SOLD'}</div>`
-        : selling
-          ? `<div class="rl-card-meta"><span class="rl-price" style="color:#a3e635">+${coin()}${bmp(`${item.price} G`, 'Text')}</span></div>`
-          : `<div class="rl-card-meta"><span class="rl-price">${coin()}${bmp(String(item.price), 'Text', canAfford ? '' : 'rl-cant')}</span></div>`;
+        ? `<div class="rl-card-meta rl-sold">${zh ? '已售出' : 'SOLD'}</div>`
+        : `<div class="rl-card-meta"><span class="rl-price">${coin()}${bmp(String(item.price), 'Text', canAfford ? '' : 'rl-cant')}</span></div>`;
       const { html, tone } = offerCardHtml(b, item.kind, item.refId, this.lang, priceTag);
       card.className = `rl-card t-${tone}${isService ? ' rl-service' : ''}${item.sold || !canAfford || !interactive ? ' disabled' : ''}`;
       card.dataset.uid = item.uid;

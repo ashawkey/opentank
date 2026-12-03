@@ -70,7 +70,7 @@ describe('Iron Protocol co-op flow', () => {
     expect(getRunState(engine).phase).toBe('sector_map');
   });
 
-  it('solo: Smuggler buy-back pays gold without a gold check; depot refuses unavailable choices', () => {
+  it('solo: Smuggler requires gold and blocks duplicate purchases; depot refuses unavailable choices', () => {
     const engine = setupEngine(13);
     engine.startNewGame(false);
     const flow = flowFor(engine);
@@ -78,7 +78,6 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'start_run', protocol: 0 });
     let run = getRunState(engine);
     const b = run.players['1'];
-    grantRelicToBuild(b, 'spare_parts', true, run);
     b.gold = 0;
     const shopNode = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
     shopNode.type = 'shop';
@@ -86,14 +85,17 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'vote_node', nodeId: shopNode.id });
     run = getRunState(engine);
     expect(run.phase).toBe('shop');
-    const sell = getMenu(run, 1).shop!.find((i) => i.kind === 'sell_relic' && i.refId === 'spare_parts')!;
-    expect(sell).toBeDefined();
-    flow.dispatch({ t: 'shop_buy', uid: sell.uid });
+    const offer = getMenu(run, 1).shop!.find((i) => i.kind === 'relic')!;
+    expect(offer).toBeDefined();
+    flow.dispatch({ t: 'shop_buy', uid: offer.uid }); // not enough gold
+    expect(getRunState(engine).players['1'].relics[offer.refId]).toBeUndefined();
+    run.players['1'].gold = offer.price + 20;
+    flow.dispatch({ t: 'shop_buy', uid: offer.uid });
     run = getRunState(engine);
-    expect(run.players['1'].gold).toBe(sell.price);
-    expect(run.players['1'].relics['spare_parts']).toBeUndefined();
-    flow.dispatch({ t: 'shop_buy', uid: sell.uid }); // already sold
-    expect(getRunState(engine).players['1'].gold).toBe(sell.price);
+    expect(run.players['1'].gold).toBe(20);
+    expect(run.players['1'].relics[offer.refId]).toBe(1);
+    flow.dispatch({ t: 'shop_buy', uid: offer.uid }); // already sold
+    expect(getRunState(engine).players['1'].gold).toBe(20);
     flow.dispatch({ t: 'shop_leave' });
 
     run = getRunState(engine);

@@ -33,7 +33,6 @@ export const CHASSIS_TANK_SPRITE_COL: Readonly<Record<ChassisId, number>> = {
   sapper: 27,    // Bright-green high-tech sapper hull
   amphibian: 3,  // Upgraded P2 cyan/teal amphibious hull
   falcon: 23,    // Sleek silver long-barrel hull
-  tempest: 17,   // Green/gold multi-turret hull
   scavenger: 7,  // Rusty brown salvage hull
   warden: 13,    // Grey double-tracked fortress hull
 };

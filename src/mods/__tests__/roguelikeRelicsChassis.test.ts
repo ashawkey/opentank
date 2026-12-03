@@ -40,6 +40,7 @@ import {
   getShopPriceMult,
   handleRoguelikeCookiePickup,
   relicWeight,
+  spawnScrapCoin,
 } from '../builtin/roguelike/systems/lootSystem';
 import {
   applyRunToMeta,
@@ -50,7 +51,7 @@ import {
 import { resetBattlePassives } from '../builtin/roguelike/systems/playerPassives';
 import { STORAGE_ROGUELIKE_META, type ChassisId, type RunState } from '../builtin/roguelike/types';
 
-const NEW_CHASSIS: readonly ChassisId[] = ['falcon', 'tempest', 'scavenger', 'warden'];
+const NEW_CHASSIS: readonly ChassisId[] = ['falcon', 'scavenger', 'warden'];
 
 function bootRoguelike(seed: number) {
   const engine = new GameEngine([], {}, seed);
@@ -220,15 +221,14 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
 
   // ------------------------------------------------------------------ chassis
 
-  it('builds the 4 new chassis with unique starting guns, sprites and unlock text', () => {
-    expect(CHASSIS_LIST.length).toBe(9);
+  it('builds the expansion chassis with unique starting guns, sprites and unlock text', () => {
+    expect(CHASSIS_LIST.length).toBe(8);
     const startGuns = CHASSIS_LIST.map((c) => c.startingMain);
     const cols = Object.values(CHASSIS_TANK_SPRITE_COL);
     expect(new Set(cols).size).toBe(cols.length);
     for (const c of CHASSIS_LIST) expect(CHASSIS_TANK_SPRITE_COL[c.id], c.id).toBeTypeOf('number');
     const expected: Record<string, { gun: string; hull: number; relics: string[] }> = {
       falcon: { gun: 'railgun', hull: 4, relics: [] },
-      tempest: { gun: 'gatling', hull: 5, relics: [] },
       scavenger: { gun: 'scatter', hull: 4, relics: [] },
       warden: { gun: 'standard', hull: 7, relics: [] },
     };
@@ -277,57 +277,33 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(getEligibleRelics(b, ['common', 'rare']).some((r) => r.id === 'spotter_scope')).toBe(false);
   });
 
-  it('Tempest: no magazine; heat speeds up fire, full heat locks the cannon, heat drains when idle', () => {
-    const { engine, run, b, pTank, fireMain } = bootRoguelike(102);
-    b.chassisId = 'tempest';
-    b.mainGun = 'gatling';
-    fireMain();
-    expect(b.heat ?? 0).toBeGreaterThan(0);
-    const firstGap = pTank.fireCooldownMs;
-    for (let i = 0; i < 8; i++) fireMain();
-    // Hotter barrels cycle faster
-    expect(pTank.fireCooldownMs).toBeLessThan(firstGap);
-    for (let i = 0; i < 60 && (b.overheatMs ?? 0) <= 0; i++) fireMain();
-    expect(b.overheatMs ?? 0).toBeGreaterThan(0);
-    pTank.fireCooldownMs = 0;
-    const n = engine.bullets.length;
-    engine.tryFireWeapon(pTank, WeaponType.Normal);
-    expect(engine.bullets.length).toBe(n); // locked
-    for (let i = 0; i < 200; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    expect(b.overheatMs).toBe(0);
-    expect(b.heat).toBe(0);
-    void run;
-  });
-
-  it('Scavenger: Gilded Hull buys off 2 hits per battle (40G, then 80G), and one extra Black Market relic slot', () => {
+  it('Scavenger: auto-picks coins from any distance on the field and adds 2 extra Black Market items', () => {
     const { engine, run, b, pTank } = bootRoguelike(110);
     b.chassisId = 'scavenger';
     resetBattlePassives(engine, run, b, pTank);
-    b.gold = 150;
-    const hull = pTank.armor;
-    const hit = () => {
-      pTank.invulnMs = 0;
-      engine.damageTank(pTank, 1, 0, 0);
-    };
-    hit();
-    expect(pTank.armor).toBe(hull);
-    expect(b.gold).toBe(110);
-    hit();
-    expect(pTank.armor).toBe(hull);
-    expect(b.gold).toBe(30);
-    // Out of uses this battle: Hull takes it even with Gold left
-    b.gold = 500;
-    hit();
-    expect(pTank.armor).toBe(hull - 1);
-    expect(b.gold).toBe(500);
-    // A new battle refreshes the uses; can't afford the price -> Hull takes it
-    resetBattlePassives(engine, run, b, pTank);
-    b.gold = 39;
-    hit();
-    expect(pTank.armor).toBe(hull - 2);
-    expect(b.gold).toBe(39);
+    expect(computeEffectiveBuildStats(run, b, engine, pTank).magnetRadiusPx).toBe(Infinity);
+    // Coin spawned far across the map is pulled in and collected automatically
+    b.gold = 0;
+    pTank.x = 32;
+    pTank.y = 32;
+    spawnScrapCoin(run, 560, 400, 15, 1);
+    const startX = run.coins[0].x;
+    for (let i = 0; i < 200 && run.coins.length > 0; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(run.coins.length).toBe(0);
+    expect(b.gold).toBe(15);
+    expect(startX).toBeGreaterThan(500);
+    // Remaining coins are also collected on battle end
+    spawnScrapCoin(run, 580, 420, 10, 1);
+    const beforeEnd = b.gold;
+    applyPostBattleRecovery(engine, run);
+    expect(b.gold).toBeGreaterThanOrEqual(beforeEnd + 10);
+    // Scrap Magnet is redundant and excluded from Scavenger's relic pool
+    expect(getEligibleRelics(b, ['common', 'rare']).some((r) => r.id === 'scrap_magnet')).toBe(false);
+    // Black Market stocks 2 extra relics (5 vs 3)
     const relicSlots = (r: RunState) => generateShopStock(r, new DelphiRng(5)).filter((i) => i.kind === 'relic').length;
-    expect(relicSlots(createFreshRunState('scavenger', 0))).toBe(4);
+    expect(relicSlots(createFreshRunState('scavenger', 0))).toBe(5);
     expect(relicSlots(createFreshRunState('vanguard', 0))).toBe(3);
   });
 
@@ -355,45 +331,41 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(engine.holdEnemyMs).toBeGreaterThanOrEqual(2000);
   });
 
-  it('Vanguard spin-up, Bastion buffer, Pyromancer fireproof, Phantom Skiff amphibious', () => {
-    const { engine, run, b, pTank, spawnEnemy, kill } = bootRoguelike(111);
+  it('Vanguard baseline, Bastion post-battle repair, Sapper anti-skid, Pyromancer fireproof, Phantom Skiff amphibious', () => {
+    const { engine, run, b, pTank, spawnEnemy } = bootRoguelike(111);
     spawnEnemy(600, 40, 99); // keeps the battle running
     engine.holdEnemyMs = 1e9;
-    // Vanguard: consecutive shots shorten the fire interval (capped at -30%); a 1s pause resets it
+    // Vanguard: no passive (+10% speed baseline); firing does not alter fire interval
+    expect(getChassisDef('vanguard').passiveName).toBeUndefined();
+    expect(getChassisDef('vanguard').speedBonusPct).toBe(10);
     b.chassisId = 'vanguard';
     resetBattlePassives(engine, run, b, pTank);
     const interval = () => computeEffectiveBuildStats(run, b, engine, pTank, WeaponType.Normal).fireIntervalMs;
     const base = interval();
     pTank.fireCooldownMs = 0;
     engine.tryFireWeapon(pTank, WeaponType.Normal);
-    expect(interval()).toBeLessThan(base);
-    for (let i = 0; i < 8; i++) {
-      pTank.fireCooldownMs = 0;
-      b.magAmmo = 8;
-      engine.tryFireWeapon(pTank, WeaponType.Normal);
-    }
-    expect(interval()).toBe(Math.round(base * 0.7));
-    for (let i = 0; i < 55; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
     expect(interval()).toBe(base);
 
-    // Bastion: hull damage is buffered for 3s; a kill in that window cancels 1
+    // Bastion: -20% speed; repairs 1 Hull after each battle when damaged (capped at maxHull)
+    expect(getChassisDef('bastion').speedBonusPct).toBe(-20);
     b.chassisId = 'bastion';
-    resetBattlePassives(engine, run, b, pTank);
-    pTank.invulnMs = 0;
-    const hull = pTank.armor;
-    engine.damageTank(pTank, 2, 0, 0);
-    expect(pTank.armor).toBe(hull);
-    kill(spawnEnemy(200, 100));
-    for (let i = 0; i < 160; i++) {
-      pTank.invulnMs = Math.max(pTank.invulnMs, 0);
-      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
-    }
-    expect(pTank.armor).toBe(hull - 1);
+    b.maxHull = 7;
+    pTank.armor = 5;
+    applyPostBattleRecovery(engine, run);
+    expect(b.hull).toBe(6);
+    pTank.armor = 7;
+    applyPostBattleRecovery(engine, run);
+    expect(b.hull).toBe(7);
+
+    // Sapper: starts with AntiSkid Core
+    const sapper = createFreshRunState('sapper', 0).players['1'];
+    expect(sapper.auxCores).toContain(AuxItem.AntiSkid);
 
     // Pyromancer: fireproof only (fire immunity is covered in roguelike.test.ts); no shell-melting rule
     expect(JSON.stringify(getChassisDef('pyromancer').passiveDesc)).not.toMatch(/shell/i);
 
-    // Phantom Skiff: amphibious tracks only (starts with the AmphiTank core), fires normally on water
+    // Phantom Skiff: amphibious tracks (+10% speed, starts with the AmphiTank core), fires normally on water
+    expect(getChassisDef('amphibian').speedBonusPct).toBe(10);
     const skiff = createFreshRunState('amphibian', 0).players['1'];
     expect(skiff.auxCores).toContain(AuxItem.AmphiTank);
     b.chassisId = 'amphibian';
@@ -721,7 +693,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     expect(ammoCookieRefillFor(WeaponType.Rapid)).toBe(50);
     expect(b.specialAmmo).toBe(50);
     expect(b.specialAmmo).toBeLessThan(maxAmmoFor(WeaponType.Rapid, b));
-    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.45);
+    expect(computeEffectiveBuildStats(run, b).maxSpeedMult).toBeCloseTo(1.5);
 
     // Different sub-weapons get different Bandolier refill amounts matching Caisson cookie
     b.subWeapon = WeaponType.Armor;
@@ -917,7 +889,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       let res = applyRunToMeta(meta, finishedRun({ elitesKilled: 14, goldEarned: 1999, bossesKilled: 0 }), false);
       expect(res.newUnlocks).toEqual([]);
       res = applyRunToMeta(meta, finishedRun({ elitesKilled: 1, goldEarned: 1, bossesKilled: 1, act: 2 }), false);
-      expect(res.newUnlocks).toEqual(expect.arrayContaining(['chassis:falcon', 'chassis:tempest', 'chassis:scavenger', 'chassis:amphibian']));
+      expect(res.newUnlocks).toEqual(expect.arrayContaining(['chassis:falcon', 'chassis:scavenger', 'chassis:amphibian']));
       expect(res.newUnlocks).not.toContain('chassis:warden');
       expect(meta.totalElitesKilled).toBe(15);
       expect(meta.totalGoldEarned).toBe(2000);

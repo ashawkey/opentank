@@ -34,7 +34,7 @@ import {
 import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
 import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
-import { grantSubAmmoOnKill, onPlayerKill, refillMagazine, resetBattlePassives, returnOneRound, settleBufferedDamage, updatePlayerPassives } from './playerPassives';
+import { grantSubAmmoOnKill, refillMagazine, resetBattlePassives, returnOneRound, updatePlayerPassives } from './playerPassives';
 import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
 import { isStrike, pushStrike, resolveStrike, trackStrike } from './strikes';
 
@@ -397,8 +397,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
       }
     }
 
-    // Sapper chassis passive: drop a free mine every 160px driven (no limit; skips occupied tiles)
-    if (b.chassisId === 'sapper' && b.distMovedPx >= 160) {
+    // Sapper chassis passive: drop a free mine every 15 tiles (240px) driven (no limit; skips occupied tiles)
+    if (b.chassisId === 'sapper' && b.distMovedPx >= 15 * TILE_SIZE) {
       b.distMovedPx = 0;
       spawnPlayerMine(engine, run, pt.team, pt.id, pt.x, pt.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
     }
@@ -722,7 +722,7 @@ export const INTEREST_MAX = 30;
 /** Vanilla combo window (0x498dac) that Streak Banner / Berserker Chip rescale */
 const COMBO_WINDOW_MS = 3600;
 
-/** Per-tick passives of expansion chassis / relics (Tempest spin-up, mine trail, afterburner, ammo printer, restless engine) */
+/** Per-tick passives of expansion relics (mine trail, afterburner, ammo printer, restless engine) */
 function updateExpansionPassives(engine: GameEngine, run: RunState, pt: TankEntity, b: PlayerBuildState, dt: number): void {
   const playing = engine.state === 'playing';
   const moved = pt.speed > 0 ? (pt.speed * dt) / 10000 : 0;
@@ -1151,7 +1151,6 @@ export function handleRoguelikeTankKilled(
   // Rail Capacitor (Railgun): kills refill the magazine; Autoloader: kills return 1 round
   if (attackerTank && hasRelic(b, 'rail_capacitor') && b.mainGun === 'railgun') refillMagazine(engine, run, b, attackerTank);
   else if (attackerTank && hasRelic(b, 'autoloader')) returnOneRound(engine, run, b, attackerTank);
-  onPlayerKill(engine, run, b);
 
   // Ammo Scavenger: kills bank toward one sub-weapon round (per-weapon cost, no per-kill regen)
   if (attackerTank) grantSubAmmoOnKill(b, attackerTank);
@@ -1268,7 +1267,7 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
       // Fallen 2P ally limps back with 1 Hull if the partner cleared the room
       b.hull = 1;
     }
-    settleBufferedDamage(b);
+    if (b.chassisId === 'bastion') repairHull(b, 1);
     if (perfect) repairHull(b, getRelicStacks(b, 'repair_nanites'));
     b.shield = b.maxShield;
   }
@@ -1280,7 +1279,18 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
     }
   }
 
-  // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet)
+  // Scavenger auto-collects any remaining eligible coins on the field at battle end
+  for (const coin of run.coins) {
+    const collector = builds.find(
+      (b) => b.chassisId === 'scavenger' && (coin.owner === 0 || coin.owner === b.playerNum)
+    );
+    if (collector) {
+      const stats = computeEffectiveBuildStats(run, collector);
+      addGold(run, collector.playerNum, Math.max(1, Math.round(coin.value * stats.goldMult)));
+    }
+  }
+
+  // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet / Scavenger)
   const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
   for (const b of builds) {
     // Interest Ledger pays on the Gold held before this battle's clear bonus

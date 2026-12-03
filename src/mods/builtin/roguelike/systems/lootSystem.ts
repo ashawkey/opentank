@@ -28,7 +28,6 @@ import {
   hasRelic,
   MAX_SHIELD_LAYERS,
   maxAmmoFor,
-  removeRelicFromBuild,
   repairHull,
   switchMainGun,
   switchSubWeapon,
@@ -78,9 +77,8 @@ export const SHOP_PRICES = {
   rerollStep: 20,
   /** Intel Post: redraw the newest Act Law */
   rerollLaw: 90,
-  /** Smuggler: cursed relics cost this % of the common price; buy-back pays this % of the rarity price */
+  /** Smuggler: cursed relics cost this % of the common price */
   cursedPct: 50,
-  sellPct: 50,
 } as const;
 export const SHOP_REPAIR_HULL_AMOUNT = 2;
 export const DRAFT_SKIP_GOLD = 15;
@@ -333,9 +331,9 @@ export function getShopPriceMult(run: RunState, build: PlayerBuildState): number
   );
 }
 
-/** Black-market relic slots (the Scavenger chassis gets one extra) */
+/** Black-market relic slots (the Scavenger chassis gets two extra) */
 export function getShopRelicSlots(build: PlayerBuildState): number {
-  return build.chassisId === 'scavenger' ? 4 : 3;
+  return build.chassisId === 'scavenger' ? 5 : 3;
 }
 
 export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 2 = 1): ShopStockItem[] {
@@ -358,16 +356,19 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
     stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
   };
 
+  const extraSlots = build.chassisId === 'scavenger' ? 2 : 0;
+
   switch (getActiveMarket(run).id) {
     case 'arms_dealer': {
-      // No relics: every possible upgrade plus 2 main-gun and 2 sub-weapon refits
+      // No relics: every possible upgrade plus 2 main-gun and 2 sub-weapon refits (+2 extra for Scavenger)
       for (const s of ['main', 'sub'] as const) {
         if (canUpgradeWeapon(build, s)) stock.push({ uid: uid(), kind: 'upgrade', refId: s, price: price(SHOP_PRICES.upgrade), sold: false });
       }
-      const guns = pickDistinct(MAIN_GUNS.filter((g) => g.id !== build.mainGun).map((g) => g.id), 2, rng);
+      const mainCount = 2 + (canSwapSubWeapon(build) ? (extraSlots > 0 ? 1 : 0) : extraSlots);
+      const guns = pickDistinct(MAIN_GUNS.filter((g) => g.id !== build.mainGun).map((g) => g.id), mainCount, rng);
       for (const g of guns) stock.push({ uid: uid(), kind: 'main_swap', refId: g, price: price(SHOP_PRICES.swap), sold: false });
       if (canSwapSubWeapon(build)) {
-        const subs = pickDistinct(SUB_WEAPONS.filter((w) => w !== build.subWeapon), 2, rng);
+        const subs = pickDistinct(SUB_WEAPONS.filter((w) => w !== build.subWeapon), 2 + (extraSlots > 0 ? 1 : 0), rng);
         for (const w of subs) stock.push({ uid: uid(), kind: 'sub_swap', refId: String(w), price: price(SHOP_PRICES.swap), sold: false });
       }
       pushServices();
@@ -376,15 +377,12 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
     case 'smuggler': {
       pushRelic(['cursed'], SHOP_PRICES.cursedPct);
       pushRelic(['cursed'], SHOP_PRICES.cursedPct);
-      pushRelic(['common', 'rare']);
-      pushRelic(['common', 'rare']);
+      for (let i = 0; i < 2 + extraSlots; i++) pushRelic(['common', 'rare']);
       pushServices();
-      const sellable = pickDistinct(getSellableRelics(build), 3, rng);
-      for (const id of sellable) stock.push({ uid: uid(), kind: 'sell_relic', refId: id, price: getRelicSellPrice(build, id), sold: false });
       return stock;
     }
     case 'intel_post': {
-      pushRelic(['common', 'rare']);
+      for (let i = 0; i < 1 + extraSlots; i++) pushRelic(['common', 'rare']);
       pushRelic(['rare']);
       pushServices();
       const newest = run.actLaws?.[run.actLaws.length - 1];
@@ -411,9 +409,116 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
   return stock;
 }
 
+const isShopServiceItem = (item: ShopStockItem): boolean =>
+  item.kind === 'repair_hull' || item.kind === 'repair_base' || item.kind === 'reroll_law';
+
+/** True if at least one non-service shelf item is still unsold and can be rerolled */
+export function canRerollShopStock(stock: readonly ShopStockItem[] | null | undefined): boolean {
+  return !!stock && stock.some((item) => !item.sold && !isShopServiceItem(item));
+}
+
+/**
+ * Rerolls only the remaining unsold shelf items in `currentStock`.
+ * Sold items stay sold (never restocked), and service slots keep their state.
+ */
+export function rerollShopStock(
+  run: RunState,
+  currentStock: readonly ShopStockItem[],
+  rng: DelphiRng,
+  playerNum: 1 | 2 = 1
+): ShopStockItem[] {
+  const build = getPlayerBuild(run, playerNum);
+  const marketId = getActiveMarket(run).id;
+  const mult = getShopPriceMult(run, build);
+  const price = (base: number) => Math.round((base * mult) / 5) * 5;
+  const uid = () => `shop_${run.nextLocalId++}`;
+
+  const usedRelics = new Set<string>();
+  const usedMainSwaps = new Set<string>();
+  const usedSubSwaps = new Set<string>();
+
+  // Identify the last non-cursed relic slot (guaranteed rare in black_market / intel_post)
+  let lastNormalRelicIdx = -1;
+  for (let i = 0; i < currentStock.length; i++) {
+    const it = currentStock[i];
+    if (it.kind === 'relic' && getRelicDef(it.refId)?.rarity !== 'cursed') lastNormalRelicIdx = i;
+  }
+
+  return currentStock.map((item, idx): ShopStockItem => {
+    if (item.sold) return item;
+    if (isShopServiceItem(item)) {
+      const basePrice =
+        item.kind === 'repair_hull'
+          ? SHOP_PRICES.repairHull
+          : item.kind === 'repair_base'
+            ? SHOP_PRICES.repairBase
+            : SHOP_PRICES.rerollLaw;
+      return { ...item, price: price(basePrice) };
+    }
+
+    if (item.kind === 'relic') {
+      const isCursed = getRelicDef(item.refId)?.rarity === 'cursed';
+      const rarities: readonly Rarity[] = isCursed
+        ? ['cursed']
+        : (marketId === 'black_market' || marketId === 'intel_post') && idx === lastNormalRelicIdx
+          ? ['rare']
+          : ['common', 'rare'];
+      const pct = isCursed ? SHOP_PRICES.cursedPct : 100;
+      // Prefer a different relic than the one currently in this slot when alternatives exist
+      const tryUsed = new Set(usedRelics);
+      tryUsed.add(item.refId);
+      let picked = pickRelic(build, rarities, tryUsed, rng, run);
+      if (picked) {
+        usedRelics.add(picked.id);
+      } else {
+        picked = pickRelic(build, rarities, usedRelics, rng, run);
+      }
+      if (!picked) return item;
+      const base = SHOP_PRICES[picked.rarity === 'rare' ? 'rare' : 'common'];
+      return { uid: uid(), kind: 'relic', refId: picked.id, price: price((base * pct) / 100), sold: false };
+    }
+
+    if (item.kind === 'upgrade') {
+      if (marketId === 'arms_dealer') {
+        return { ...item, price: price(SHOP_PRICES.upgrade) };
+      }
+      const slot = pickUpgradeSlot(build, rng);
+      if (!slot) return { ...item, price: price(SHOP_PRICES.upgrade) };
+      return { uid: uid(), kind: 'upgrade', refId: slot, price: price(SHOP_PRICES.upgrade), sold: false };
+    }
+
+    if (item.kind === 'main_swap' || item.kind === 'sub_swap') {
+      if (marketId === 'black_market') {
+        const swapped = pickSwap(build, rng);
+        return { uid: uid(), ...swapped, price: price(SHOP_PRICES.swap), sold: false };
+      }
+      if (item.kind === 'main_swap') {
+        const pool = MAIN_GUNS.filter((g) => g.id !== build.mainGun && !usedMainSwaps.has(g.id)).map((g) => g.id);
+        const fresh = pool.filter((g) => g !== item.refId);
+        const pick = pickDistinct(fresh.length > 0 ? fresh : pool, 1, rng)[0];
+        if (!pick) return { ...item, price: price(SHOP_PRICES.swap) };
+        usedMainSwaps.add(pick);
+        return { uid: uid(), kind: 'main_swap', refId: pick, price: price(SHOP_PRICES.swap), sold: false };
+      }
+      if (canSwapSubWeapon(build)) {
+        const pool = SUB_WEAPONS.filter((w) => w !== build.subWeapon && !usedSubSwaps.has(String(w))).map(String);
+        const fresh = pool.filter((w) => w !== item.refId);
+        const pick = pickDistinct(fresh.length > 0 ? fresh : pool, 1, rng)[0];
+        if (pick) {
+          usedSubSwaps.add(pick);
+          return { uid: uid(), kind: 'sub_swap', refId: pick, price: price(SHOP_PRICES.swap), sold: false };
+        }
+      }
+      return { ...item, price: price(SHOP_PRICES.swap) };
+    }
+
+    return item;
+  });
+}
+
 /**
  * Applies a draft / shop offer to the build. Returns false if it cannot be applied.
- * 'sell_relic' only removes the relic (the caller pays the payout); 'reroll_law' needs `rng`.
+ * 'reroll_law' needs `rng`.
  */
 export function applyOffer(
   run: RunState,
@@ -441,10 +546,6 @@ export function applyOffer(
       return true;
     case 'gold_pack':
       addGold(run, build.playerNum, goldAmount);
-      return true;
-    case 'sell_relic':
-      if (!hasRelic(build, refId)) return false;
-      while (getRelicStacks(build, refId) > 0) removeRelicFromBuild(build, refId);
       return true;
     case 'reroll_law':
       return !!rng && rerollNewestActLaw(run, rng);
@@ -527,19 +628,6 @@ export function describeOffer(
         desc: zh ? '领取一箱废铁金币。' : 'Claim a crate of Scrap Gold.',
         tag: zh ? '金币' : 'GOLD',
       };
-    case 'sell_relic': {
-      const def = getRelicDef(refId);
-      const stacks = getRelicStacks(build, refId);
-      const name = def ? nameOf(def.name, lang) : refId;
-      return {
-        title: zh ? `出售：${name}` : `Sell: ${name}`,
-        desc: zh
-          ? `把「${name}」${stacks > 1 ? `（全部 ${stacks} 层）` : ''}卖给走私贩，换取五折金币。`
-          : `Sell ${name}${stacks > 1 ? ` (all ${stacks} stacks)` : ''} to the smuggler for 50% of its price.`,
-        tag: zh ? '收购' : 'BUY-BACK',
-        rarity: def?.rarity,
-      };
-    }
     case 'reroll_law': {
       const law = ACT_LAW_MAP[refId as keyof typeof ACT_LAW_MAP];
       const name = law ? nameOf(law.name, lang) : refId;
@@ -571,21 +659,19 @@ export function updateScrapCoins(engine: GameEngine, run: RunState, dt: number):
 
     let nearest: TankEntity | null = null;
     let bestDist = Infinity;
-    let bestMagnet = 96;
 
     for (const pt of playerTanks) {
       if (coin.owner !== 0 && pt.playerNum !== coin.owner) continue;
       const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
       const stats = computeEffectiveBuildStats(run, b, engine, pt);
       const d = Math.hypot(pt.x + 16 - coin.x, pt.y + 16 - coin.y);
-      if (d < bestDist) {
+      if (d <= stats.magnetRadiusPx && d < bestDist) {
         bestDist = d;
         nearest = pt;
-        bestMagnet = stats.magnetRadiusPx;
       }
     }
 
-    if (nearest && bestDist <= bestMagnet) {
+    if (nearest) {
       const speed = 230;
       const dx = nearest.x + 16 - coin.x;
       const dy = nearest.y + 16 - coin.y;
@@ -1031,22 +1117,6 @@ export function pickDistinct<T>(items: readonly T[], count: number, rng: DelphiR
   const out: T[] = [];
   while (out.length < count && pool.length > 0) out.push(pool.splice(rng.random(pool.length), 1)[0]);
   return out;
-}
-
-/** Relics the Smuggler buys back: owned, not cursed, not one of the chassis' starting relics */
-export function getSellableRelics(build: PlayerBuildState): string[] {
-  const starting = getChassisDef(build.chassisId).startingRelics;
-  return Object.keys(build.relics).filter((id) => {
-    const def = getRelicDef(id);
-    return !!def && def.rarity !== 'cursed' && !starting.includes(id) && getRelicStacks(build, id) > 0;
-  });
-}
-
-/** Smuggler buy-back payout: 50% of the relic's rarity price (Boss relics count as Rare) */
-export function getRelicSellPrice(build: PlayerBuildState, relicId: string): number {
-  const def = getRelicDef(relicId);
-  const base = def?.rarity === 'common' ? SHOP_PRICES.common : SHOP_PRICES.rare;
-  return Math.round((base * SHOP_PRICES.sellPct) / 100 / 5) * 5;
 }
 
 /** describeOffer fallback for sub-weapons without an entry in WEAPON_NAMES (virtual subs 6..8) */

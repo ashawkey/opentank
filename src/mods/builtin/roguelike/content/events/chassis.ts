@@ -188,8 +188,8 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'vanguard_drill',
         label: { en: 'Run the assault course', zh: '跑完突击课目' },
-        hint: { en: 'Vanguard / Falcon / Tempest: main cannon +1 level and +30 Gold.', zh: '先锋号 / 猎隼 / 风暴专属：主炮 +1 级并获得 +30 金币。' },
-        requires: onlyChassis(['vanguard', 'falcon', 'tempest'], { en: 'Vanguard / Falcon / Tempest', zh: '先锋号 / 猎隼 / 风暴' }),
+        hint: { en: 'Vanguard / Falcon: main cannon +1 level and +30 Gold.', zh: '先锋号 / 猎隼专属：主炮 +1 级并获得 +30 金币。' },
+        requires: onlyChassis(['vanguard', 'falcon'], { en: 'Vanguard / Falcon', zh: '先锋号 / 猎隼' }),
         resolve: (c) => {
           c.gainGold(30);
           return c.upgradeOutcome(canUpgradeWeapon(c.build, 'main') ? 'main' : null, ' (+30G)', '（+30G）');

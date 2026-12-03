@@ -16,7 +16,6 @@ export type ChassisId =
   | 'sapper'
   | 'amphibian'
   | 'falcon'
-  | 'tempest'
   | 'scavenger'
   | 'warden';
 
@@ -38,8 +37,8 @@ export interface ChassisDef {
   name: LocalizedText;
   title: LocalizedText;
   description: LocalizedText;
-  passiveName: LocalizedText;
-  passiveDesc: LocalizedText;
+  passiveName?: LocalizedText;
+  passiveDesc?: LocalizedText;
   accentColor: string;
   visualKey: string;
   unlockRequirement?: LocalizedText;
@@ -220,13 +219,6 @@ export interface PlayerBuildState {
   magReloading?: boolean;
   magIdleMs?: number;
   magTopOffMs?: number;
-  /** Bastion: buffered Hull damage waiting to resolve */
-  pendingDamage?: { amount: number; ms: number }[];
-  /** Tempest: barrel heat 0..100 and remaining overheat lock ms */
-  heat?: number;
-  overheatMs?: number;
-  /** Scavenger Gilded Hull: hits bought off with Gold this battle */
-  gildedUses?: number;
   /** Kill credit banked toward the next Ammo Scavenger round (per sub-weapon, see AMMO_SCAVENGER_KILLS) */
   subKillCredit?: number;
   /** Frost chill on the player (enemy Frost tanks): remaining ms of the 50% slow */
@@ -244,9 +236,6 @@ export interface PlayerBuildState {
   distMovedPx: number;
   /** Adrenaline Injector: remaining post-kill speed burst (optional for older saves) */
   speedBurstMs?: number;
-  /** Vanguard Combo Overclock: consecutive main-cannon shots (fire-interval ramp) and ms since the last one */
-  spinUpShots?: number;
-  spinIdleMs?: number;
   /** Trail Dispenser: px driven since the last free mine */
   mineTrailPx?: number;
   /** Restless Engine (cursed): ms spent standing still */
@@ -266,8 +255,8 @@ export type MarketVariantId = 'black_market' | 'arms_dealer' | 'smuggler' | 'int
 
 export interface ShopStockItem {
   uid: string;
-  /** 'sell_relic': the shop buys an owned relic (price = payout); 'reroll_law': redraws the newest Act Law */
-  kind: OfferKind | 'repair_hull' | 'repair_base' | 'sell_relic' | 'reroll_law';
+  /** 'reroll_law': redraws the newest Act Law */
+  kind: OfferKind | 'repair_hull' | 'repair_base' | 'reroll_law';
   /** relic id | 'main' / 'sub' for upgrade | MainGunId | String(SubWeaponId) */
   refId: string;
   price: number;

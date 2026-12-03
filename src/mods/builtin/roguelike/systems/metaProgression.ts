@@ -32,12 +32,14 @@ export function loadMetaProfile(): RoguelikeMetaProfile {
     if (!raw) return createDefaultMetaProfile();
     const parsed = JSON.parse(raw) as Partial<RoguelikeMetaProfile>;
     const def = createDefaultMetaProfile();
+    const validIds = new Set<string>(CHASSIS_LIST.map((c) => c.id));
+    const parsedChassis = Array.isArray(parsed.unlockedChassis)
+      ? (parsed.unlockedChassis.filter((id): id is ChassisId => validIds.has(id)))
+      : [];
     return {
       ...def,
       ...parsed,
-      unlockedChassis: Array.isArray(parsed.unlockedChassis) && parsed.unlockedChassis.length > 0
-        ? (parsed.unlockedChassis as ChassisId[])
-        : def.unlockedChassis,
+      unlockedChassis: parsedChassis.length > 0 ? parsedChassis : def.unlockedChassis,
       discoveredRelics: Array.isArray(parsed.discoveredRelics) ? parsed.discoveredRelics : [],
       lastAct1BossId: typeof parsed.lastAct1BossId === 'string' ? parsed.lastAct1BossId : undefined,
     };
@@ -94,7 +96,6 @@ export function recordRunCompletion(
 }
 
 /** Lifetime thresholds for the expansion chassis */
-export const UNLOCK_TEMPEST_ELITES = 15;
 export const UNLOCK_SCAVENGER_GOLD = 2000;
 export const UNLOCK_SAPPER_KILLS = 40;
 
@@ -133,7 +134,6 @@ export function applyRunToMeta(
   unlock('amphibian', run.stats.bossesKilled >= 1 || won);
   // Reaching Act 2 = the Act 1 boss fell (run.act advances after the boss reward)
   unlock('falcon', meta.bestAct >= 2);
-  unlock('tempest', meta.totalElitesKilled >= UNLOCK_TEMPEST_ELITES);
   unlock('scavenger', meta.totalGoldEarned >= UNLOCK_SCAVENGER_GOLD);
   // Act 2 boss down: 2 bosses this run (Act 1 + Act 2), or standing in Act 3+
   unlock('warden', won || run.stats.bossesKilled >= 2 || run.act >= 3);

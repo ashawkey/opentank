@@ -56,7 +56,7 @@ import {
   onEnemyHitsPlayer,
   onEnemySpawn,
 } from './systems/foeSystem';
-import { applyShotFlags, applyingBufferedDamage, computeMainCannonShot, getWardenTaunter, interceptPlayerHullDamage } from './systems/playerPassives';
+import { applyShotFlags, computeMainCannonShot, getWardenTaunter } from './systems/playerPassives';
 import { chillPlayer, consumeFrostHitDamage, foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
@@ -377,12 +377,6 @@ export const ironProtocolMod: ModPlugin = {
 
         // Remove vanilla hit-downgrade / aux-strip punishment in Roguelike mode
         ctx.skipGroundSideEffects = true;
-        // Bastion's buffered damage landing: already filtered when it was buffered
-        if (applyingBufferedDamage) {
-          run.battlePerfect = false;
-          ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
-          return;
-        }
         if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
 
         // Fire immunity (updateFires sets fireDmgCooldownMs to 1500 or 750 right before damageTank)
@@ -423,12 +417,8 @@ export const ironProtocolMod: ModPlugin = {
           return;
         }
 
-        // Chassis rules: Gilded Hull pays gold, Buffer Armor defers
-        const hull = interceptPlayerHullDamage(engine, run, b, ctx.tank, ctx.damage);
-        ctx.damage = hull.damage;
         run.battlePerfect = false;
         ctx.tank.invulnMs = Math.max(ctx.tank.invulnMs, HULL_HIT_INVULN_MS);
-        if (hull.handled) ctx.cancel = true;
         return;
       }
 

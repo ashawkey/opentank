@@ -39,7 +39,7 @@ export const MARKET_VARIANTS: readonly MarketVariantDef[] = [
   {
     id: 'smuggler',
     name: { en: 'Smuggler', zh: '走私贩' },
-    blurb: { en: 'Cursed relics at half price; sells your relics back for 50%.', zh: '诅咒遗物半价出售，还会以五折收购你的遗物。' },
+    blurb: { en: 'Cursed relics at half price, plus standard relics and repairs.', zh: '诅咒遗物半价出售，同时供应常规遗物与维修。' },
     color: '#f87171',
     weight: 20,
   },

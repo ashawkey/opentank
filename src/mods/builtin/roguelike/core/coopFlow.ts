@@ -17,7 +17,6 @@ import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
 import { getLastAct1BossId, rememberAct1BossId } from '../systems/metaProgression';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
-  addGold,
   createFreshRunState,
   createPlayerBuildFromChassis,
   createPlayerMenuState,
@@ -29,9 +28,11 @@ import {
 } from '../state';
 import {
   applyOffer,
+  canRerollShopStock,
   generateDraftOptions,
   generateShopStock,
   getEventChoiceBlock,
+  rerollShopStock,
   resolveFieldEventChoice,
   SHOP_PRICES,
 } from '../systems/lootSystem';
@@ -387,22 +388,18 @@ export class CoopFlow {
       case 'shop_buy': {
         if (run.phase !== 'shop' || m.done) return;
         const item = m.shop?.find((i) => i.uid === a.uid);
-        if (!item || item.sold) return;
-        // Smuggler buy-back: the price is a payout (no gold needed)
-        const selling = item.kind === 'sell_relic';
-        if (!selling && b.gold < item.price) return;
+        if (!item || item.sold || b.gold < item.price) return;
         if (!applyOffer(run, b, item.kind, item.refId, 0, this.engine.rng)) return;
-        if (selling) addGold(run, p, item.price);
-        else b.gold -= item.price;
+        b.gold -= item.price;
         item.sold = true;
         this.engine.playSfx('GetCookie');
         break;
       }
       case 'shop_reroll':
-        if (run.phase !== 'shop' || m.done || b.gold < m.shopRerollCost) return;
+        if (run.phase !== 'shop' || m.done || b.gold < m.shopRerollCost || !canRerollShopStock(m.shop)) return;
         b.gold -= m.shopRerollCost;
         m.shopRerollCost += SHOP_PRICES.rerollStep;
-        m.shop = generateShopStock(run, this.engine.rng, p);
+        m.shop = rerollShopStock(run, m.shop!, this.engine.rng, p);
         break;
       case 'shop_leave':
         if (run.phase !== 'shop') return;

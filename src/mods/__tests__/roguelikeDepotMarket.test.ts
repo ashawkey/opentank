@@ -4,10 +4,10 @@ import { DelphiRng } from '../../engine/rng';
 import { ACT_LAWS } from '../builtin/roguelike/content/actLaws';
 import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
 import { MARKET_VARIANTS, drawMarketVariant, getActiveMarket } from '../builtin/roguelike/content/markets';
-import { RELICS, getRelicDef, getRelicMaxStacks } from '../builtin/roguelike/content/relics';
+import { RELICS, getRelicDef } from '../builtin/roguelike/content/relics';
 import { SUB_MORTAR, subAmmoBase } from '../builtin/roguelike/content/weapons';
 import { advanceToNextAct, generateSectorMap } from '../builtin/roguelike/core/runDirector';
-import { createFreshRunState, createPlayerBuildFromChassis, grantRelicToBuild, maxAmmoFor } from '../builtin/roguelike/state';
+import { createFreshRunState, grantRelicToBuild, maxAmmoFor } from '../builtin/roguelike/state';
 import {
   DEPOT_BASE_REPAIR,
   DEPOT_CHOICES,
@@ -20,11 +20,12 @@ import {
 import {
   SHOP_PRICES,
   applyOffer,
+  canRerollShopStock,
   describeOffer,
   generateDraftOptions,
   generateShopStock,
-  getRelicSellPrice,
   getShopPriceMult,
+  rerollShopStock,
 } from '../builtin/roguelike/systems/lootSystem';
 import { canSwapSub } from '../builtin/roguelike/content/events/helpers';
 import type { MarketVariantId, RunState } from '../builtin/roguelike/types';
@@ -193,8 +194,7 @@ describe('Black Market variants', () => {
         } else if (v.id === 'smuggler') {
           expect(relics.filter((r) => r.rarity === 'cursed').length).toBe(2);
           expect(relics.filter((r) => r.rarity === 'common' || r.rarity === 'rare').length).toBe(2);
-          const sells = stock.filter((s) => s.kind === 'sell_relic');
-          expect(sells.map((s) => s.refId).sort()).toEqual(['coin_purse', 'spare_parts']);
+          expect(stock.length).toBe(6);
           for (const s of stock.filter((s) => s.kind === 'relic' && getRelicDef(s.refId)!.rarity === 'cursed')) {
             expect(s.price).toBe(Math.round((SHOP_PRICES.common * 0.5 * getShopPriceMult(a, build)) / 5) * 5);
           }
@@ -210,35 +210,47 @@ describe('Black Market variants', () => {
     expect(generateShopStock(noLaw, new DelphiRng(1)).some((s) => s.kind === 'reroll_law')).toBe(false);
   });
 
-  it('Smuggler buys back relics (all stacks, never cursed / starting relics) and Intel Post rerolls a law', () => {
-    const run = atMarket(createFreshRunState('amphibian', 0), 'smuggler');
-    const b = run.players['1'];
-    const stackable = RELICS.find((r) => r.rarity === 'rare' && getRelicMaxStacks(r) > 1)!;
-    grantRelicToBuild(b, stackable.id, true, run);
-    grantRelicToBuild(b, stackable.id, true, run);
-    grantRelicToBuild(b, RELICS.find((r) => r.rarity === 'cursed')!.id, true, run);
-    const stock = generateShopStock(run, new DelphiRng(4));
-    const sells = stock.filter((s) => s.kind === 'sell_relic');
-    expect(sells.map((s) => s.refId)).toEqual([stackable.id]);
-    expect(sells[0].price).toBe(getRelicSellPrice(b, stackable.id));
-    expect(sells[0].price).toBe(100);
-    expect(applyOffer(run, b, 'sell_relic', stackable.id)).toBe(true);
-    expect(b.relics[stackable.id]).toBeUndefined();
-    expect(applyOffer(run, b, 'sell_relic', stackable.id)).toBe(false);
-    // Phantom Skiff's starting relic is owned but never offered
-    const starting = CHASSIS_LIST.find((c) => c.id === 'amphibian')!.startingRelics;
-    expect(starting.length).toBeGreaterThan(0);
-    for (const id of starting) {
-      expect(createPlayerBuildFromChassis(1, 'amphibian', 0).relics[id]).toBe(1);
-      expect(sells.map((s) => s.refId)).not.toContain(id);
-    }
-
+  it('Intel Post rerolls the newest Act Law', () => {
     const intel = atMarket(createFreshRunState('vanguard', 0), 'intel_post');
     intel.actLaws = [ACT_LAWS[0].id];
     expect(applyOffer(intel, intel.players['1'], 'reroll_law', ACT_LAWS[0].id)).toBe(false); // needs rng
     expect(applyOffer(intel, intel.players['1'], 'reroll_law', ACT_LAWS[0].id, 0, new DelphiRng(2))).toBe(true);
     expect(intel.actLaws).toHaveLength(1);
     expect(intel.actLaws![0]).not.toBe(ACT_LAWS[0].id);
+  });
+
+  it('rerollShopStock only refreshes remaining unsold shelf items and never restocks sold slots', () => {
+    const run = atMarket(createFreshRunState('vanguard', 0), 'black_market');
+    const stock = generateShopStock(run, new DelphiRng(11));
+    expect(canRerollShopStock(stock)).toBe(true);
+
+    // Buy the first relic and field repair
+    const boughtRelic = stock.find((s) => s.kind === 'relic')!;
+    const boughtRepair = stock.find((s) => s.kind === 'repair_hull')!;
+    boughtRelic.sold = true;
+    boughtRepair.sold = true;
+
+    const rerolled = rerollShopStock(run, stock, new DelphiRng(29));
+    expect(rerolled).toHaveLength(stock.length);
+    // Sold slots remain sold with identical uid/refId
+    const keptRelic = rerolled.find((s) => s.uid === boughtRelic.uid)!;
+    const keptRepair = rerolled.find((s) => s.uid === boughtRepair.uid)!;
+    expect(keptRelic.sold).toBe(true);
+    expect(keptRelic.refId).toBe(boughtRelic.refId);
+    expect(keptRepair.sold).toBe(true);
+
+    // Remaining unsold relics are freshly rolled and distinct
+    const unsoldRelics = rerolled.filter((s) => s.kind === 'relic' && !s.sold);
+    expect(unsoldRelics).toHaveLength(2);
+    expect(new Set(unsoldRelics.map((s) => s.refId)).size).toBe(2);
+    // Unsold repair_base stays unsold
+    expect(rerolled.find((s) => s.kind === 'repair_base')!.sold).toBe(false);
+
+    // Once all non-service shelf items are sold, reroll is unavailable even if services remain
+    for (const s of rerolled) {
+      if (s.kind !== 'repair_hull' && s.kind !== 'repair_base' && s.kind !== 'reroll_law') s.sold = true;
+    }
+    expect(canRerollShopStock(rerolled)).toBe(false);
   });
 });
 

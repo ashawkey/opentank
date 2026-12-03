@@ -68,9 +68,6 @@ export const TANDEM_LINK_RANGE_PX = 6 * TILE_SIZE;
 export const DRUM_MASTERY_MAG_PCT = 50;
 export const BREECH_MASTERY_RELOAD_PCT = -30;
 export const SUB_MASTERY_COOLDOWN_PCT = -20;
-/** Vanguard Combo Overclock: each consecutive main-cannon shot cuts the fire interval (shots counted in systems/playerPassives.ts) */
-export const SPIN_UP_PCT_PER_SHOT = 6;
-export const SPIN_UP_MAX_PCT = 30;
 /** Enemy Jammer veterans: player reload +40% within this range */
 export const JAMMER_RANGE_PX = 4 * TILE_SIZE;
 export const JAMMER_RELOAD_PCT = 40;
@@ -174,9 +171,6 @@ export function computeEffectiveBuildStats(
     acc.magReloadPct -= 30;
   }
 
-  // Chassis passives that touch stats
-  // Vanguard Combo Overclock: consecutive main-cannon shots fire faster (main cannon only)
-  const spinUpPct = build.chassisId === 'vanguard' ? Math.min(SPIN_UP_MAX_PCT, (build.spinUpShots ?? 0) * SPIN_UP_PCT_PER_SHOT) : 0;
   if ((build.chillMs ?? 0) > 0) acc.maxSpeedPct += PLAYER_CHILL_SPEED_PCT;
   if (engine && tank && isJammed(engine, run, tank)) acc.magReloadPct += JAMMER_RELOAD_PCT;
 
@@ -184,7 +178,7 @@ export function computeEffectiveBuildStats(
     1,
     Math.min(Math.floor(p.mag * MAX_MAG_SIZE_MULT), Math.floor(((p.mag + acc.magSizeFlat) * (100 + acc.magSizePct)) / 100))
   );
-  const intervalMult = Math.max(MIN_INTERVAL_MULT, Math.max(0.5, 1 + (acc.fireCooldownPct - spinUpPct) / 100) * intervalScale);
+  const intervalMult = Math.max(MIN_INTERVAL_MULT, Math.max(0.5, 1 + acc.fireCooldownPct / 100) * intervalScale);
   const fireIntervalMs = Math.max(MIN_FIRE_INTERVAL_MS, Math.round(p.intervalMs * intervalMult));
   const magReloadMs = Math.round((p.reloadMs * Math.max(MIN_MAG_RELOAD_PCT, 100 + acc.magReloadPct)) / 100);
 
@@ -196,7 +190,7 @@ export function computeEffectiveBuildStats(
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),
     goldMult: Math.max(0.5, 1 + acc.goldMultPct / 100),
-    magnetRadiusPx: BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
+    magnetRadiusPx: build.chassisId === 'scavenger' ? Infinity : BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
     magSize,
     fireIntervalMs,
     magReloadMs,
