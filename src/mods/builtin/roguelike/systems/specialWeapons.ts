@@ -30,8 +30,9 @@ export function frostSlowPct(level: number): number {
   return FROST_SLOW_PCT[Math.max(1, Math.min(3, level)) - 1];
 }
 
-/** Enemy variant attack tuning (telegraph ms, damage) */
+/** Enemy variant attack tuning (telegraph ms, range, damage) */
 export const FOE_MORTAR_WARN_MS = 1100;
+export const FOE_MORTAR_RANGE_PX = 10 * TILE_SIZE;
 export const FOE_ARC_WARN_MS = 650;
 export const FOE_ARC_RANGE_PX = 4 * TILE_SIZE;
 const FOE_MORTAR_CD_MS = 4200;
@@ -322,7 +323,7 @@ export function updateFoeVariant(engine: GameEngine, run: RunState, tank: TankEn
   }
   if (!target) return;
   if (f.variant === 'mortar') {
-    if (bestD > 16 * TILE_SIZE || bestD < 3 * TILE_SIZE) {
+    if (bestD > FOE_MORTAR_RANGE_PX || bestD < 3 * TILE_SIZE) {
       f.abilityCdMs = 600;
       return;
     }

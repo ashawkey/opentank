@@ -12,6 +12,7 @@ export interface OnlineLobbyConfig {
   gameSpeed: number;
   startStage: number;
   friendlyFire: boolean;
+  friendlyFlagDamage?: boolean;
   randomStages: boolean;
   inputDelayTicks: number;
   saveSlotSummary: string | null;

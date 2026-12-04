@@ -380,4 +380,43 @@ describe('Co-op run reverts to single player (settings action)', () => {
     expect(engine.creditsLeft).toBe(creditsBefore - 1);
     expect(engine.tanks.some((t) => t.isPlayer && t.playerNum === 2)).toBe(true);
   });
+
+  it('protects Flag from friendly bullets by default and honors friendlyFlagDamage toggle', () => {
+    const stages = loadOfficialStages();
+    const engine = new GameEngine(stages);
+    engine.startNewGame(false, 1);
+    for (let i = 0; i < 25; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, { ...emptyInput(), fireNormal: true }, emptyInput());
+    }
+    expect(engine.state).toBe('playing');
+    expect(engine.options.friendlyFlagDamage).toBe(false);
+
+    engine.flag.invulnMs = 0;
+    const p1 = engine.tanks.find((t) => t.isPlayer && t.playerNum === 1)!;
+
+    // Friendly bullet passes harmlessly when friendlyFlagDamage is false
+    engine.spawnBullet({
+      weapon: WeaponType.Normal,
+      dir: Direction.Down,
+      team: 1,
+      ownerId: p1.id,
+      x: engine.flag.x + 8,
+      y: engine.flag.y + 8,
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.flag.alive).toBe(true);
+
+    // Enabling friendlyFlagDamage allows friendly bullets to destroy the Flag
+    engine.options.friendlyFlagDamage = true;
+    engine.spawnBullet({
+      weapon: WeaponType.Normal,
+      dir: Direction.Down,
+      team: 1,
+      ownerId: p1.id,
+      x: engine.flag.x + 8,
+      y: engine.flag.y + 8,
+    });
+    engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(engine.flag.alive).toBe(false);
+  });
 });

@@ -205,9 +205,26 @@ async function bootstrap(): Promise<void> {
   const isModOverlayOpen = () => !modOverlayRoot.classList.contains('hidden');
   const anyModalOpen = () => allModals.some((m) => !m.classList.contains('hidden'));
 
+  const persistAutoSave = (): void => {
+    if (!engine.hasActiveRun || isRoguelikeRunLost()) return;
+    const snap = engine.exportSaveSlot(getBattleNameById(engine.battleId));
+    if (isOnlinePlaying()) {
+      onlineAutoSave = snap;
+      saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
+    } else {
+      autoSaveSlot = snap;
+      saveJson(STORAGE_AUTOSAVE, autoSaveSlot);
+      if (activeManualSlotIdx !== null && activeManualSlotIdx >= 0 && activeManualSlotIdx < MANUAL_SLOT_COUNT) {
+        saveSlots[activeManualSlotIdx] = snap;
+        saveJson(STORAGE_SAVES, saveSlots);
+      }
+    }
+  };
+
   const defaultBattle = battleManager.getDefaultBattle();
   const engine = new GameEngine(defaultBattle.stages, {
     onPlaySfx: (name, volumeScale) => sound.play(name, volumeScale),
+    onAutoSaveRequest: () => persistAutoSave(),
     onStateChange: (state) => {
       if (state === 'hiscore' && !isOnlinePlaying()) {
         saveJson(STORAGE_HISCORE, engine.highScores);
@@ -215,18 +232,7 @@ async function bootstrap(): Promise<void> {
       // Iron Protocol is permadeath: once a battle is lost (results screen starts) the run's saves are gone
       if (isRoguelikeRunLost()) purgeLostRoguelikeRunSaves();
       if (state === 'stage_intro' && engine.hasActiveRun) {
-        const snap = engine.exportSaveSlot(getBattleNameById(engine.battleId));
-        if (isOnlinePlaying()) {
-          onlineAutoSave = snap;
-          saveJson(STORAGE_ONLINE_AUTOSAVE, onlineAutoSave);
-        } else {
-          autoSaveSlot = snap;
-          saveJson(STORAGE_AUTOSAVE, autoSaveSlot);
-          if (activeManualSlotIdx !== null && activeManualSlotIdx >= 0 && activeManualSlotIdx < MANUAL_SLOT_COUNT) {
-            saveSlots[activeManualSlotIdx] = snap;
-            saveJson(STORAGE_SAVES, saveSlots);
-          }
-        }
+        persistAutoSave();
       }
       if (engine.currentStage?.bgBitmap) void assets.ensureMapImage(engine.currentStage.bgBitmap);
       if (engine.currentStage?.siBitmap) void assets.ensureMapImage(engine.currentStage.siBitmap);
@@ -315,6 +321,7 @@ async function bootstrap(): Promise<void> {
   const optVolVal = document.getElementById('opt-vol-val') as HTMLElement;
   const optMute = document.getElementById('opt-mute') as HTMLInputElement;
   const optFriendly = document.getElementById('opt-friendly-fire') as HTMLInputElement;
+  const optFriendlyFlag = document.getElementById('opt-friendly-flag') as HTMLInputElement;
   const optShowFps = document.getElementById('opt-show-fps') as HTMLInputElement;
   const optCrisp = document.getElementById('opt-crt-filter') as HTMLInputElement;
   const optModeValue = document.getElementById('opt-mode-value') as HTMLElement;
@@ -377,6 +384,14 @@ async function bootstrap(): Promise<void> {
     if (!modalNewGame.classList.contains('hidden')) populateNewGameModal();
     if (!modalStage.classList.contains('hidden')) renderBattlesModal();
     if (!modalMods.classList.contains('hidden')) renderModsModal();
+    if (onlineSession && onlineSession.phase === 'lobby') {
+      const isHost = onlineSession.role === 'host';
+      onlineLobbyRoleNote.textContent = isHost ? t.onlineHostOnlyNote : t.onlineGuestSyncNote;
+      populateOnlineBattleSelect();
+      populateOnlineSaveSelect();
+      if (isHost) syncHostSaveSelectionUI();
+      refreshOnlineLobbyWarnings?.();
+    }
   }
 
   // ---------- Start Menu & Pause Menu State ----------
@@ -767,8 +782,10 @@ async function bootstrap(): Promise<void> {
       case 'quit-title':
         closePauseMenu(false);
         if (isOnlineActive() || onlineDisconnectedInMatch) {
+          if (isOnlinePlaying()) persistAutoSave();
           cleanupOnlineSession(true);
         } else {
+          persistAutoSave();
           engine.returnToTitle();
           syncOverlaysWithEngineState();
         }
@@ -833,6 +850,7 @@ async function bootstrap(): Promise<void> {
     optVolVal.textContent = `${o.volume}%`;
     optMute.checked = sound.muted;
     optFriendly.checked = o.friendlyFire;
+    optFriendlyFlag.checked = o.friendlyFlagDamage;
     optShowFps.checked = o.showFps;
     optCrisp.checked = o.crispScaling;
     updateCoopModeAction();
@@ -877,6 +895,7 @@ async function bootstrap(): Promise<void> {
       shadowAlpha: Number(optShadow.value),
       volume: Number(optVolume.value),
       friendlyFire: optFriendly.checked,
+      friendlyFlagDamage: optFriendlyFlag.checked,
       showFps: optShowFps.checked,
       randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
       crispScaling: optCrisp.checked,
@@ -1360,8 +1379,11 @@ async function bootstrap(): Promise<void> {
   const onlineJoinStatus = document.getElementById('online-join-status') as HTMLElement;
 
   const onlineLobbyPing = document.getElementById('online-lobby-ping') as HTMLElement;
+  const onlineLobbyRoleNote = document.getElementById('online-lobby-role-note') as HTMLElement;
   const onlineLobbyP1 = document.getElementById('online-lobby-p1') as HTMLElement;
   const onlineLobbyP2 = document.getElementById('online-lobby-p2') as HTMLElement;
+  const onlineP1You = document.getElementById('online-p1-you') as HTMLElement;
+  const onlineP2You = document.getElementById('online-p2-you') as HTMLElement;
   const onlineStageMismatch = document.getElementById('online-stage-mismatch') as HTMLElement;
   const onlineGuestWait = document.getElementById('online-guest-wait') as HTMLElement;
 
@@ -1371,6 +1393,7 @@ async function bootstrap(): Promise<void> {
   const onlineOptBattle = document.getElementById('online-opt-battle') as HTMLSelectElement;
   const onlineOptDelay = document.getElementById('online-opt-delay') as HTMLSelectElement;
   const onlineOptFriendly = document.getElementById('online-opt-friendly') as HTMLInputElement;
+  const onlineOptFriendlyFlag = document.getElementById('online-opt-friendly-flag') as HTMLInputElement;
   const onlineOptSave = document.getElementById('online-opt-save') as HTMLSelectElement;
   const onlineLobbySavePreview = document.getElementById('online-lobby-save-preview') as HTMLElement;
   const onlineLobbyInputs = [
@@ -1380,6 +1403,7 @@ async function bootstrap(): Promise<void> {
     onlineOptBattle,
     onlineOptDelay,
     onlineOptFriendly,
+    onlineOptFriendlyFlag,
   ];
   const onlineSaveLockedInputs = [
     onlineOptDiff,
@@ -1397,6 +1421,7 @@ async function bootstrap(): Promise<void> {
   const btnGenerateAnswer = document.getElementById('btn-generate-answer') as HTMLButtonElement;
 
   const onlineHudPill = document.getElementById('online-hud-pill') as HTMLElement;
+  const onlineDesyncBadge = document.getElementById('online-desync-badge') as HTMLElement;
   const onlineBanner = document.getElementById('online-banner') as HTMLElement;
   const onlineBannerText = document.getElementById('online-banner-text') as HTMLElement;
   const btnOnlineBannerSolo = document.getElementById('btn-online-banner-solo') as HTMLButtonElement;
@@ -1462,8 +1487,9 @@ async function bootstrap(): Promise<void> {
 
   function formatSaveSelectLabel(prefix: string, slot: SaveSlotData): string {
     const t = tr();
+    const bName = getBattleNameById(slot.battleId, slot.battleName);
     const diffName = t.difficulties[slot.difficulty] ?? '';
-    return `${prefix} · ${t.slotStage(slot.stageNumber)} · ${diffName} · ${t.slotCredits(slot.creditsLeft)}`;
+    return `${prefix} · ${bName} · ${t.slotStage(slot.stageNumber)} · ${diffName}`;
   }
 
   function populateOnlineSaveSelect(): void {
@@ -1541,9 +1567,16 @@ async function bootstrap(): Promise<void> {
       onlineOptDiff.value = String(slot.difficulty);
       onlineOptCredits.value = String(slot.creditsLeft);
       onlineOptBattle.value = slot.battleId || OFFICIAL_BATTLE_ID;
+      const b = battleManager.getBattle(onlineOptBattle.value);
+      if (b) engine.setBattle(b);
     }
+    const activeBattle = battleManager.getBattle(onlineOptBattle.value);
+    const isRoguelikeBattle = activeBattle?.mode === 'roguelike';
     for (const el of onlineSaveLockedInputs) {
       el.disabled = !isHost || Boolean(slot);
+    }
+    if (isHost && !slot && isRoguelikeBattle) {
+      onlineOptCredits.disabled = true;
     }
     btnOnlineStart.textContent = slot ? t.onlineResumeBtn : t.onlineStartMatch;
   }
@@ -1553,11 +1586,13 @@ async function bootstrap(): Promise<void> {
     const battle = battleManager.getBattle(onlineOptBattle.value) ?? battleManager.getDefaultBattle();
     return {
       battleId: battle.id,
+      stageHash: battle.mode === 'campaign' ? computeStagesHash(battle.stages) : undefined,
       difficulty: Number(onlineOptDiff.value),
       credits: Number(onlineOptCredits.value),
       gameSpeed: Number(onlineOptSpeed.value),
       startStage: battle.hasSplashRecord ? 1 : 0,
       friendlyFire: onlineOptFriendly.checked,
+      friendlyFlagDamage: onlineOptFriendlyFlag.checked,
       randomStages: battle.mode === 'random' || battle.mode === 'roguelike',
       inputDelayTicks: Number(onlineOptDelay.value) || 3,
       saveSlotSummary: summary,
@@ -1572,6 +1607,7 @@ async function bootstrap(): Promise<void> {
       onlineOptBattle.value = cfg.battleId;
     }
     onlineOptFriendly.checked = cfg.friendlyFire;
+    onlineOptFriendlyFlag.checked = cfg.friendlyFlagDamage ?? false;
     onlineOptDelay.value = String(cfg.inputDelayTicks);
     if (onlineSession?.role === 'guest') {
       onlineLobbySavePreview.textContent = cfg.saveSlotSummary ?? tr().onlineNewGameOpt;
@@ -1582,6 +1618,7 @@ async function bootstrap(): Promise<void> {
     const t = tr();
     if (onlineDisconnectedInMatch) {
       onlineHudPill.classList.add('hidden');
+      onlineDesyncBadge.classList.add('hidden');
       onlineBanner.classList.remove('hidden');
       onlineBanner.classList.add('error');
       onlineBannerText.textContent = formatDisconnectBanner(onlineDisconnectReason);
@@ -1592,6 +1629,7 @@ async function bootstrap(): Promise<void> {
 
     if (!onlineSession || onlineSession.phase !== 'playing') {
       onlineHudPill.classList.add('hidden');
+      onlineDesyncBadge.classList.add('hidden');
       onlineBanner.classList.add('hidden');
       btnOnlineBannerSolo.classList.add('hidden');
       btnOnlineBannerQuit.classList.add('hidden');
@@ -1603,15 +1641,17 @@ async function bootstrap(): Promise<void> {
     onlineHudPill.classList.remove('hidden');
 
     if (onlineSession.desynced) {
-      onlineBanner.classList.remove('hidden');
-      onlineBanner.classList.add('error');
-      onlineBannerText.textContent =
+      onlineDesyncBadge.classList.remove('hidden');
+      onlineDesyncBadge.title =
         onlineSession.desyncTick !== null
           ? t.onlineDesyncWarnTick(onlineSession.desyncTick)
           : t.onlineDesyncWarn;
-      btnOnlineBannerSolo.classList.add('hidden');
-      btnOnlineBannerQuit.classList.remove('hidden');
-    } else if (onlineSession.reconnecting) {
+    } else {
+      onlineDesyncBadge.classList.add('hidden');
+      onlineDesyncBadge.title = '';
+    }
+
+    if (onlineSession.reconnecting) {
       onlineBanner.classList.remove('hidden');
       onlineBanner.classList.add('error');
       onlineBannerText.textContent = t.onlineReconnectingBanner;
@@ -1649,6 +1689,7 @@ async function bootstrap(): Promise<void> {
     }
 
     onlineHudPill.classList.add('hidden');
+    onlineDesyncBadge.classList.add('hidden');
     onlineBanner.classList.add('hidden');
     btnOnlineBannerSolo.classList.add('hidden');
     btnOnlineBannerQuit.classList.add('hidden');
@@ -1687,22 +1728,19 @@ async function bootstrap(): Promise<void> {
     const refreshLobbyWarnings = (sess: LockstepSession) => {
       const t = tr();
       const warnings: string[] = [];
+      const selectedBattle = battleManager.getBattle(onlineOptBattle.value);
+      const isProceduralBattle = selectedBattle?.mode === 'random' || selectedBattle?.mode === 'roguelike';
       const localStageHash = computeStagesHash(engine.stages);
       if (guestMissingHostBattle) {
         warnings.push(t.onlineBattleMissingGuest);
-      } else if (role === 'guest' && hostExpectedStageHash !== null) {
+      } else if (!isProceduralBattle && role === 'guest' && hostExpectedStageHash !== null) {
+        // Guest compares its synced local battle stages against the Host's expected stage hash
         if (hostExpectedStageHash !== localStageHash) {
           warnings.push(t.onlineStageMismatch);
         }
-      } else if (sess.peerStageHash !== null) {
-        if (sess.peerStageHash !== localStageHash) {
-          warnings.push(t.onlineStageMismatch);
-        }
-      } else if (sess.peerStageCount !== null && sess.peerStageCount !== engine.stages.length) {
-        warnings.push(t.onlineStageMismatch);
       }
 
-      const requiredMod = requiredModForBattle(battleManager.getBattle(onlineOptBattle.value));
+      const requiredMod = requiredModForBattle(selectedBattle);
       let blocked = false;
       if (requiredMod && sess.peerModVersions !== null) {
         const mine = localModVersions[requiredMod];
@@ -1712,9 +1750,12 @@ async function bootstrap(): Promise<void> {
           blocked = true;
         }
       } else if (sess.peerActiveMods !== null && !requiredMod) {
+        // Iron Protocol is auto-synced by beforeMatchStart, so ignore it when comparing non-roguelike mods
+        const peerNonRl = sess.peerActiveMods.filter((id) => id !== ROGUELIKE_MOD_ID);
+        const localNonRl = localActiveMods.filter((id) => id !== ROGUELIKE_MOD_ID);
         const modsEqual =
-          sess.peerActiveMods.length === localActiveMods.length &&
-          sess.peerActiveMods.every((id, idx) => id === localActiveMods[idx]);
+          peerNonRl.length === localNonRl.length &&
+          peerNonRl.every((id, idx) => id === localNonRl[idx]);
         if (!modsEqual) {
           warnings.push(t.onlineModMismatch);
         }
@@ -1795,6 +1836,14 @@ async function bootstrap(): Promise<void> {
           pauseMenuOpen = false;
           renderer.hideCanvasPauseBanner = false;
           pauseMenuOverlay.classList.add('hidden');
+          populateOnlineSaveSelect();
+          if (onlineSession?.role === 'host') {
+            if (onlineAutoSave) {
+              onlineOptSave.value = 'online_auto';
+            }
+            syncHostSaveSelectionUI();
+            onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+          }
           showOnlineView('lobby');
           openModal(modalOnline);
           updateOnlineHud();
@@ -1846,13 +1895,18 @@ async function bootstrap(): Promise<void> {
       gameSpeed: engine.options.gameSpeed,
       startStage: engine.hasSplashRecord ? 1 : 0,
       friendlyFire: engine.options.friendlyFire,
+      friendlyFlagDamage: engine.options.friendlyFlagDamage,
       randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
       inputDelayTicks: 3,
       saveSlotSummary: null,
     });
     const isHost = role === 'host';
+    onlineViewLobby.classList.toggle('is-guest', !isHost);
+    onlineLobbyRoleNote.textContent = isHost ? tr().onlineHostOnlyNote : tr().onlineGuestSyncNote;
+    onlineP1You.classList.toggle('hidden', !isHost);
+    onlineP2You.classList.toggle('hidden', isHost);
     for (const el of onlineLobbyInputs) el.disabled = !isHost;
-    onlineOptSave.parentElement?.classList.toggle('hidden', !isHost);
+    onlineOptSave.classList.toggle('hidden', !isHost);
     onlineLobbySavePreview.classList.toggle('hidden', isHost);
     onlineLobbySavePreview.textContent = tr().onlineNewGameOpt;
     if (isHost) syncHostSaveSelectionUI();
@@ -2009,6 +2063,7 @@ async function bootstrap(): Promise<void> {
         if (el === onlineOptBattle) {
           const b = battleManager.getBattle(onlineOptBattle.value);
           if (b) engine.setBattle(b);
+          syncHostSaveSelectionUI();
         }
         onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
         refreshOnlineLobbyWarnings?.();
@@ -2020,6 +2075,7 @@ async function bootstrap(): Promise<void> {
     if (onlineSession?.role === 'host' && onlineSession.phase === 'lobby') {
       syncHostSaveSelectionUI();
       onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+      refreshOnlineLobbyWarnings?.();
     }
   });
 
@@ -2042,6 +2098,7 @@ async function bootstrap(): Promise<void> {
       gameSpeed: lobby.gameSpeed,
       startStage: chosenBattle.hasSplashRecord ? 1 : 0,
       friendlyFire: lobby.friendlyFire,
+      friendlyFlagDamage: lobby.friendlyFlagDamage ?? false,
       randomStages: chosenBattle.mode === 'random' || chosenBattle.mode === 'roguelike',
       p1Name: onlineSession.localName,
       p2Name: onlineSession.peerName,

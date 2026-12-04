@@ -1,4 +1,4 @@
-import { DIFFICULTIES, DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } from '../../../../../data/constants';
+import { DIFFICULTIES, DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WEAPONS, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank, TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isBrick, isWater } from '../../../../../engine/tileMap';
@@ -231,6 +231,9 @@ export function bossCannon(engine: GameEngine, tank: TankEntity, pct = 15, coold
   }
 }
 
+/** Speed multiplier for boss skill projectiles so players have room to weave and line up straight shots */
+export const BOSS_SHELL_SPEED_SCALE = 0.72;
+
 /** Shell spawned from the boss hull center toward `dir` */
 export function bossShell(
   engine: GameEngine,
@@ -239,7 +242,20 @@ export function bossShell(
   dir: Direction,
   extra: { powerLvl?: number; life?: number; speed?: number; maxSpeed?: number; lifetimeMs?: number; perpSpread?: number } = {}
 ): void {
-  engine.spawnBullet({ weapon, dir, team: 0, ownerId: tank.id, x: tank.x + 8, y: tank.y + 8, ...extra });
+  const spec = WEAPONS[weapon];
+  const speed = Math.round((extra.speed ?? spec.initSpeed) * BOSS_SHELL_SPEED_SCALE);
+  const maxSpeed = Math.round((extra.maxSpeed ?? Math.max(spec.maxSpeed, extra.speed ?? 0)) * BOSS_SHELL_SPEED_SCALE);
+  engine.spawnBullet({
+    weapon,
+    dir,
+    team: 0,
+    ownerId: tank.id,
+    x: tank.x + 8,
+    y: tank.y + 8,
+    ...extra,
+    speed,
+    maxSpeed,
+  });
 }
 
 /**

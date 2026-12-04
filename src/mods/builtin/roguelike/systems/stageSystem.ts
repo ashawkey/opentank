@@ -35,9 +35,10 @@ const ACT1_TIER3_DOWNGRADE: readonly (readonly [number, number])[] = [
 const RECENT_FAMILIES = 2;
 const RECENT_TEMPLATES = 6;
 
-/** Co-op (2P) stage enemy scaling: 1.5x total enemies (capped at 50) and +2 concurrent cap */
+/** Per-stage total enemy caps (1P: max 40, 2P: ~1.5x up to max 80) and co-op concurrent bonus */
+export const SOLO_ENEMY_COUNT_CAP = 40;
 export const COOP_ENEMY_COUNT_MULT = 1.5;
-export const COOP_ENEMY_COUNT_CAP = 50;
+export const COOP_ENEMY_COUNT_CAP = 80;
 export const COOP_ENEMY_APPEAR_MAX_BONUS = 2;
 export const COOP_ENEMY_APPEAR_MAX_CAP = 18;
 
@@ -173,7 +174,10 @@ export function generateRoguelikeStageForNode(
   if (run.protocol >= 6) stage.enemyAppearMax = Math.min(15, stage.enemyAppearMax + 2);
   if (run.protocol >= 10) stage.enemyAppearMax = Math.min(16, stage.enemyAppearMax + 1);
 
-  stage.enemyCounts = run.playerCount === 2 ? scaleEnemyCountsForCoop(counts) : counts;
+  stage.enemyCounts =
+    run.playerCount === 2
+      ? scaleEnemyCountsForCoop(counts, COOP_ENEMY_COUNT_MULT, COOP_ENEMY_COUNT_CAP)
+      : scaleEnemyCountsForCoop(counts, 1, SOLO_ENEMY_COUNT_CAP);
 
   // Boss arena / vault structure touch-ups
   boss?.arena.postProcess?.(stage, rng);

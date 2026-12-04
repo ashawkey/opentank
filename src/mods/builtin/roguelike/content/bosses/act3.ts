@@ -1,4 +1,4 @@
-import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, WeaponType } from '../../../../../data/constants';
+import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, WEAPONS, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank, TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { getMainGunProfile, subCarrierWeapon } from '../weapons';
@@ -6,7 +6,7 @@ import { getPlayerBuild } from '../../state';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
 import { label } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
-import { bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, markBossMines, spawnBossTank, steerBoss } from './common';
+import { BOSS_SHELL_SPEED_SCALE, bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, markBossMines, spawnBossTank, steerBoss } from './common';
 import type { BossBehavior } from './types';
 
 /** Mirror Ace hull archetype (decoys share it, so they look the same) */
@@ -23,6 +23,9 @@ export function mirrorMainVolley(engine: GameEngine, tank: TankEntity, gun: Para
   const p = getMainGunProfile(gun, level);
   const dx = DIR_DX[tank.dir];
   const dy = DIR_DY[tank.dir];
+  const normalSpec = WEAPONS[WeaponType.Normal];
+  const speed = Math.round(normalSpec.initSpeed * BOSS_SHELL_SPEED_SCALE);
+  const maxSpeed = Math.round(normalSpec.maxSpeed * BOSS_SHELL_SPEED_SCALE);
   for (const s of p.shells) {
     engine.spawnBullet({
       weapon: WeaponType.Normal,
@@ -32,6 +35,8 @@ export function mirrorMainVolley(engine: GameEngine, tank: TankEntity, gun: Para
       x: tank.x + (dx + 1) * 8 + dy * s.off,
       y: tank.y + (dy + 1) * 8 + dx * s.off,
       perpSpread: s.spread,
+      speed,
+      maxSpeed,
       lifetimeMs: Math.max(400, Math.round(1800 * (1 + p.rangePct / 100))),
     });
   }

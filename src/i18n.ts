@@ -47,6 +47,7 @@ export interface Translations {
   optP1Name: string;
   optP2Name: string;
   optFriendlyFire: string;
+  optFriendlyFlagDamage: string;
   optRandomStages: string;
   optVolume: string;
   optMute: string;
@@ -161,6 +162,11 @@ export interface Translations {
   onlineBack: string;
   onlineDisconnect: string;
   onlineLobbyTitle: string;
+  onlineRoleHost: string;
+  onlineRoleGuest: string;
+  onlineRoleYou: string;
+  onlineHostOnlyNote: string;
+  onlineGuestSyncNote: string;
   onlineInputDelay: string;
   onlineStartMatch: string;
   onlineWaitingHostStart: string;
@@ -291,6 +297,7 @@ export const I18N: Record<Lang, Translations> = {
     optP1Name: 'P1 Name',
     optP2Name: 'P2 Name',
     optFriendlyFire: 'Friendly Fire',
+    optFriendlyFlagDamage: 'Friendly Flag Damage',
     optRandomStages: 'Random Stages',
     optVolume: 'Volume',
     optMute: 'Mute Audio',
@@ -399,6 +406,11 @@ export const I18N: Record<Lang, Translations> = {
     onlineBack: 'Back',
     onlineDisconnect: 'Disconnect',
     onlineLobbyTitle: 'P2P Connected — Lobby',
+    onlineRoleHost: 'HOST',
+    onlineRoleGuest: 'GUEST',
+    onlineRoleYou: 'YOU',
+    onlineHostOnlyNote: 'You are the Host — settings sync live to your partner.',
+    onlineGuestSyncNote: 'Synced live with Host (read-only).',
     onlineInputDelay: 'Input Delay',
     onlineStartMatch: 'Start Co-op Match',
     onlineWaitingHostStart: 'Waiting for Host to start the match...',
@@ -552,6 +564,7 @@ export const I18N: Record<Lang, Translations> = {
     optP1Name: '1P 名称',
     optP2Name: '2P 名称',
     optFriendlyFire: '友军伤害',
+    optFriendlyFlagDamage: '友军伤害旗帜',
     optRandomStages: '随机地图',
     optVolume: '音效音量',
     optMute: '静音',
@@ -660,6 +673,11 @@ export const I18N: Record<Lang, Translations> = {
     onlineBack: '返回',
     onlineDisconnect: '断开连接',
     onlineLobbyTitle: 'P2P 已连接 — 联机大厅',
+    onlineRoleHost: '房主',
+    onlineRoleGuest: '客机',
+    onlineRoleYou: '你',
+    onlineHostOnlyNote: '当前为房主 — 所有设置实时同步给队友',
+    onlineGuestSyncNote: '已与房主实时同步 · 仅房主可修改',
     onlineInputDelay: '输入延迟缓冲',
     onlineStartMatch: '开始联机游戏',
     onlineWaitingHostStart: '等待房主开始游戏...',

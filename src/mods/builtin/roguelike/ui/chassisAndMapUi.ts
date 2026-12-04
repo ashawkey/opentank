@@ -3,6 +3,7 @@ import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
 import { getChassisDef } from '../content/chassis';
 import { getRelicDef } from '../content/relics';
+import { describeRelicAtStack } from '../systems/lootSystem';
 import { getMainGunDef, getSubWeaponLevelText } from '../content/weapons';
 import { CHASSIS_TANK_SPRITE_COL, getLocalizedWeaponName } from '../render/visualRegistry';
 import { getMainMagStats, getMainRangeTiles, getMoveSpeedPct } from '../core/statPipeline';
@@ -57,7 +58,7 @@ export function ownedRelics(b: PlayerBuildState): { def: RelicDef; stacks: numbe
 /** Compact relic row: icon + name + one-line effect */
 export function relicRowHtml(def: RelicDef, lang: Lang, locked = false, stacks = 1): string {
   const name = locked ? '???' : `${resolveLocalizedText(def.name, lang)}${stacks > 1 ? ` ×${stacks}` : ''}`;
-  const desc = locked ? (lang === 'zh' ? '尚未发现' : 'Undiscovered') : resolveLocalizedText(def.description, lang);
+  const desc = locked ? (lang === 'zh' ? '尚未发现' : 'Undiscovered') : describeRelicAtStack(def, stacks, lang);
   return `<div class="rl-row ${locked ? 'r-locked' : RARITY_ROW[def.rarity]}">
     <span class="rl-icon-well sm w-${locked ? 'silver' : RARITY_TONE[def.rarity]}" style="width:30px;height:30px;position:relative;">${glyph(def.id, 1, locked ? 'rl-sprite-mystery' : '')}${stackBadge(stacks)}</span>
     <div class="rl-row-text">
@@ -70,7 +71,7 @@ export function relicRowHtml(def: RelicDef, lang: Lang, locked = false, stacks =
 /** Relic icon chip with hover tooltip (name + effect) */
 export function relicChipHtml(def: RelicDef, lang: Lang, stacks = 1): string {
   const name = `${resolveLocalizedText(def.name, lang)}${stacks > 1 ? ` ×${stacks}` : ''}`;
-  const tip = `${name}\n${resolveLocalizedText(def.description, lang)}`;
+  const tip = `${name}\n${describeRelicAtStack(def, stacks, lang)}`;
   return `<span class="rl-icon-well w-${RARITY_TONE[def.rarity]}" style="width:30px;height:30px;border-width:3px;position:relative;" data-tip="${escapeAttr(tip)}">${glyph(def.id, 1)}${stackBadge(stacks)}</span>`;
 }
 

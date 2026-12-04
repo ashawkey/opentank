@@ -552,6 +552,123 @@ export function applyOffer(
   return false;
 }
 
+/** Formats a relic's effect at `stacks` (1 = base description; 2+ = exact combined effect at that stack count) */
+export function describeRelicAtStack(def: RelicDef, stacks: number, lang: 'en' | 'zh'): string {
+  const s = Math.max(1, stacks);
+  if (s <= 1) return nameOf(def.description, lang);
+  const zh = lang === 'zh';
+  const ord = (n: number) => (n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
+  switch (def.id) {
+    case 'reactive_armor':
+      return zh ? `车体上限 +${s}。` : `Max Hull +${s}.`;
+    case 'turbo_tracks':
+      return zh ? `移动速度 +${20 * s}%。` : `Move speed +${20 * s}%.`;
+    case 'high_velocity':
+      return zh ? `炮弹飞行速度 +${30 * s}%。` : `Shell speed +${30 * s}%.`;
+    case 'extended_barrel':
+      return zh ? `主炮射程 +${35 * s}%，弹速 +${20 * s}%。` : `Main cannon range +${35 * s}% and shell speed +${20 * s}%.`;
+    case 'quick_breech':
+      return zh ? `主炮换弹时间 -${25 * s}%。` : `Main cannon magazine reload -${25 * s}%.`;
+    case 'ammo_scavenger': {
+      const lo = s === 2 ? 4 : 3;
+      const hi = s === 2 ? 10 : 8;
+      return zh
+        ? `击杀会积累弹药：每 ${lo}~${hi} 次击杀回复 1 发副武器弹药（范围型副炮需求更高）。`
+        : `Kills bank ammo: ${lo}-${hi} kills return 1 sub-weapon round, crowd-clearing subs need more.`;
+    }
+    case 'scrap_magnet':
+      return zh ? `金币磁吸范围 +${100 * s}%。` : `Gold pickup radius +${100 * s}%.`;
+    case 'repair_nanites':
+      return zh ? `完美战斗（车体与基地无损）后修复 ${s} 点车体。` : `After a perfect battle, repair ${s} Hull.`;
+    case 'tactical_blueprint':
+      return zh ? `每次战后奖励可多刷新 ${s} 次。` : `+${s} rerolls on every battle reward.`;
+    case 'bounty_ledger':
+      return zh ? `红色坦克掉落 ${s + 1} 倍金币。` : `Red tanks drop ${s + 1}x Gold.`;
+    case 'medic_beacon':
+      return zh
+        ? `敌军掉落黄心（+1 车体）的概率由 5% 提升至 ${5 + 5 * s}%。`
+        : `Enemy Heart drop chance 5% → ${5 + 5 * s}%.`;
+    case 'ricochet_alloy':
+      return zh ? `主炮炮弹撞墙后多反弹 ${s} 次。` : `Main cannon shells bounce off walls ${s} more times.`;
+    case 'extended_mag':
+      return zh ? `副武器弹药上限 +${50 * s}%。` : `Sub-weapon max ammo +${50 * s}%.`;
+    case 'scrap_crane':
+      return zh ? `每场战斗胜利额外获得 ${15 * s} 金币。` : `Each won battle pays +${15 * s} Gold.`;
+    case 'field_toolkit':
+      return zh ? `修理厂维修额外修复 ${s} 点车体。` : `Depot repairs restore +${s} Hull.`;
+    case 'pressure_chamber':
+      return zh ? `每第 3 次主炮射击伤害 +${s}（可贯穿）。` : `Every 3rd main cannon shot deals +${s} damage (pierces).`;
+    case 'hunter_protocol':
+      return zh ? `对精英与首领的命中伤害 +${s}。` : `Hits on Elites and Bosses deal +${s} damage.`;
+    case 'capacitor_cell':
+      return zh ? `护盾上限 +${s}（每场战斗开始时充满）。` : `Max Shield +${s}.`;
+    case 'shield_regenerator': {
+      const sec = Math.max(2, 8 - 2 * (s - 1));
+      return zh ? `连续 ${sec} 秒未受伤时，恢复 1 层护盾。` : `After ${sec}s without damage, recharge 1 Shield.`;
+    }
+    case 'cryo_capacitor':
+      return zh ? `电磁冻结掉率翻倍，且冻结时间延长 ${3 * s} 秒。` : `EMP Freeze drops twice as often and lasts ${3 * s}s longer.`;
+    case 'shockwave_amplifier':
+      return zh
+        ? `全屏震荡掉率翻倍，伤害 +${3 * s}（无视首领单次伤限）。`
+        : `Shockwave drops twice as often and deals +${3 * s} damage (ignores the Boss cap).`;
+    case 'aegis_extender':
+      return zh ? `无敌头盔掉率翻倍，且无敌时间延长 ${3 * s} 秒。` : `Aegis drops twice as often and lasts ${3 * s}s longer.`;
+    case 'shrapnel_pierce':
+      return zh ? '副武器击杀时向四个方向射出 4 发破片。' : 'Sub-weapon kills fire 4 shrapnel shots in all directions.';
+    case 'static_sniper':
+      return zh ? `静止 1 秒后，下一次命中伤害 +${2 * s}。` : `After standing still 1s, your next hit deals +${2 * s} damage.`;
+    case 'mine_magnetizer': {
+      const every = Math.max(2, 5 - (s - 1));
+      return zh ? `每第 ${every} 次击杀在残骸处留下一枚地雷。` : `Every ${ord(every)} kill leaves a mine on the wreck.`;
+    }
+    case 'salvage_plating':
+      return zh ? `击杀精英时修复 ${s} 点车体。` : `Killing an Elite repairs ${s} Hull.`;
+    case 'double_tap':
+      return zh ? '每第 3 次主炮射击会在 0.12 秒后再追加一轮。' : 'Every 3rd main cannon shot fires again 0.12s later.';
+    case 'sabot_rounds':
+      return zh ? `主炮弹速 +${60 * s}%，射程 +${30 * s}%。` : `Main cannon shell speed +${60 * s}% and range +${30 * s}%.`;
+    case 'aux_memory_sea':
+      return zh ? `抵挡 ${s} 次致命伤害，随后此核心碎裂。` : `Survive ${s} fatal hits, then this core shatters.`;
+    case 'extended_drum':
+      return zh ? `主炮弹匣 +${2 * s} 发。` : `Main cannon magazine +${2 * s} rounds.`;
+    case 'first_round':
+      return zh ? `换弹后的第一发伤害 +${s}（可贯穿）。` : `The first round after a reload deals +${s} damage (pierces).`;
+    case 'mine_satchel':
+      return zh ? `副武器为战术地雷时，弹药上限 +${100 * s}%。` : `With Mines as your sub-weapon, max ammo +${100 * s}%.`;
+    case 'coin_purse':
+      return zh ? `金币收益 +${15 * s}%。` : `Gold +${15 * s}%.`;
+    case 'sandbag_wall':
+      return zh ? `基地耐久上限 +${s}。` : `Base max HP +${s}.`;
+    case 'streak_banner':
+      return zh ? `连杀计时延长 ${50 * s}%。` : `Your combo timer lasts ${50 * s}% longer.`;
+    case 'spare_parts':
+      return zh ? `拾取黄心时额外修复 ${s} 点车体。` : `Hearts repair +${s} more Hull.`;
+    case 'twin_linkage':
+      return zh ? `装备双联主炮时，主炮弹匣 +${s} 发。` : `With the Twin Cannon mounted, magazine +${s} rounds.`;
+    case 'choke_bore':
+      return zh ? `装备霰弹主炮时，主炮射程 +${35 * s}%。` : `With the Scatter Cannon, main cannon range +${35 * s}%.`;
+    case 'cooling_jacket':
+      return zh ? `装备转轮机炮时，弹速与射程 +${25 * s}%。` : `With the Gatling Cannon, shell speed and range +${25 * s}%.`;
+    case 'buddy_beacon':
+      return zh ? `队友每次击杀时，你获得 ${3 * s} 金币。` : `When your partner gets a kill, gain ${3 * s} Gold.`;
+    case 'run_and_gun':
+      return zh ? `移动中主炮射击间隔 -${20 * s}%。` : `While moving, fire interval -${20 * s}%.`;
+    case 'shell_recycler':
+      return zh
+        ? `主炮射击会积累副武器弹药：每 6~12 发回复 ${s} 发（范围型副炮需求更高）。`
+        : `Main cannon shots bank sub-weapon ammo: 6-12 shots return ${s} rounds, crowd-clearing subs need more.`;
+    case 'field_medic_kit':
+      return zh ? `每场战斗胜利后，队友修复 ${s} 点车体。` : `After each won battle, your partner repairs ${s} Hull.`;
+    case 'courier_beacon':
+      return zh ? `每次奇遇结算后获得 +${15 * s} 金币。` : `After each field event, gain +${15 * s} Gold.`;
+    case 'field_rations':
+      return zh ? `每次奇遇结算后修复 ${s} 点车体。` : `After each field event, repair ${s} Hull.`;
+    default:
+      return nameOf(def.description, lang);
+  }
+}
+
 /** Human-readable title + one-line description for any offer */
 export function describeOffer(
   build: PlayerBuildState,
@@ -565,15 +682,11 @@ export function describeOffer(
     case 'relic': {
       const def = getRelicDef(refId);
       const owned = getRelicStacks(build, refId);
-      const max = def ? getRelicMaxStacks(def) : 1;
-      let desc = def ? nameOf(def.description, lang) : '';
-      if (def && max > 1) {
-        const stackNote = owned > 0 ? (zh ? `已有 ${owned} 层 → ${owned + 1}/${max} 层` : `Owned ${owned} → ${owned + 1}/${max}`) : zh ? `可叠加 ${max} 层` : `Stacks up to ${max}`;
-        const extra = def.stackDesc ? `${zh ? '，' : ': '}${nameOf(def.stackDesc, lang)}` : '';
-        desc += zh ? `（${stackNote}${extra}）` : ` (${stackNote}${extra})`;
-      }
+      const next = owned + 1;
+      const desc = def ? describeRelicAtStack(def, next, lang) : '';
+      const baseTitle = def ? nameOf(def.name, lang) : refId;
       return {
-        title: def ? nameOf(def.name, lang) : refId,
+        title: owned > 0 ? `${baseTitle} ×${next}` : baseTitle,
         desc,
         tag: zh ? '遗物' : 'RELIC',
         rarity: def?.rarity,

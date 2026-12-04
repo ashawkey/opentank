@@ -127,6 +127,7 @@ export interface GameOptions {
   shadowAlpha: number;     // 0..255
   volume: number;          // 0..100
   friendlyFire: boolean;
+  friendlyFlagDamage: boolean;
   showFps: boolean;
   randomStages: boolean;
   crispScaling: boolean;
@@ -142,6 +143,7 @@ export const DEFAULT_OPTIONS: GameOptions = {
   shadowAlpha: 128,
   volume: 80,
   friendlyFire: false,
+  friendlyFlagDamage: false,
   showFps: false,
   randomStages: false,
   crispScaling: true,
@@ -228,6 +230,7 @@ export interface OnlineMatchConfig {
   gameSpeed: number;
   startStage: number;
   friendlyFire: boolean;
+  friendlyFlagDamage?: boolean;
   randomStages: boolean;
   p1Name: string;
   p2Name: string;
@@ -236,6 +239,7 @@ export interface OnlineMatchConfig {
 export interface EngineCallbacks {
   onPlaySfx?: (name: string, volumeScale?: number) => void;
   onStateChange?: (state: GameScreenState) => void;
+  onAutoSaveRequest?: () => void;
 }
 
 interface StageStartSnapshot {
@@ -619,6 +623,7 @@ export class GameEngine {
       gameSpeed: config.gameSpeed,
       startStage: saveSlot ? saveSlot.stageIndex : config.startStage,
       friendlyFire: config.friendlyFire,
+      friendlyFlagDamage: config.friendlyFlagDamage ?? false,
       randomStages: saveSlot ? false : config.randomStages,
       p1Name,
       p2Name,
@@ -1988,7 +1993,8 @@ export class GameEngine {
       const bRect: Rect = { x: b.x + 1, y: b.y + 1, w: 14, h: 14 };
 
       // 2a. Check Flag hit (exact 0x4951f0: deducts min(flagLife=1, b.life) so AP/Explose LV2+ pierces invuln Flag!)
-      if (this.flag.alive && rectsOverlap(bRect, flagRect)) {
+      // Friendly projectiles (team > 0) skip Flag unless friendlyFlagDamage is enabled.
+      if (this.flag.alive && rectsOverlap(bRect, flagRect) && (b.team <= 0 || this.options.friendlyFlagDamage)) {
         const dmg = Math.min(1, b.life);
         if (this.flag.invulnMs <= 0) {
           this.destroyFlag();
@@ -2224,8 +2230,8 @@ export class GameEngine {
         applyExplosionWallDamage(exp, this.map, this.rng);
       }
 
-      // Damage Flag if alive and not invulnerable
-      if (this.flag.alive && this.flag.invulnMs <= 0) {
+      // Damage Flag if alive and not invulnerable (friendly blasts skip Flag unless friendlyFlagDamage is enabled)
+      if (this.flag.alive && this.flag.invulnMs <= 0 && (exp.team <= 0 || this.options.friendlyFlagDamage)) {
         const { dmg } = this.computeExplosionDamage(exp, flagRect);
         if (dmg > 0) {
           this.destroyFlag();
@@ -3794,6 +3800,11 @@ export class GameEngine {
     }
     this.highScores.sort((a, b) => b.score - a.score);
     this.highScores = this.highScores.slice(0, 10);
+  }
+
+  /** Requests the host shell to persist an auto-save snapshot (e.g. between Roguelike DAG nodes) */
+  requestAutoSave(): void {
+    this.callbacks.onAutoSaveRequest?.();
   }
 
   exportSaveSlot(battleName?: string): SaveSlotData {

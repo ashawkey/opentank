@@ -159,6 +159,10 @@
                       <input id="opt-friendly-fire" type="checkbox" />
                       <span data-i18n="optFriendlyFire">Friendly Fire</span>
                     </label>
+                    <label class="check-row">
+                      <input id="opt-friendly-flag" type="checkbox" />
+                      <span data-i18n="optFriendlyFlagDamage">Friendly Flag Damage</span>
+                    </label>
                   </div>
                 </div>
                 <div class="settings-action-row">
@@ -442,23 +446,28 @@
                   <span class="online-lobby-badge" data-i18n="onlineLobbyTitle">P2P Connected — Lobby</span>
                   <span id="online-lobby-ping" class="online-ping-tag">-- ms</span>
                 </div>
+                <div id="online-lobby-role-note" class="online-lobby-role-note"></div>
                 <div class="online-lobby-players">
                   <div class="online-player-card">
                     <span class="slot-name">P1</span>
-                    <span id="online-lobby-p1">Player 1</span>
+                    <span id="online-lobby-p1" class="online-player-name">Player 1</span>
+                    <span id="online-p1-you" class="online-you-tag hidden" data-i18n="onlineRoleYou">YOU</span>
+                    <span class="online-role-tag host" data-i18n="onlineRoleHost">HOST</span>
                   </div>
                   <div class="online-player-card">
                     <span class="slot-name">P2</span>
-                    <span id="online-lobby-p2">Player 2</span>
+                    <span id="online-lobby-p2" class="online-player-name">Player 2</span>
+                    <span id="online-p2-you" class="online-you-tag hidden" data-i18n="onlineRoleYou">YOU</span>
+                    <span class="online-role-tag guest" data-i18n="onlineRoleGuest">GUEST</span>
                   </div>
                 </div>
                 <div id="online-stage-mismatch" class="online-warn hidden" data-i18n="onlineStageMismatch"></div>
                 <div class="online-save-row">
-                  <label>
+                  <label class="online-save-label">
                     <span data-i18n="onlineStartModeLabel">Start / Resume Save</span>
                     <select id="online-opt-save"></select>
+                    <div id="online-lobby-save-preview" class="online-save-preview hidden"></div>
                   </label>
-                  <div id="online-lobby-save-preview" class="online-save-preview hidden"></div>
                 </div>
                 <div class="form-grid online-lobby-grid">
                   <label>
@@ -514,6 +523,10 @@
                       <input id="online-opt-friendly" type="checkbox" />
                       <span data-i18n="optFriendlyFire">Friendly Fire</span>
                     </label>
+                    <label class="check-row">
+                      <input id="online-opt-friendly-flag" type="checkbox" />
+                      <span data-i18n="optFriendlyFlagDamage">Friendly Flag Damage</span>
+                    </label>
                   </div>
                 </div>
                 <p class="online-hint" data-i18n="onlineControlsHint">Both P1 and P2 use WASD + U / I.</p>
@@ -562,6 +575,7 @@
 
         <!-- In-Game Online HUD Pill & Status Banner -->
         <div id="online-hud-pill" class="online-hud-pill hidden"></div>
+        <div id="online-desync-badge" class="online-desync-badge hidden" aria-label="Sync warning">!</div>
         <div id="online-banner" class="online-banner hidden">
           <span id="online-banner-text"></span>
           <button id="btn-online-banner-solo" class="game-btn hidden" data-i18n="onlineContinueSoloBtn">Continue Solo</button>

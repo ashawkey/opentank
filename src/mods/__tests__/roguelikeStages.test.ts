@@ -6,6 +6,7 @@ import {
   COOP_ENEMY_APPEAR_MAX_BONUS,
   COOP_ENEMY_APPEAR_MAX_CAP,
   COOP_ENEMY_COUNT_CAP,
+  SOLO_ENEMY_COUNT_CAP,
   generateRoguelikeStageForNode,
   scaleEnemyCountsForCoop,
 } from '../builtin/roguelike/systems/stageSystem';
@@ -113,33 +114,38 @@ describe('Iron Protocol stage generation', () => {
     }
   });
 
-  it('scales 2P stage enemy counts (~1.5x, capped at 50) and raises concurrent enemy cap', () => {
+  it('caps 1P enemy counts at 40, scales 2P enemy counts (~1.5x, capped at 80), and raises concurrent enemy cap', () => {
     const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
-    // Unit check on cap clamping: large pools cap cleanly at 50
-    const capped = scaleEnemyCountsForCoop([20, 15, 10, 0, 0, 5]);
-    expect(sum(capped)).toBe(COOP_ENEMY_COUNT_CAP);
+    // Unit check on cap clamping: large pools cap cleanly at 80 (2P) and 40 (1P)
+    const capped2P = scaleEnemyCountsForCoop([25, 20, 15, 0, 0, 5]);
+    expect(sum(capped2P)).toBe(COOP_ENEMY_COUNT_CAP);
+    const capped1P = scaleEnemyCountsForCoop([25, 20, 15, 0, 0, 5], 1, SOLO_ENEMY_COUNT_CAP);
+    expect(sum(capped1P)).toBe(SOLO_ENEMY_COUNT_CAP);
 
     const types: NodeType[] = ['skirmish', 'elite', 'blitz', 'vault', 'boss'];
-    for (const type of types) {
-      const soloRun = createFreshRunState();
-      soloRun.act = 2;
-      soloRun.playerCount = 1;
-      const coopRun = createFreshRunState();
-      coopRun.act = 2;
-      coopRun.playerCount = 2;
-      const node: SectorNode = { id: `n-${type}`, act: 2, floor: 6, col: 2, type, nextIds: [], visited: false };
-      const soloStage = generateRoguelikeStageForNode(soloRun, node, new DelphiRng(4242), 2);
-      const coopStage = generateRoguelikeStageForNode(coopRun, node, new DelphiRng(4242), 2);
-      const soloTotal = sum(soloStage.enemyCounts);
-      const coopTotal = sum(coopStage.enemyCounts);
+    for (const act of [1, 2, 3]) {
+      for (const type of types) {
+        const soloRun = createFreshRunState();
+        soloRun.act = act;
+        soloRun.playerCount = 1;
+        const coopRun = createFreshRunState();
+        coopRun.act = act;
+        coopRun.playerCount = 2;
+        const node: SectorNode = { id: `n-${act}-${type}`, act, floor: 6, col: 2, type, nextIds: [], visited: false };
+        const soloStage = generateRoguelikeStageForNode(soloRun, node, new DelphiRng(4242), 2);
+        const coopStage = generateRoguelikeStageForNode(coopRun, node, new DelphiRng(4242), 2);
+        const soloTotal = sum(soloStage.enemyCounts);
+        const coopTotal = sum(coopStage.enemyCounts);
 
-      expect(coopTotal).toBeLessThanOrEqual(COOP_ENEMY_COUNT_CAP);
-      if (soloTotal < COOP_ENEMY_COUNT_CAP) {
-        expect(coopTotal).toBeGreaterThan(soloTotal);
+        expect(soloTotal).toBeLessThanOrEqual(SOLO_ENEMY_COUNT_CAP);
+        expect(coopTotal).toBeLessThanOrEqual(COOP_ENEMY_COUNT_CAP);
+        if (soloTotal < COOP_ENEMY_COUNT_CAP) {
+          expect(coopTotal).toBeGreaterThan(soloTotal);
+        }
+        expect(coopStage.enemyAppearMax).toBe(
+          Math.min(COOP_ENEMY_APPEAR_MAX_CAP, soloStage.enemyAppearMax + COOP_ENEMY_APPEAR_MAX_BONUS)
+        );
       }
-      expect(coopStage.enemyAppearMax).toBe(
-        Math.min(COOP_ENEMY_APPEAR_MAX_CAP, soloStage.enemyAppearMax + COOP_ENEMY_APPEAR_MAX_BONUS)
-      );
     }
   });
 });

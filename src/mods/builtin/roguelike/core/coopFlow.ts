@@ -502,6 +502,16 @@ export class CoopFlow {
     this.afterStateChange();
   }
 
+  /** Sync engine.stageNumber with the active DAG node so auto-save labels reflect the current floor */
+  private syncStageNumber(run: RunState): void {
+    const node = findSectorNode(run.sectorMap, run.currentNodeId);
+    if (node) {
+      this.engine.stageNumber = (run.act - 1) * 12 + node.floor + 1;
+    } else if (run.sectorMap) {
+      this.engine.stageNumber = (run.act - 1) * 12 + 1;
+    }
+  }
+
   /** Shared post-apply hook: runs on host and guest after the same state is in place */
   private afterStateChange(): void {
     const run = this.run;
@@ -509,21 +519,43 @@ export class CoopFlow {
     if (effect) {
       run.pendingEffect = null;
       if (effect === 'start_battle') {
-        const node = findSectorNode(run.sectorMap, run.currentNodeId);
+        this.syncStageNumber(run);
         this.engine.simulationHeld = false;
-        this.engine.stageNumber = (run.act - 1) * 12 + (node?.floor ?? 0) + 1;
         this.engine.beginStage(true);
       } else if (effect === 'return_title') {
-        run.active = false;
+        const resumable =
+          run.active &&
+          run.phase !== 'chassis_pick' &&
+          run.phase !== 'victory' &&
+          run.phase !== 'defeat';
+        if (resumable) {
+          this.syncStageNumber(run);
+          this.engine.requestAutoSave();
+        }
         if (this.engine.net) {
           // Online: the host ends the match for both peers (guest follows via the lobby message)
+          run.active = false;
           this.engine.net.leaveToLobby();
         } else {
+          // Local: keep run.active when leaving mid-run so Continue on Title resumes cleanly
+          if (!resumable) run.active = false;
           this.engine.returnToTitle();
         }
       }
     } else {
       this.engine.simulationHeld = run.active && isHeldPhase(run.phase);
+      if (
+        run.active &&
+        (run.phase === 'sector_map' ||
+          run.phase === 'shop' ||
+          run.phase === 'depot' ||
+          run.phase === 'event' ||
+          run.phase === 'reward_draft' ||
+          run.phase === 'boss_reward')
+      ) {
+        this.syncStageNumber(run);
+        this.engine.requestAutoSave();
+      }
     }
     this.onChange?.();
   }

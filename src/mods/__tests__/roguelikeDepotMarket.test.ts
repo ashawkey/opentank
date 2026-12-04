@@ -343,4 +343,30 @@ describe('Sector map node distribution', () => {
     expect(run.actLaws).toHaveLength(2);
     expect(run.actLaws![0]).toBe(first);
   });
+
+  it('stackable relic descriptions show only the resulting effect after selection without stacking notes', () => {
+    const run = createFreshRunState('vanguard', 0);
+    const b = run.players['1'];
+
+    // Unowned: shows 1-stack effect only, no "可叠加" / "Stacks up to" / "每层" boilerplate
+    const firstZh = describeOffer(b, 'relic', 'first_round', 'zh');
+    expect(firstZh.desc).toBe('换弹后的第一发伤害 +1（可贯穿）。');
+    expect(firstZh.desc).not.toContain('可叠加');
+    expect(firstZh.desc).not.toContain('每层');
+
+    // Owned 1 stack: shows the resulting 2-stack effect directly
+    b.relics['first_round'] = 1;
+    const secondZh = describeOffer(b, 'relic', 'first_round', 'zh');
+    expect(secondZh.title).toContain('×2');
+    expect(secondZh.desc).toBe('换弹后的第一发伤害 +2（可贯穿）。');
+    expect(secondZh.desc).not.toContain('已有');
+    expect(secondZh.desc).not.toContain('每层');
+
+    const dtFirst = describeOffer(b, 'relic', 'double_tap', 'zh');
+    expect(dtFirst.desc).toContain('第 4 次');
+    b.relics['double_tap'] = 1;
+    const dtSecond = describeOffer(b, 'relic', 'double_tap', 'zh');
+    expect(dtSecond.desc).toContain('第 3 次');
+    expect(dtSecond.desc).not.toContain('满层');
+  });
 });
