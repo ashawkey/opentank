@@ -25,10 +25,11 @@ import { describeOffer } from './lootSystem';
 /** Display / evaluation order of the depot cards */
 export const DEPOT_CHOICES: readonly DepotChoiceId[] = ['heal', 'base', 'main', 'sub', 'refill', 'supply'];
 
-/** Hull repaired by a Depot (dropped to 2 at Protocol 8+; +1 per Field Toolkit). 0 with Chrono-Trigger Core. */
+/** Hull & Base repaired by a Depot (dropped to 1 at Protocol 8+; +1 Hull per Field Toolkit). 0 Hull with Chrono-Trigger Core. */
 export const DEPOT_HEAL_BASE = 3;
-export const DEPOT_HEAL_PROTOCOL8 = 2;
+export const DEPOT_HEAL_PROTOCOL8 = 1;
 export const DEPOT_BASE_REPAIR = 2;
+export const DEPOT_BASE_REPAIR_PROTOCOL8 = 1;
 export const DEPOT_SUPPLY_GOLD = 80;
 
 export function getDepotRepairAmount(run: RunState, playerNum: 1 | 2): number {
@@ -36,6 +37,10 @@ export function getDepotRepairAmount(run: RunState, playerNum: 1 | 2): number {
   if (hasRelic(b, 'boss_hyper_overclock')) return 0;
   const base = run.protocol >= 8 ? DEPOT_HEAL_PROTOCOL8 : DEPOT_HEAL_BASE;
   return base + getRelicStacks(b, 'field_toolkit');
+}
+
+export function getDepotBaseRepairAmount(run: RunState): number {
+  return run.protocol >= 8 ? DEPOT_BASE_REPAIR_PROTOCOL8 : DEPOT_BASE_REPAIR;
 }
 
 function subAmmoMax(b: ReturnType<typeof getPlayerBuild>): number {
@@ -73,7 +78,7 @@ export function applyDepotChoice(run: RunState, playerNum: 1 | 2, choice: DepotC
       repairHull(b, getDepotRepairAmount(run, playerNum));
       return true;
     case 'base':
-      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + DEPOT_BASE_REPAIR);
+      run.flagHp = Math.min(run.flagMaxHp, run.flagHp + getDepotBaseRepairAmount(run));
       return true;
     case 'main':
     case 'sub':
@@ -108,13 +113,15 @@ export function describeDepotChoice(
         tone: 'jade',
       };
     }
-    case 'base':
+    case 'base': {
+      const amt = getDepotBaseRepairAmount(run);
       return {
         title: zh ? '修复基地' : 'Repair Base',
-        tag: `+${DEPOT_BASE_REPAIR} ${zh ? '基地' : 'BASE'}`,
-        desc: zh ? `修复 ${DEPOT_BASE_REPAIR} 点基地耐久。` : `Repair ${DEPOT_BASE_REPAIR} Base HP.`,
+        tag: `+${amt} ${zh ? '基地' : 'BASE'}`,
+        desc: zh ? `修复 ${amt} 点基地耐久。` : `Repair ${amt} Base HP.`,
         tone: 'blue',
       };
+    }
     case 'main':
     case 'sub': {
       const d = describeOffer(b, 'upgrade', choice, lang);

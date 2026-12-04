@@ -17,7 +17,7 @@ import { getEligibleRelics } from '../builtin/roguelike/systems/lootSystem';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
 import { createFreshRunState, getRunState, grantRelicToBuild, switchSubWeapon } from '../builtin/roguelike/state';
 import { promoteTankToElite } from '../builtin/roguelike/systems/combatSystem';
-import { actAiPeriodMult, eliteAffixCount, onEnemySpawn } from '../builtin/roguelike/systems/foeSystem';
+import { actAiPeriodMult, eliteAffixCount, onEnemySpawn, PHASE_CD_MS } from '../builtin/roguelike/systems/foeSystem';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 import { ensureFoe, getFoe } from '../builtin/roguelike/systems/specialWeapons';
 import type { RunState } from '../builtin/roguelike/types';
@@ -582,5 +582,78 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     const m1 = generateSectorMap(2, 0, new DelphiRng(9));
     const m2 = generateSectorMap(2, 0, new DelphiRng(9));
     expect(JSON.stringify(m1)).toBe(JSON.stringify(m2));
+  });
+
+  it('Phase elite blinks locally in a random direction (8s cd); Reflect deflects ~50% of normal shells without shooting back', () => {
+    const { engine, run, pTank, spawnEnemy } = boot(405);
+    for (let y = 1; y <= 30; y++) {
+      for (let x = 1; x <= 40; x++) {
+        engine.map.set0(x, y, -1);
+        engine.map.set1(x, y, -1, false);
+      }
+    }
+    const phaseElite = spawnEnemy(20 * 16, 14 * 16, 20);
+    promoteTankToElite(engine, run, phaseElite, ['haste']);
+    const meta = ensureFoe(run, phaseElite.id);
+    const dirsSeen = new Set<string>();
+    for (let k = 0; k < 24; k++) {
+      phaseElite.x = 20 * 16;
+      phaseElite.y = 14 * 16;
+      run.dangers = [];
+      meta.abilityCdMs = 0;
+      step(engine, 1);
+      expect(meta.abilityCdMs).toBe(PHASE_CD_MS);
+      const d = run.dangers?.find((x) => x.kind === 'phase' && x.ownerId === phaseElite.id);
+      expect(d).toBeDefined();
+      const dx = d!.x - 16 - phaseElite.x;
+      const dy = d!.y - 16 - phaseElite.y;
+      expect(Math.hypot(dx, dy)).toBeGreaterThanOrEqual(2 * 16);
+      expect(Math.hypot(dx, dy)).toBeLessThanOrEqual(10 * 16);
+      dirsSeen.add(Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 'R' : 'L') : dy > 0 ? 'D' : 'U');
+    }
+    expect(dirsSeen.size).toBeGreaterThanOrEqual(3);
+    phaseElite.dead = true;
+
+    // Reflect: ~50% of normal shells deal 0 damage, never spawns reflected enemy shells, and special weapons always land
+    const reflElite = spawnEnemy(12 * 16, 12 * 16, 100);
+    promoteTankToElite(engine, run, reflElite, ['reflect']);
+    reflElite.armor = reflElite.maxArmor = 200;
+    let normalBlocked = 0;
+    const totalShots = 60;
+    for (let i = 0; i < totalShots; i++) {
+      const sh = engine.spawnBullet({
+        weapon: WeaponType.Normal,
+        dir: Direction.Up,
+        team: 1,
+        ownerId: pTank.id,
+        x: reflElite.x + 8,
+        y: reflElite.y + 8,
+        life: 1,
+      });
+      const before = reflElite.armor;
+      engine.damageTank(reflElite, 2, 1, pTank.id);
+      if (reflElite.armor === before) normalBlocked++;
+      sh.dead = true;
+    }
+    expect(normalBlocked).toBeGreaterThan(10);
+    expect(normalBlocked).toBeLessThan(totalShots - 10);
+    expect(engine.bullets.some((b) => !b.dead && b.ownerId === reflElite.id)).toBe(false);
+
+    // Special weapon (e.g. Armor-Piercing) is not deflected by Reflect
+    for (let i = 0; i < 10; i++) {
+      const sp = engine.spawnBullet({
+        weapon: WeaponType.Armor,
+        dir: Direction.Up,
+        team: 1,
+        ownerId: pTank.id,
+        x: reflElite.x + 8,
+        y: reflElite.y + 8,
+        life: 2,
+      });
+      const before = reflElite.armor;
+      engine.damageTank(reflElite, 2, 1, pTank.id);
+      expect(reflElite.armor).toBeLessThan(before);
+      sp.dead = true;
+    }
   });
 });

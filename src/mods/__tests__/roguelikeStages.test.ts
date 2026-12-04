@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { PLAY_COLS, PLAY_ROWS } from '../../data/constants';
 import { DelphiRng } from '../../engine/rng';
 import { createFreshRunState } from '../builtin/roguelike/state';
-import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
+import {
+  COOP_ENEMY_APPEAR_MAX_BONUS,
+  COOP_ENEMY_APPEAR_MAX_CAP,
+  COOP_ENEMY_COUNT_CAP,
+  generateRoguelikeStageForNode,
+  scaleEnemyCountsForCoop,
+} from '../builtin/roguelike/systems/stageSystem';
 import type { NodeType, SectorNode } from '../builtin/roguelike/types';
 import { MAP_TEMPLATES } from '../../data/randomMapGenerator';
 
@@ -104,6 +110,36 @@ describe('Iron Protocol stage generation', () => {
         }
         expect(sealed, `seed ${seed} floor ${floor} ${type}`).toEqual([]);
       }
+    }
+  });
+
+  it('scales 2P stage enemy counts (~1.5x, capped at 50) and raises concurrent enemy cap', () => {
+    const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
+    // Unit check on cap clamping: large pools cap cleanly at 50
+    const capped = scaleEnemyCountsForCoop([20, 15, 10, 0, 0, 5]);
+    expect(sum(capped)).toBe(COOP_ENEMY_COUNT_CAP);
+
+    const types: NodeType[] = ['skirmish', 'elite', 'blitz', 'vault', 'boss'];
+    for (const type of types) {
+      const soloRun = createFreshRunState();
+      soloRun.act = 2;
+      soloRun.playerCount = 1;
+      const coopRun = createFreshRunState();
+      coopRun.act = 2;
+      coopRun.playerCount = 2;
+      const node: SectorNode = { id: `n-${type}`, act: 2, floor: 6, col: 2, type, nextIds: [], visited: false };
+      const soloStage = generateRoguelikeStageForNode(soloRun, node, new DelphiRng(4242), 2);
+      const coopStage = generateRoguelikeStageForNode(coopRun, node, new DelphiRng(4242), 2);
+      const soloTotal = sum(soloStage.enemyCounts);
+      const coopTotal = sum(coopStage.enemyCounts);
+
+      expect(coopTotal).toBeLessThanOrEqual(COOP_ENEMY_COUNT_CAP);
+      if (soloTotal < COOP_ENEMY_COUNT_CAP) {
+        expect(coopTotal).toBeGreaterThan(soloTotal);
+      }
+      expect(coopStage.enemyAppearMax).toBe(
+        Math.min(COOP_ENEMY_APPEAR_MAX_CAP, soloStage.enemyAppearMax + COOP_ENEMY_APPEAR_MAX_BONUS)
+      );
     }
   });
 });

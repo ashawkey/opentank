@@ -189,7 +189,7 @@ export function computeEffectiveBuildStats(
     bulletLifeBonus: acc.bulletLifeFlat,
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),
-    goldMult: Math.max(0.5, 1 + acc.goldMultPct / 100),
+    goldMult: Math.max(0.5, (1 + acc.goldMultPct / 100) * (run.protocol >= 2 ? 0.85 : 1)),
     magnetRadiusPx: build.chassisId === 'scavenger' ? Infinity : BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
     magSize,
     fireIntervalMs,

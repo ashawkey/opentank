@@ -30,9 +30,13 @@ export function actCannonCooldownMult(act: number): number {
 export const COMMANDER_RANGE_PX = 96;
 const COMMANDER_PERIOD_MULT = 0.7;
 const COMMANDER_DEATH_STUN_MS = 2000;
-/** Phase elites: blink to the player's flank */
-const PHASE_CD_MS = 4500;
-const PHASE_WARN_MS = 700;
+/** Phase elites: blink a short distance in a random direction */
+export const PHASE_CD_MS = 8000;
+const PHASE_WARN_MS = 800;
+const PHASE_MIN_TILES = 4;
+const PHASE_MAX_TILES = 6;
+/** Reflect elites: chance (%) for normal shells to fail and deal 0 damage */
+export const REFLECT_DEFLECT_PCT = 50;
 /** Sniper veterans */
 const SNIPER_CD_MS = 5200;
 const SNIPER_WARN_MS = 650;
@@ -67,7 +71,7 @@ export function anyEliteWith(engine: GameEngine, run: RunState, affix: EliteAffi
 
 /** Ordinary enemy spawned by the wave spawner: HP scale, weapon variant and veteran traits */
 export function onEnemySpawn(engine: GameEngine, run: RunState, tank: TankEntity): void {
-  const hpScale = 1 + (run.act - 1) * 0.2 + (run.protocol >= 2 ? 0.1 : 0);
+  const hpScale = 1 + (run.act - 1) * 0.2 + (run.protocol >= 3 ? 0.15 : 0) + (run.protocol >= 10 ? 0.15 : 0);
   const scaledHp = Math.max(1, Math.round(tank.maxArmor * hpScale));
   tank.maxArmor = scaledHp;
   tank.armor = scaledHp;
@@ -76,7 +80,7 @@ export function onEnemySpawn(engine: GameEngine, run: RunState, tank: TankEntity
   const rng = engine.rng;
   const act = Math.min(run.act, 4);
   // Weapon variant (Mortar / Frost from Act 2, Arc from Act 3)
-  if (rng.random(100) < variantChance(act)) {
+  if (rng.random(100) < variantChance(act, run.protocol)) {
     const pool = FOE_VARIANT_LIST.filter((v) => FOE_VARIANTS[v].minAct <= act);
     if (pool.length > 0) {
       const f = ensureFoe(run, tank.id);
@@ -142,9 +146,10 @@ function nearTank(engine: GameEngine, id: number, tank: TankEntity, range: numbe
   return !!o && Math.hypot(o.x - tank.x, o.y - tank.y) <= range;
 }
 
-/** computeFireStats for enemies: Act-tiered cannon cooldown */
+/** computeFireStats for enemies: Act-tiered cannon cooldown (Protocol 6+: -12% cooldown) */
 export function adjustEnemyFire(run: RunState, _tank: TankEntity, ctx: { weapon: WeaponType; cooldownDelta: number }): void {
-  if (ctx.weapon === WeaponType.Normal) ctx.cooldownDelta = Math.max(40, Math.round(ctx.cooldownDelta * actCannonCooldownMult(run.act)));
+  const cdMult = actCannonCooldownMult(run.act) * (run.protocol >= 6 ? 0.88 : 1);
+  if (ctx.weapon === WeaponType.Normal) ctx.cooldownDelta = Math.max(40, Math.round(ctx.cooldownDelta * cdMult));
 }
 
 /** afterBulletSpawn for enemies: Heavy shells survive one interception (Steel Tide law: every cannon) */
@@ -182,26 +187,17 @@ export function interceptEnemyHit(engine: GameEngine, run: RunState, tank: TankE
   const em = eliteOf(run, tank.id);
   if (!em) return false;
   if (em.affixes.includes('reflect')) {
-    const meta = ensureFoe(run, tank.id);
-    meta.hitsTaken = (meta.hitsTaken ?? 0) + 1;
     const shell = engine.bullets.find(
-      (bl) => !bl.dead && bl.ownerId === attackerId && Math.abs(bl.x + 8 - (tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (tank.y + 16)) <= 24
+      (bl) =>
+        !bl.dead &&
+        bl.ownerId === attackerId &&
+        bl.weapon === WeaponType.Normal &&
+        Math.abs(bl.x + 8 - (tank.x + 16)) <= 24 &&
+        Math.abs(bl.y + 8 - (tank.y + 16)) <= 24
     );
-    if (shell && meta.hitsTaken % 4 === 0) {
-      const back = ((shell.dir + 2) & 3) as Direction;
-      engine.spawnBullet({
-        weapon: WeaponType.Normal,
-        dir: back,
-        team: 0,
-        ownerId: tank.id,
-        x: tank.x + 8 + DIR_DX[back] * 18,
-        y: tank.y + 8 + DIR_DY[back] * 18,
-        life: Math.max(1, Math.min(3, shell.life)),
-        speed: 9000,
-        maxSpeed: 9000,
-      });
+    if (shell && engine.rng.random(100) < REFLECT_DEFLECT_PCT) {
       engine.playSfx('HitWall2');
-      engine.spawnFloatingText('REFLECT', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: 'REFLECT', zh: '反射' });
+      engine.spawnFloatingText('DEFLECT', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: 'DEFLECT', zh: '弹开' });
       return true;
     }
   }
@@ -303,17 +299,13 @@ function updateMedic(engine: GameEngine, tank: TankEntity, f: { abilityCdMs?: nu
 
 function updateEliteAbilities(engine: GameEngine, run: RunState, tank: TankEntity, em: EliteRuntimeMeta, dt: number): void {
   const meta = ensureFoe(run, tank.id);
-  // Phase: blink to the player's flank after a telegraph at the destination
+  // Phase: blink a short distance in a random direction after a telegraph at the destination
   if (em.affixes.includes('haste')) {
     meta.abilityCdMs = (meta.abilityCdMs ?? PHASE_CD_MS) - dt;
     if (meta.abilityCdMs <= 0) {
       meta.abilityCdMs = PHASE_CD_MS;
-      const target = getNearestPlayer(engine, tank.x, tank.y);
-      if (target) {
-        const side = ((target.dir + (engine.rng.random(2) === 0 ? 1 : 3)) & 3) as Direction;
-        const spot = findOpenSpot(engine, target.x + DIR_DX[side] * 5 * TILE_SIZE, target.y + DIR_DY[side] * 5 * TILE_SIZE);
-        if (spot) pushDanger(run, { kind: 'phase', ownerId: tank.id, x: spot.x + 16, y: spot.y + 16, radiusPx: 18, timerMs: PHASE_WARN_MS, damage: 0 });
-      }
+      const spot = pickPhaseBlinkSpot(engine, tank);
+      if (spot) pushDanger(run, { kind: 'phase', ownerId: tank.id, x: spot.x + 16, y: spot.y + 16, radiusPx: 18, timerMs: PHASE_WARN_MS, damage: 0 });
     }
   }
   // Scorch: a hull-wide (2x2) patch of flames behind it while moving
@@ -323,8 +315,27 @@ function updateEliteAbilities(engine: GameEngine, run: RunState, tank: TankEntit
   }
 }
 
+/** Picks a clear 2x2 blink destination in a random direction from the elite */
+function pickPhaseBlinkSpot(engine: GameEngine, tank: TankEntity): { x: number; y: number } | null {
+  const startDir = engine.rng.random(4);
+  const dist = (PHASE_MIN_TILES + engine.rng.random(PHASE_MAX_TILES - PHASE_MIN_TILES + 1)) * TILE_SIZE;
+  for (let i = 0; i < 4; i++) {
+    const dir = ((startDir + i) & 3) as Direction;
+    const spot = findOpenSpot(engine, tank.x + DIR_DX[dir] * dist, tank.y + DIR_DY[dir] * dist, (px, py) => {
+      return Math.hypot(px - tank.x, py - tank.y) >= 2 * TILE_SIZE;
+    });
+    if (spot) return spot;
+  }
+  return null;
+}
+
 /** Nearest clear 2x2 spot (playable px, top-left) around (x, y), or null */
-function findOpenSpot(engine: GameEngine, x: number, y: number): { x: number; y: number } | null {
+function findOpenSpot(
+  engine: GameEngine,
+  x: number,
+  y: number,
+  accept?: (px: number, py: number) => boolean
+): { x: number; y: number } | null {
   const bx = Math.round(x / TILE_SIZE);
   const by = Math.round(y / TILE_SIZE);
   for (let r = 0; r <= 3; r++) {
@@ -345,6 +356,7 @@ function findOpenSpot(engine: GameEngine, x: number, y: number): { x: number; y:
         if (!ok) continue;
         const px = tx * TILE_SIZE;
         const py = ty * TILE_SIZE;
+        if (accept && !accept(px, py)) continue;
         if (engine.tanks.some((t) => !t.dead && Math.abs(t.x - px) < 32 && Math.abs(t.y - py) < 32)) continue;
         return { x: px, y: py };
       }

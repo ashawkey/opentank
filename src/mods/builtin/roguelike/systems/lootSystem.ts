@@ -324,7 +324,7 @@ export function generateDraftOptions(
 
 export function getShopPriceMult(run: RunState, build: PlayerBuildState): number {
   return (
-    (run.protocol >= 3 ? 1.2 : 1) *
+    (run.protocol >= 2 ? 1.2 : 1) *
     (hasRelic(build, 'kinetic_penetrator') ? 1.25 : 1) *
     (hasRelic(build, 'boss_golden_idol') ? 1.2 : 1) *
     (hasRelic(build, 'quartermaster_seal') ? 0.85 : 1)

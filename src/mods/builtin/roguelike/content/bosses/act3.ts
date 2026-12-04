@@ -124,7 +124,7 @@ export const MIRROR_ACE: BossBehavior = {
     if (v.volleyMs <= 0 && aligned) {
       tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
       mirrorMainVolley(engine, tank, build.mainGun, build.mainLevel);
-      v.volleyMs = Math.round((bm.phase >= 3 ? MIRROR_VOLLEY_FAST_MS : MIRROR_VOLLEY_MS) * (run.protocol >= 9 ? 0.85 : 1));
+      v.volleyMs = Math.round((bm.phase >= 3 ? MIRROR_VOLLEY_FAST_MS : MIRROR_VOLLEY_MS) * (run.protocol >= 9 ? 0.8 : 1));
     }
 
     // Special: copies the target's sub-weapon at its level

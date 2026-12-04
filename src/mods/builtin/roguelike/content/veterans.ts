@@ -29,7 +29,7 @@ export const VETERAN_TRAIT_LIST: readonly VeteranTraitId[] = ['heavy', 'hunter',
 
 /** % chance per ordinary enemy of 1 trait / of a 2nd trait, by Act (Endless acts use Act 3 + more) */
 export function veteranChances(act: number, protocol: number): { one: number; two: number } {
-  const p = protocol >= 2 ? 15 : 0;
+  const p = protocol >= 3 ? 15 : 0;
   if (act <= 1) return { one: 0, two: 0 };
   if (act === 2) return { one: 25 + p, two: 0 };
   if (act === 3) return { one: 40 + p, two: 15 };
@@ -54,7 +54,8 @@ export const FOE_VARIANTS: Readonly<Record<FoeVariantId, FoeVariantSpec>> = {
 
 export const FOE_VARIANT_LIST: readonly FoeVariantId[] = ['mortar', 'frost', 'arc'];
 
-/** % of ordinary enemies replaced by a variant tank, by Act */
-export function variantChance(act: number): number {
-  return act <= 1 ? 0 : act === 2 ? 18 : 26;
+/** % of ordinary enemies replaced by a variant tank, by Act (Protocol 3+: +15% from Act 2) */
+export function variantChance(act: number, protocol = 0): number {
+  const p = protocol >= 3 ? 15 : 0;
+  return act <= 1 ? 0 : (act === 2 ? 18 : 26) + p;
 }

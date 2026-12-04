@@ -64,7 +64,7 @@ export function createPlayerBuildFromChassis(
     chassisId,
     maxHull: c.baseHull,
     hull: c.baseHull,
-    hullMaxBonus: protocol >= 7 ? -1 : 0,
+    hullMaxBonus: protocol >= 8 ? -1 : 0,
     maxShield: c.baseShield,
     shield: c.baseShield,
     shieldRegenTimerMs: 0,

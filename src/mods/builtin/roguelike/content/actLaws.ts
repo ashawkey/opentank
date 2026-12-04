@@ -55,7 +55,7 @@ export const ACT_LAW_MAP: Readonly<Record<ActLawId, ActLawDef>> = Object.fromEnt
 /** Number of laws active in this Act */
 export function actLawCount(act: number, protocol: number): number {
   if (act >= 4) return 3;
-  return Math.min(3, Math.max(0, act - 1) + (protocol >= 7 && act >= 2 ? 1 : 0));
+  return Math.min(3, Math.max(0, act - 1) + (protocol >= 7 ? 1 : 0));
 }
 
 function drawFreshLaw(laws: readonly ActLawId[], rng: DelphiRng): ActLawId | null {

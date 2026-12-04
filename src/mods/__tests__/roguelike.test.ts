@@ -18,7 +18,14 @@ import {
   syncBuildCapacities,
   upgradeWeapon,
 } from '../builtin/roguelike/state';
+import { actLawCount } from '../builtin/roguelike/content/actLaws';
+import { PROTOCOL_LEVELS } from '../builtin/roguelike/content/affixes';
+import { bossCdFactor, enrageThreshold } from '../builtin/roguelike/content/bosses/common';
 import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
+import { variantChance, veteranChances } from '../builtin/roguelike/content/veterans';
+import { getDepotBaseRepairAmount, getDepotRepairAmount } from '../builtin/roguelike/systems/depotSystem';
+import { adjustEnemyFire, eliteAffixCount, onEnemySpawn } from '../builtin/roguelike/systems/foeSystem';
+import { getShopPriceMult } from '../builtin/roguelike/systems/lootSystem';
 import { FIELD_EVENTS } from '../builtin/roguelike/content/events';
 import { RELICS } from '../builtin/roguelike/content/relics';
 import { MAIN_GUNS } from '../builtin/roguelike/content/weapons';
@@ -394,7 +401,8 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(run.flagMaxHp).toBe(3);
     expect(run.players['1'].maxShield).toBe(0);
     expect(createFreshRunState('vanguard', 4).flagMaxHp).toBe(2);
-    expect(createFreshRunState('vanguard', 7).players['1'].maxHull).toBe(5);
+    expect(createFreshRunState('vanguard', 7).players['1'].maxHull).toBe(6);
+    expect(createFreshRunState('vanguard', 8).players['1'].maxHull).toBe(5);
 
     // Shield Capacitor is the way to earn a shield; Unstable Overcharger forbids shields
     const b = run.players['1'];
@@ -419,7 +427,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     syncBuildCapacities(b2);
     expect(b2.maxShield).toBe(MAX_SHIELD_LAYERS);
     expect(getEventChoiceBlock(b2, emitter)).not.toBeNull();
-    const glass = createFreshRunState('amphibian', 7).players['1'];
+    const glass = createFreshRunState('amphibian', 8).players['1'];
     expect(getEventChoiceBlock(glass, emitter)).not.toBeNull();
 
     // Event relic duplicates stack; a maxed unique relic is swapped for another relic instead of Gold
@@ -442,7 +450,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
   });
 
   it('generates draft options & black market stock deterministically', () => {
-    const run = createFreshRunState('pyromancer', 3); // Protocol 3 (+20% shop prices)
+    const run = createFreshRunState('pyromancer', 2); // Protocol 2 (+20% shop prices, -15% battle gold)
     const eliteDraft = generateDraftOptions(run, false, true, new DelphiRng(888));
     expect(eliteDraft.length).toBe(3);
     expect(eliteDraft[0].kind).toBe('upgrade');
@@ -951,5 +959,69 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     }
     expect(meta.phase).toBe(2);
     expect(maxFires).toBeGreaterThan(4);
+  });
+
+  it('enforces the redesigned P0-P10 protocol difficulty ladder', () => {
+    expect(PROTOCOL_LEVELS.map((p) => p.level)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+    // P2: +20% shop prices, -15% battle gold
+    const p1 = createFreshRunState('vanguard', 1);
+    const p2 = createFreshRunState('vanguard', 2);
+    expect(getShopPriceMult(p1, p1.players['1'])).toBeCloseTo(1, 5);
+    expect(getShopPriceMult(p2, p2.players['1'])).toBeCloseTo(1.2, 5);
+    expect(computeEffectiveBuildStats(p1, p1.players['1']).goldMult).toBeCloseTo(1, 5);
+    expect(computeEffectiveBuildStats(p2, p2.players['1']).goldMult).toBeCloseTo(0.85, 5);
+
+    // P3: ordinary enemy +15% HP, veteran & variant +15% from Act 2
+    expect(veteranChances(2, 2).one).toBe(25);
+    expect(veteranChances(2, 3).one).toBe(40);
+    expect(variantChance(2, 2)).toBe(18);
+    expect(variantChance(2, 3)).toBe(33);
+    const { engine } = bootRoguelike(777);
+    const p3 = createFreshRunState('vanguard', 3);
+    const p10 = createFreshRunState('vanguard', 10);
+    const e0 = createEnemyTank(13, 64, 64, DIFFICULTIES[engine.difficulty], engine.rng);
+    const e3 = createEnemyTank(13, 64, 64, DIFFICULTIES[engine.difficulty], engine.rng);
+    e3.maxArmor = e3.armor = 20;
+    onEnemySpawn(engine, p3, e3);
+    expect(e3.maxArmor).toBe(23);
+    const e10 = createEnemyTank(13, 64, 64, DIFFICULTIES[engine.difficulty], engine.rng);
+    e10.maxArmor = e10.armor = 20;
+    onEnemySpawn(engine, p10, e10);
+    expect(e10.maxArmor).toBe(26);
+
+    // P4: Base max HP 3 -> 2; P5: +1 elite affix
+    expect(createFreshRunState('vanguard', 3).flagMaxHp).toBe(3);
+    expect(createFreshRunState('vanguard', 4).flagMaxHp).toBe(2);
+    expect(eliteAffixCount(createFreshRunState('vanguard', 4))).toBe(1);
+    expect(eliteAffixCount(createFreshRunState('vanguard', 5))).toBe(2);
+
+    // P6: enemy fire cooldown -12%
+    const fire5 = { weapon: WeaponType.Normal, cooldownDelta: 100 };
+    const fire6 = { weapon: WeaponType.Normal, cooldownDelta: 100 };
+    adjustEnemyFire(createFreshRunState('vanguard', 5), e0, fire5);
+    adjustEnemyFire(createFreshRunState('vanguard', 6), e0, fire6);
+    expect(fire6.cooldownDelta).toBeLessThan(fire5.cooldownDelta);
+
+    // P7: Act Laws active from Act 1 (1/2/3 in Acts 1/2/3)
+    expect([1, 2, 3].map((a) => actLawCount(a, 6))).toEqual([0, 1, 2]);
+    expect([1, 2, 3].map((a) => actLawCount(a, 7))).toEqual([1, 2, 3]);
+
+    // P8: Player max Hull -1, Depot repairs 1 Hull / 1 Base HP
+    const p7 = createFreshRunState('vanguard', 7);
+    const p8 = createFreshRunState('vanguard', 8);
+    expect(p7.players['1'].maxHull).toBe(6);
+    expect(p8.players['1'].maxHull).toBe(5);
+    expect(getDepotRepairAmount(p7, 1)).toBe(3);
+    expect(getDepotRepairAmount(p8, 1)).toBe(1);
+    expect(getDepotBaseRepairAmount(p7)).toBe(2);
+    expect(getDepotBaseRepairAmount(p8)).toBe(1);
+
+    // P9 & P10: Boss cooldown x0.8, enrage threshold 0.65
+    const dummyBoss = { enraged: false } as Parameters<typeof bossCdFactor>[1];
+    expect(bossCdFactor(p8, dummyBoss)).toBeCloseTo(1, 5);
+    expect(bossCdFactor(createFreshRunState('vanguard', 9), dummyBoss)).toBeCloseTo(0.8, 5);
+    expect(enrageThreshold(createFreshRunState('vanguard', 9))).toBe(0.5);
+    expect(enrageThreshold(p10)).toBe(0.65);
   });
 });

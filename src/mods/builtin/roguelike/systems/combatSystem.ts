@@ -51,6 +51,9 @@ export const SHIELD_REGEN_STACK_MS = 2000;
 export const PLAYER_MAX_DAMAGE_PER_HIT = 2;
 /** Bosses take at most this much per hit so burst weapons can't skip the fight */
 export const BOSS_MAX_DAMAGE_PER_HIT = 5;
+/** Co-op (2P) difficulty scaling: bosses have 2x HP, elites have 1.5x HP */
+export const COOP_BOSS_HP_MULT = 2;
+export const COOP_ELITE_HP_MULT = 1.5;
 /** Brief invulnerability after losing Hull / after the Shield breaks */
 export const HULL_HIT_INVULN_MS = 750;
 export const SHIELD_BREAK_INVULN_MS = 1000;
@@ -275,11 +278,11 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   if (isBoss) {
     const boss = getBossBehavior(run.battleBossId);
     run.battleBossId = boss.spec.id;
-    // Endless loops scale the boss beyond its home Act (+45% HP per Act past it)
+    // Endless loops scale the boss beyond its home Act (+45% HP per Act past it); 2P doubles Boss HP
     const hpMult =
       (1 + Math.max(0, run.act - actPoolOf(run.act)) * 0.45) *
-      (run.protocol >= 2 ? 1.2 : 1) *
-      (run.protocol >= 9 ? 1.25 : 1);
+      (run.protocol >= 9 ? 1.4 : 1) *
+      (run.playerCount === 2 ? COOP_BOSS_HP_MULT : 1);
     boss.spawn({ engine, run }, hpMult);
   }
 
@@ -300,9 +303,11 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
 export function promoteTankToElite(engine: GameEngine, run: RunState, tank: TankEntity, forced?: EliteAffixId[]): void {
   const affixes: EliteAffixId[] = forced ?? rollEliteAffixes(engine, run);
 
-  // Elites get tougher with the Act, but mostly through their (rule-based) affixes, not raw HP
+  // Elites get tougher with the Act, plus Protocol 1's +20% elite HP
   const baseScale = 1 + (run.act - 1) * 0.35;
-  const hp = Math.max(6, Math.round(tank.maxArmor * 2.2 * baseScale));
+  const protoScale = run.protocol >= 1 ? 1.2 : 1;
+  const coopScale = run.playerCount === 2 ? COOP_ELITE_HP_MULT : 1;
+  const hp = Math.max(6, Math.round(tank.maxArmor * 2.2 * baseScale * protoScale * coopScale));
   tank.maxArmor = hp;
   tank.armor = hp;
   tank.isRed = true;
@@ -1293,7 +1298,8 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
   }
 
   // Clear bonus goes to every player; scrap left on the field is lost (pick it up, or use Scrap Magnet / Scavenger)
-  const bonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
+  const rawBonus = GOLD_PER_BATTLE_CLEAR + (perfect ? GOLD_PERFECT_BONUS : 0);
+  const bonus = run.protocol >= 2 ? Math.round(rawBonus * 0.85) : rawBonus;
   for (const b of builds) {
     // Interest Ledger pays on the Gold held before this battle's clear bonus
     const interest = hasRelic(b, 'interest_ledger') ? Math.min(INTEREST_MAX, Math.floor((b.gold * INTEREST_PCT) / 100)) : 0;

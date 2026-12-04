@@ -15,6 +15,7 @@
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
 import { getLastAct1BossId, rememberAct1BossId } from '../systems/metaProgression';
+import { drawActLaws } from '../content/actLaws';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
   createFreshRunState,
@@ -455,6 +456,7 @@ export class CoopFlow {
       }
     }
     const prevAct1Boss = getLastAct1BossId();
+    drawActLaws(fresh, this.engine.rng);
     fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng, prevAct1Boss ? [prevAct1Boss] : []);
     recordActBoss(fresh);
     rememberAct1BossId(fresh.sectorMap.nodes.find((n) => n.type === 'boss')?.bossId);

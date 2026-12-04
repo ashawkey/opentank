@@ -35,6 +35,37 @@ const ACT1_TIER3_DOWNGRADE: readonly (readonly [number, number])[] = [
 const RECENT_FAMILIES = 2;
 const RECENT_TEMPLATES = 6;
 
+/** Co-op (2P) stage enemy scaling: 1.5x total enemies (capped at 50) and +2 concurrent cap */
+export const COOP_ENEMY_COUNT_MULT = 1.5;
+export const COOP_ENEMY_COUNT_CAP = 50;
+export const COOP_ENEMY_APPEAR_MAX_BONUS = 2;
+export const COOP_ENEMY_APPEAR_MAX_CAP = 18;
+
+/** Deterministically scales an enemy-count histogram by `mult` while clamping the sum to `cap` */
+export function scaleEnemyCountsForCoop(
+  counts: number[],
+  mult = COOP_ENEMY_COUNT_MULT,
+  cap = COOP_ENEMY_COUNT_CAP
+): number[] {
+  const scaled = counts.map((c) => (c > 0 ? Math.max(1, Math.round(c * mult)) : 0));
+  const total = scaled.reduce((a, b) => a + b, 0);
+  if (total <= cap || total === 0) return scaled;
+
+  const ratio = cap / total;
+  const out = scaled.map((c) => Math.floor(c * ratio));
+  let rem = cap - out.reduce((a, b) => a + b, 0);
+  if (rem > 0) {
+    const order = scaled
+      .map((c, idx) => ({ idx, frac: c * ratio - out[idx], c }))
+      .filter((e) => e.c > 0)
+      .sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+    for (let i = 0; i < rem && i < order.length; i++) {
+      out[order[i].idx] += 1;
+    }
+  }
+  return out;
+}
+
 function remember(list: string[] | undefined, id: string, max: number): string[] {
   const out = (list ?? []).filter((v) => v !== id);
   out.push(id);
@@ -139,14 +170,19 @@ export function generateRoguelikeStageForNode(
   if (hasRelic(p1, 'cursed_blood_gold') || hasRelic(run.players['2'], 'cursed_blood_gold')) {
     stage.enemyAppearMax = Math.min(14, stage.enemyAppearMax + 2);
   }
-  if (run.protocol >= 6) stage.enemyAppearMax = Math.min(14, stage.enemyAppearMax + 1);
-  if (run.protocol >= 10) stage.enemyAppearMax = Math.min(16, stage.enemyAppearMax + 2);
+  if (run.protocol >= 6) stage.enemyAppearMax = Math.min(15, stage.enemyAppearMax + 2);
+  if (run.protocol >= 10) stage.enemyAppearMax = Math.min(16, stage.enemyAppearMax + 1);
 
-  stage.enemyCounts = counts;
+  stage.enemyCounts = run.playerCount === 2 ? scaleEnemyCountsForCoop(counts) : counts;
 
   // Boss arena / vault structure touch-ups
   boss?.arena.postProcess?.(stage, rng);
   vault?.build(stage, rng);
+
+  // Co-op (2P) raises concurrent enemy pressure so two players don't starve waiting for spawns
+  if (run.playerCount === 2) {
+    stage.enemyAppearMax = Math.min(COOP_ENEMY_APPEAR_MAX_CAP, stage.enemyAppearMax + COOP_ENEMY_APPEAR_MAX_BONUS);
+  }
 
   // Caption
   if (boss) {

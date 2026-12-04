@@ -467,4 +467,35 @@ describe('Iron Protocol co-op flow', () => {
     expect(b2.size).toBe(3);
     for (const k of b1) expect(b2.has(k), `boss overlap ${k}`).toBe(false);
   });
+
+  it('2P difficulty scaling: Boss HP x2, Elite HP x1.5, and more stage enemies (capped at 50)', () => {
+    const startNodeBattle = (twoPlayers: boolean, nodeType: 'boss' | 'elite') => {
+      const engine = setupEngine(99);
+      engine.startNewGame(twoPlayers);
+      const flow = flowFor(engine);
+      flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+      if (twoPlayers) flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
+      flow.dispatch({ t: 'start_run', protocol: 0 });
+      const run = getRunState(engine);
+      const firstId = getSelectableNodeIds(run)[0];
+      const node = run.sectorMap!.nodes.find((n) => n.id === firstId)!;
+      node.type = nodeType;
+      if (nodeType === 'boss') node.bossId = 'inferno_juggernaut';
+      flow.dispatch({ t: 'vote_node', nodeId: firstId });
+      if (twoPlayers) flow.dispatch({ t: 'vote_node', nodeId: firstId });
+      return { engine, run: getRunState(engine) };
+    };
+
+    const soloBoss = startNodeBattle(false, 'boss');
+    const coopBoss = startNodeBattle(true, 'boss');
+    expect(coopBoss.run.bosses.length).toBe(1);
+    expect(coopBoss.run.bosses[0].maxHp).toBe(soloBoss.run.bosses[0].maxHp * 2);
+
+    const soloElite = startNodeBattle(false, 'elite');
+    const coopElite = startNodeBattle(true, 'elite');
+    expect(coopElite.run.elites.length).toBe(soloElite.run.elites.length);
+    expect(coopElite.run.elites[0].maxHp).toBeGreaterThan(soloElite.run.elites[0].maxHp);
+    expect(coopElite.engine.enemiesRemainingToSpawn).toBeLessThanOrEqual(50);
+    expect(coopElite.engine.enemiesRemainingToSpawn).toBeGreaterThan(soloElite.engine.enemiesRemainingToSpawn);
+  });
 });

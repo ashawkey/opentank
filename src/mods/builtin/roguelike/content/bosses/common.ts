@@ -50,9 +50,9 @@ export function createBossMeta(
   return meta;
 }
 
-/** Skill cooldown multiplier: enraged x0.65, Protocol 9+ x0.82 */
+/** Skill cooldown multiplier: enraged x0.65, Protocol 9+ x0.8 */
 export function bossCdFactor(run: RunState, bm: BossRuntimeMeta): number {
-  return (bm.enraged ? 0.65 : 1) * (run.protocol >= 9 ? 0.82 : 1);
+  return (bm.enraged ? 0.65 : 1) * (run.protocol >= 9 ? 0.8 : 1);
 }
 
 /** HP ratio at which single bosses enrage (Protocol 10 enrages earlier) */

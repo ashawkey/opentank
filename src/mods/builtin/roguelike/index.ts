@@ -219,7 +219,7 @@ export const ironProtocolMod: ModPlugin = {
         ctx.maxSpeed = Math.trunc(ctx.maxSpeed * stats.maxSpeedMult);
         ctx.accel = Math.trunc(ctx.accel * stats.maxSpeedMult);
       } else {
-        if (run.protocol >= 7) {
+        if (run.protocol >= 6) {
           ctx.maxSpeed = Math.trunc(ctx.maxSpeed * 1.1);
         }
         // Frost chill / stun
@@ -540,8 +540,8 @@ export const ironProtocolMod: ModPlugin = {
       run.flagHp = Math.max(0, run.flagHp - 1);
       run.battlePerfect = false;
       engine.playSfx('ExploseShort1');
-      // Iron Bastion relic (and Protocol 4's Act 1 safety net): the first base hit raises steel walls
-      if (!run.flagAutoGuardUsed && (anyPlayerHasRelic(engine, run, 'flag_auto_iron') || (run.protocol >= 4 && run.act === 1))) {
+      // Iron Bastion relic: the first base hit raises steel walls
+      if (!run.flagAutoGuardUsed && anyPlayerHasRelic(engine, run, 'flag_auto_iron')) {
         run.flagAutoGuardUsed = true;
         engine.guardFlag(false);
       }

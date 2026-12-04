@@ -23,7 +23,10 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     name: { en: 'Phase', zh: '相位' },
     shortTag: { en: 'PHASE', zh: '相位' },
     color: '#38bdf8',
-    desc: { en: 'Every 4.5s blinks to your flank after a 0.7s warning.', zh: '每 4.5 秒在预警 0.7 秒后闪烁到你的侧面。' },
+    desc: {
+      en: 'Every 8s blinks a short distance in a random direction after a 0.8s warning.',
+      zh: '每 8 秒在预警 0.8 秒后向随机方向短距离闪现。',
+    },
   },
   armored: {
     id: 'armored',
@@ -72,7 +75,7 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     name: { en: 'Reflect', zh: '反射' },
     shortTag: { en: 'REFL', zh: '反射' },
     color: '#e879f9',
-    desc: { en: 'Every 4th shell that hits it is reflected back.', zh: '每第 4 发命中的炮弹会被反弹回去。' },
+    desc: { en: '50% chance to deflect normal shells for 0 damage.', zh: '普通炮弹有 50% 概率失效，无法造成伤害。' },
     minAct: 2,
   },
   scorch: {
@@ -112,17 +115,17 @@ export interface ProtocolLevelInfo {
   desc: LocalizedText;
 }
 
-/** Protocol pressure grows with the Act instead of front-loading early deaths */
+/** Protocol pressure scales across economy, combat density, laws, sustain, and boss enrage */
 export const PROTOCOL_LEVELS: readonly ProtocolLevelInfo[] = [
   { level: 0, desc: { en: 'Standard Iron Protocol rules.', zh: '标准《铁血轮回》协议规则。' } },
-  { level: 1, desc: { en: 'Elites appear more often on the map.', zh: '路线图上精英节点更多。' } },
-  { level: 2, desc: { en: 'Veteran traits +15% from Act 2; Bosses +20% HP.', zh: '第 2 战区起老兵特性出现率 +15%；首领耐久 +20%。' } },
-  { level: 3, desc: { en: 'Shop prices +20%.', zh: '黑市价格 +20%。' } },
-  { level: 4, desc: { en: 'Base starts with 2 HP instead of 3 (Act 1 base auto-fortifies once per battle).', zh: '基地初始耐久从 3 降为 2（第 1 战区每场首次受击自动加固）。' } },
-  { level: 5, desc: { en: 'Elites get +1 affix in every Act.', zh: '每个战区的精英词缀 +1。' } },
-  { level: 6, desc: { en: '+1 enemy on the field.', zh: '同屏敌军 +1。' } },
-  { level: 7, desc: { en: 'One more Act Law from Act 2; enemies +10% speed.', zh: '第 2 战区起额外多 1 条战区法则；敌军移速 +10%。' } },
-  { level: 8, desc: { en: 'Depots repair only 2 Hull.', zh: '修理厂只修复 2 点车体。' } },
-  { level: 9, desc: { en: 'Bosses +25% HP and faster skills.', zh: '首领耐久再 +25% 且技能更快。' } },
-  { level: 10, desc: { en: 'APEX: Bosses enrage earlier, +2 enemies on the field.', zh: '终极协议：首领更早狂暴，同屏敌军再 +2。' } },
+  { level: 1, desc: { en: 'More elites on the map; elites +20% HP.', zh: '路线图上精英节点更多，且精英基础耐久 +20%。' } },
+  { level: 2, desc: { en: 'Shop prices +20%; battle gold rewards -15%.', zh: '黑市价格 +20%，战斗金币收益 -15%。' } },
+  { level: 3, desc: { en: 'Ordinary enemies +15% HP; veteran traits & variants +15% from Act 2.', zh: '普通敌军耐久 +15%；第 2 战区起老兵特性与变体车出现率 +15%。' } },
+  { level: 4, desc: { en: 'Base starts with 2 max HP instead of 3.', zh: '基地初始耐久上限从 3 降为 2。' } },
+  { level: 5, desc: { en: 'Elites get +1 affix in every Act (max 4).', zh: '每个战区的精英词缀 +1（上限 4）。' } },
+  { level: 6, desc: { en: '+2 enemies on the field; enemies +10% speed and -12% fire cooldown.', zh: '同屏敌军上限 +2；敌军移速 +10%、开火冷却 -12%。' } },
+  { level: 7, desc: { en: 'Act Laws start from Act 1 (1 / 2 / 3 laws in Act 1 / 2 / 3).', zh: '战区法则提前至第 1 战区生效（第 1/2/3 战区分别为 1/2/3 条）。' } },
+  { level: 8, desc: { en: 'Player max Hull -1; Depots repair only 1 Hull or 1 Base HP.', zh: '玩家初始最大车体 -1；修理厂仅修复 1 点车体或 1 点基地耐久。' } },
+  { level: 9, desc: { en: 'Bosses +40% HP and -20% skill cooldown.', zh: '首领耐久 +40%，技能冷却 -20%。' } },
+  { level: 10, desc: { en: 'APEX: Bosses enrage at 65% HP; enemies +15% more HP and +1 on the field.', zh: '终极协议：首领 65% 耐久即提前狂暴；敌军耐久再 +15%，同屏敌军再 +1。' } },
 ];
