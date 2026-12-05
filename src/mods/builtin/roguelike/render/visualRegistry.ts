@@ -39,6 +39,7 @@ export const CHASSIS_TANK_SPRITE_COL: Readonly<Record<ChassisId, number>> = {
   prism: 25,     // Sleek high-tech prism hull
   blackbox: 11,  // Experimental emerald-trimmed prototype hull
   revenant: 21,  // Crimson cursed assault hull
+  chameleon: 9,  // Adaptive cyan-trimmed mimic hull
 };
 
 /** Sector map node labels / frame tone (glyphs come from RlNodes.png) */

@@ -664,7 +664,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
       if (r.rarity === 'boss' && r.id !== 'aux_memory_sea') expect(en).toMatch(/but/);
     }
     expect(MAIN_GUNS.length).toBe(7);
-    expect(FIELD_EVENTS.length).toBe(67);
+    expect(FIELD_EVENTS.length).toBe(69);
 
     // Every relic, main gun and map node has hand-drawn pixel art (scripts/gen_rl_icons.py)
     for (const r of RELICS) expect(RL_GLYPH[r.id], r.id).toBeTypeOf('number');

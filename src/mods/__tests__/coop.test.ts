@@ -52,6 +52,10 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
     flow.dispatch({ t: 'start_run', protocol: 0 });
     run = getRunState(engine);
+    expect(run.phase).toBe('briefing');
+    expect(getMenu(run, 1).briefing?.length).toBe(3);
+    flow.dispatch({ t: 'briefing_skip' });
+    run = getRunState(engine);
     expect(run.phase).toBe('sector_map');
     expect(run.players['1'].chassisId).toBe('bastion');
 
@@ -76,6 +80,7 @@ describe('Iron Protocol co-op flow', () => {
     const flow = flowFor(engine);
     flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
     flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
     let run = getRunState(engine);
     const b = run.players['1'];
     b.gold = 0;
@@ -127,6 +132,8 @@ describe('Iron Protocol co-op flow', () => {
     expect(flow.actingPlayer()).toBe(2);
     flow.dispatch({ t: 'pick_chassis', chassis: 'pyromancer' });
     flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
+    flow.dispatch({ t: 'briefing_skip' });
     run = getRunState(engine);
     expect(run.players['2'].chassisId).toBe('pyromancer');
     expect(run.players['1'].gold).toBe(50);
@@ -223,6 +230,9 @@ describe('Iron Protocol co-op flow', () => {
     pump();
     hostFlow.dispatch({ t: 'start_run', protocol: 0 });
     pump();
+    hostFlow.dispatch({ t: 'briefing_skip' });
+    guestFlow.dispatch({ t: 'briefing_skip' });
+    pump();
     expectSameRun();
     let [hr] = runs();
     expect(hr.phase).toBe('sector_map');
@@ -308,6 +318,8 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
     flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
     flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
+    flow.dispatch({ t: 'briefing_skip' });
     flow.dispatch({ t: 'vote_node', nodeId: getSelectableNodeIds(getRunState(engine))[0] });
     for (let i = 0; i < 200; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
 
@@ -353,6 +365,9 @@ describe('Iron Protocol co-op flow', () => {
     guestFlow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
     pump();
     hostFlow.dispatch({ t: 'start_run', protocol: 0 });
+    pump();
+    hostFlow.dispatch({ t: 'briefing_skip' });
+    guestFlow.dispatch({ t: 'briefing_skip' });
     pump();
     const nodeId = getSelectableNodeIds(getRunState(hostEngine))[0];
     hostFlow.dispatch({ t: 'vote_node', nodeId });
@@ -405,6 +420,8 @@ describe('Iron Protocol co-op flow', () => {
     flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
     flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
     flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
+    flow.dispatch({ t: 'briefing_skip' });
 
     const optionKey = (o: { kind: string; refId: string }) => `${o.kind}:${o.refId}`;
 
@@ -476,6 +493,8 @@ describe('Iron Protocol co-op flow', () => {
       flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
       if (twoPlayers) flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
       flow.dispatch({ t: 'start_run', protocol: 0 });
+      flow.dispatch({ t: 'briefing_skip' });
+      if (twoPlayers) flow.dispatch({ t: 'briefing_skip' });
       const run = getRunState(engine);
       const firstId = getSelectableNodeIds(run)[0];
       const node = run.sectorMap!.nodes.find((n) => n.id === firstId)!;
@@ -497,5 +516,27 @@ describe('Iron Protocol co-op flow', () => {
     expect(coopElite.run.elites[0].maxHp).toBeGreaterThan(soloElite.run.elites[0].maxHp);
     expect(coopElite.engine.enemiesRemainingToSpawn).toBeLessThanOrEqual(50);
     expect(coopElite.engine.enemiesRemainingToSpawn).toBeGreaterThan(soloElite.engine.enemiesRemainingToSpawn);
+  });
+
+  it('custom seed reproduces identical Act 1 map, boss, and Quartermaster Briefing options', () => {
+    const runWithSeed = (seed: number) => {
+      const engine = setupEngine(999);
+      engine.startNewGame(false);
+      const flow = flowFor(engine);
+      flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+      flow.dispatch({ t: 'start_run', protocol: 0, seed });
+      return { engine, flow, run: getRunState(engine) };
+    };
+    const a = runWithSeed(20261205);
+    const b = runWithSeed(20261205);
+    expect(a.run.seed).toBe(20261205);
+    expect(a.run.customSeed).toBe(true);
+    expect(a.run.sectorMap).toEqual(b.run.sectorMap);
+    expect(getMenu(a.run, 1).briefing).toEqual(getMenu(b.run, 1).briefing);
+
+    // Taking a briefing option applies its reward and advances to sector_map
+    const optId = getMenu(a.run, 1).briefing![0];
+    a.flow.dispatch({ t: 'briefing_take', optionId: optId });
+    expect(getRunState(a.engine).phase).toBe('sector_map');
   });
 });

@@ -165,6 +165,9 @@ export function computeEffectiveBuildStats(
   if (build.chassisId === 'revenant' && weaponForFire !== undefined) {
     acc.bulletLifeFlat += countCursedRelics(build);
   }
+  if (build.chassisId === 'chameleon' && weaponForFire !== undefined) {
+    acc.bulletLifeFlat += 1;
+  }
   if (weaponForFire === WeaponType.Armor && build.subWeapon === WeaponType.Armor && build.subLevel >= 2) {
     // (+2 damage per level comes from vanilla AP life = 8 + powerLvl * 2)
     acc.bulletSpeedPct += 60;

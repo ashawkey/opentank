@@ -740,6 +740,53 @@ const CSS_TEXT = `
 .rl-brief-tank { width: 72px; height: 72px; }
 .rl-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; font-size: 10.5px; }
 .rl-kv > span:nth-child(odd) { color: var(--rl-dim); }
+.rl-clear-badge {
+  display: inline-block;
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 13px;
+  border: 1px solid currentColor;
+  background: rgba(0, 0, 0, 0.65);
+  text-shadow: 1px 1px 0 #000;
+  vertical-align: middle;
+}
+.rl-clear-badge.bronze { color: #f59e0b; }
+.rl-clear-badge.silver { color: #7dd3fc; }
+.rl-clear-badge.gold { color: #fde047; box-shadow: 0 0 4px rgba(253, 224, 71, 0.45); }
+.rl-seed-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid #4a3f26;
+}
+.rl-seed-input {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0 5px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fde047;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid #8a723a;
+  outline: none;
+}
+.rl-seed-input:focus { border-color: #fde047; }
+.rl-seed-input::placeholder { color: #7a7260; font-weight: 700; }
+.rl-boss-pill {
+  display: inline-block;
+  padding: 0 4px;
+  margin-left: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  line-height: 13px;
+  border: 1px solid currentColor;
+  background: rgba(0, 0, 0, 0.55);
+}
 `;
 
 let zoomInstalled = false;

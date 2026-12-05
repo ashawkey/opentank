@@ -546,9 +546,13 @@ export function applyOffer(
       return upgradeWeapon(build, refId as WeaponSlot);
     case 'main_swap':
       switchMainGun(build, refId as MainGunId);
+      run.stats.weaponSwaps = (run.stats.weaponSwaps ?? 0) + 1;
       return true;
-    case 'sub_swap':
-      return switchSubWeapon(build, Number(refId) as WeaponType);
+    case 'sub_swap': {
+      const ok = switchSubWeapon(build, Number(refId) as WeaponType);
+      if (ok) run.stats.weaponSwaps = (run.stats.weaponSwaps ?? 0) + 1;
+      return ok;
+    }
     case 'repair_hull':
       if (build.chassisId === 'revenant') return false;
       return repairHull(build, SHOP_REPAIR_HULL_AMOUNT) > 0;

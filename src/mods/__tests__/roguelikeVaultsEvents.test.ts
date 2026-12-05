@@ -474,9 +474,9 @@ describe('Iron Protocol field events', () => {
     },
   ];
 
-  it('grows the pool to 67 unique events with bilingual text and ~3 choices each', () => {
-    expect(FIELD_EVENTS.length).toBe(67);
-    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(67);
+  it('grows the pool to 69 unique events with bilingual text and ~3 choices each', () => {
+    expect(FIELD_EVENTS.length).toBe(69);
+    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(69);
     for (const e of FIELD_EVENTS) {
       for (const t of [e.title, e.body]) {
         expect(typeof t === 'string' ? t : t.en, e.id).not.toBe('');
@@ -655,7 +655,7 @@ describe('Iron Protocol field events', () => {
     const run = createFreshRunState('vanguard', 0);
     const build = run.players['1'];
     const exclusive = RELICS.filter((r) => r.eventOnly);
-    expect(exclusive.length).toBe(11);
+    expect(exclusive.length).toBe(12);
     for (const r of exclusive) {
       expect(getEligibleRelics(build, [r.rarity], run).some((x) => x.id === r.id), r.id).toBe(false);
     }
@@ -698,5 +698,17 @@ describe('Iron Protocol field events', () => {
       (id) => RELICS.find((r) => r.id === id)?.rarity === 'cursed'
     );
     expect(cursedOwned).toBe(true);
+
+    // Chameleon-X secret unlock lab requires >= 2 weapon swaps; exclusive chamber gated to chameleon
+    const labEv = FIELD_EVENTS.find((e) => e.id === 'chameleon_lab')!;
+    const chamEv = FIELD_EVENTS.find((e) => e.id === 'chameleon_chamber')!;
+    const chamRun = createFreshRunState('chameleon', 0);
+    expect(labEv.available?.(vanRun, 1)).toBe(false);
+    vanRun.stats.weaponSwaps = 2;
+    expect(labEv.available?.(vanRun, 1)).toBe(true);
+    resolveFieldEventChoice(vanRun, 'chameleon_lab', 'sync_mimic', new DelphiRng(9));
+    expect(vanRun.players['1'].relics['mimic_core']).toBe(1);
+    expect(chamEv.available?.(vanRun, 1)).toBe(false);
+    expect(chamEv.available?.(chamRun, 1)).toBe(true);
   });
 });

@@ -20,7 +20,8 @@ export type ChassisId =
   | 'warden'
   | 'prism'
   | 'blackbox'
-  | 'revenant';
+  | 'revenant'
+  | 'chameleon';
 
 /**
  * Sub-weapon id: vanilla WeaponType 1..5 (Rapid, Fire, AP, Explose, Mine) plus Iron Protocol virtual
@@ -433,6 +434,7 @@ export interface BossRuntimeMeta {
 
 export type RunPhase =
   | 'chassis_pick'
+  | 'briefing'
   | 'sector_map'
   | 'in_battle'
   | 'reward_draft'
@@ -461,6 +463,8 @@ export interface PlayerMenuState {
   eventId?: string | null;
   /** Event result text after this player chose */
   outcome: { en: string; zh: string } | null;
+  /** Quartermaster Briefing options offered at run start (3 ids from content/briefings.ts) */
+  briefing?: string[] | null;
 }
 
 export interface RunStats {
@@ -478,12 +482,24 @@ export interface RunStats {
   perfectEliteOrBoss?: boolean;
   /** Bought out every item in a Black Market in one visit (unlocks Scavenger Rig) */
   clearedShop?: boolean;
+  /** Number of main/sub weapon swaps performed this run (unlocks Chameleon-X quest) */
+  weaponSwaps?: number;
+  /** Boss ids encountered this run (for Boss Codex) */
+  bossesEncountered?: string[];
+  /** Boss ids defeated this run (for Boss Codex) */
+  bossesDefeated?: string[];
+  /** Boss ids defeated without taking hull/base damage (for Boss Codex) */
+  perfectBosses?: string[];
 }
 
 export interface RunState extends Record<string, unknown> {
   version: number;
   /** Identifies one run across save slots (0 = not started); a lost run's saves are deleted by id */
   runId: number;
+  /** Starting RNG seed for this run (custom or generated) */
+  seed?: number;
+  /** True when the run was launched with a player-entered custom seed */
+  customSeed?: boolean;
   active: boolean;
   phase: RunPhase;
   protocol: number; // Ascension 0..10
@@ -660,4 +676,8 @@ export interface RoguelikeMetaProfile {
   totalMineKills?: number;
   /** Most recent Act 1 boss drawn for a new run (avoided on the next run so Act 1 doesn't repeat back-to-back) */
   lastAct1BossId?: BossId;
+  /** Highest Protocol level (0..10) cleared with each chassis (for clear badges on chassis cards) */
+  chassisBestProtocol?: Partial<Record<ChassisId, number>>;
+  /** Per-Boss lifetime encounter / kill / perfect-victory stats (for Boss Codex) */
+  bossStats?: Record<string, { seen: number; kills: number; perfect?: boolean }>;
 }

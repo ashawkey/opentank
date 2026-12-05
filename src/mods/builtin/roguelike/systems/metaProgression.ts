@@ -25,6 +25,8 @@ export function createDefaultMetaProfile(): RoguelikeMetaProfile {
     totalBossesKilled: 0,
     totalReflectElitesKilled: 0,
     totalMineKills: 0,
+    chassisBestProtocol: {},
+    bossStats: {},
   };
 }
 
@@ -45,6 +47,9 @@ export function loadMetaProfile(): RoguelikeMetaProfile {
       unlockedChassis: parsedChassis.length > 0 ? parsedChassis : def.unlockedChassis,
       discoveredRelics: Array.isArray(parsed.discoveredRelics) ? parsed.discoveredRelics : [],
       lastAct1BossId: typeof parsed.lastAct1BossId === 'string' ? parsed.lastAct1BossId : undefined,
+      chassisBestProtocol:
+        parsed.chassisBestProtocol && typeof parsed.chassisBestProtocol === 'object' ? { ...parsed.chassisBestProtocol } : {},
+      bossStats: parsed.bossStats && typeof parsed.bossStats === 'object' ? { ...parsed.bossStats } : {},
     };
   } catch {
     return createDefaultMetaProfile();
@@ -69,6 +74,17 @@ export function rememberAct1BossId(bossId: string | undefined): void {
   const meta = loadMetaProfile();
   meta.lastAct1BossId = bossId;
   saveMetaProfile(meta);
+}
+
+/** Deducts Black-Box points from the local meta profile (returns false if insufficient). */
+export function spendBlackBoxPoints(cost: number): boolean {
+  if (cost <= 0) return true;
+  if (typeof localStorage === 'undefined') return false;
+  const meta = loadMetaProfile();
+  if (meta.blackBoxPoints < cost) return false;
+  meta.blackBoxPoints -= cost;
+  saveMetaProfile(meta);
+  return true;
 }
 
 export function isChassisUnlocked(meta: RoguelikeMetaProfile, id: ChassisId): boolean {
@@ -171,6 +187,34 @@ export function applyRunToMeta(
   unlock('prism', (meta.totalReflectElitesKilled ?? 0) >= UNLOCK_PRISM_REFLECT_ELITES);
   unlock('blackbox', won && anyPlayerHasRelicId(run, 'awakened_blackbox'));
   unlock('revenant', won && anyPlayerHasRelicId(run, 'bloodpact_sigil') && anyPlayerHasCursedRelic(run));
+  unlock('chameleon', won && anyPlayerHasRelicId(run, 'mimic_core'));
+
+  // Record per-chassis highest cleared Protocol (clear badges)
+  if (won) {
+    const best = (meta.chassisBestProtocol ??= {});
+    const pKeys: ('1' | '2')[] = run.playerCount === 2 ? ['1', '2'] : ['1'];
+    for (const pKey of pKeys) {
+      const cid = run.players[pKey].chassisId;
+      const prev = best[cid];
+      if (prev === undefined || run.protocol > prev) best[cid] = run.protocol;
+    }
+  }
+
+  // Record per-Boss encounter / defeat / perfect stats (Boss Codex)
+  const bossStats = (meta.bossStats ??= {});
+  const ensureBoss = (id: string) => (bossStats[id] ??= { seen: 0, kills: 0 });
+  for (const id of run.stats.bossesEncountered ?? []) ensureBoss(id).seen += 1;
+  for (const id of run.stats.bossesDefeated ?? []) {
+    const entry = ensureBoss(id);
+    entry.kills += 1;
+    if (entry.seen < entry.kills) entry.seen = entry.kills;
+  }
+  for (const id of run.stats.perfectBosses ?? []) {
+    const entry = ensureBoss(id);
+    entry.perfect = true;
+    if (entry.kills < 1) entry.kills = 1;
+    if (entry.seen < 1) entry.seen = 1;
+  }
 
   // Protocol (Ascension) unlock when winning at current max protocol
   if (won && run.protocol >= meta.maxProtocolUnlocked && meta.maxProtocolUnlocked < 10) {

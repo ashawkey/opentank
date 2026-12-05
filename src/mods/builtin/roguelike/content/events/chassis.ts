@@ -1,7 +1,7 @@
 import { WeaponType } from '../../../../../data/constants';
 import { getRelicDef } from '../relics';
-import { SUB_LASER } from '../weapons';
-import { MAX_SHIELD_LAYERS, canUpgradeWeapon, getPlayerBuild, hasRelic, removeRelicFromBuild, runPlayerNums, switchSubWeapon } from '../../state';
+import { MAIN_GUNS, SUB_LASER, SUB_WEAPONS } from '../weapons';
+import { MAX_SHIELD_LAYERS, canSwapSubWeapon, canUpgradeWeapon, getPlayerBuild, hasRelic, removeRelicFromBuild, runPlayerNums, switchMainGun, switchSubWeapon } from '../../state';
 import type { FieldEventDef, PlayerBuildState } from '../../types';
 import { joinOutcome, needGold, needHull, onlyChassis, canSwapSub } from './helpers';
 
@@ -499,6 +499,104 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
         resolve: (c) => {
           c.gainGold(60);
           return { en: 'Gathered cursed slag: +60G.', zh: '收集了咒炉残渣：+60G。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'chameleon_lab',
+    title: { en: 'Adaptive Arsenal Lab', zh: '拟态武器试验场' },
+    body: {
+      en: 'Your frequent weapon refits triggered an automated weapons lab. A suspended prism core offers to rewrite your mounts on the fly.',
+      zh: '你频繁的武器换装记录唤醒了一座自动化军械试验场。悬浮在中央的棱镜核心正等待同步你的武装槽位。',
+    },
+    accentColor: '#22d3ee',
+    acts: [1, 2, 3],
+    weight: 50,
+    available: (run, pn) => {
+      if ((run.stats.weaponSwaps ?? 0) < 2) return false;
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => !hasRelic(getPlayerBuild(run, p), 'mimic_core'));
+    },
+    choices: [
+      {
+        id: 'sync_mimic',
+        label: { en: 'Sync the Mimic Core', zh: '接入拟态核心' },
+        hint: {
+          en: 'Randomize Main & Sub weapons (keep levels), refill ammo, and gain Mimic Core.',
+          zh: '随机重构主炮与副武器（保留等级）、补满弹药，并获得「拟态核心」。',
+        },
+        requires: (b) =>
+          !hasRelic(b, 'mimic_core') ? null : { en: 'Already carrying Mimic Core.', zh: '已持有「拟态核心」。' },
+        resolve: (c) => {
+          const mainPool = MAIN_GUNS.filter((g) => g.id !== c.build.mainGun);
+          if (mainPool.length > 0) switchMainGun(c.build, mainPool[c.rng.random(mainPool.length)].id);
+          if (canSwapSubWeapon(c.build)) {
+            const subPool = SUB_WEAPONS.filter((w) => w !== c.build.subWeapon);
+            if (subPool.length > 0) switchSubWeapon(c.build, subPool[c.rng.random(subPool.length)]);
+          }
+          c.refillAmmo();
+          return c.relicOutcome('mimic_core', ' (Loadout shifted!)', '（武装已随机重构！）');
+        },
+      },
+      {
+        id: 'test_prototype',
+        label: { en: 'Calibrate current mounts', zh: '校准现有武装' },
+        hint: { en: 'Upgrade lowest weapon +1 (or +60G if maxed).', zh: '最低级武器 +1 级（满级则获得 +60G）。' },
+        resolve: (c) => c.upgradeOutcome(c.lowestUpgradeSlot()),
+      },
+    ],
+  },
+  {
+    id: 'chameleon_chamber',
+    title: { en: 'Chameleon Calibration Bay', zh: '变色龙校准舱' },
+    body: {
+      en: 'A morphing gantry locks onto your Chameleon-X frame, spinning up universal barrels and adaptive feed rails.',
+      zh: '一座变形龙门架自动锁定了你的变色龙车体，通用炮管与自适应供弹轨同时开始预热。',
+    },
+    accentColor: '#22d3ee',
+    weight: 12,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => getPlayerBuild(run, p).chassisId === 'chameleon');
+    },
+    choices: [
+      {
+        id: 'cham_overdrive',
+        label: { en: 'Full-spectrum calibration', zh: '全谱过载校准' },
+        hint: {
+          en: 'Chameleon-X: lose 1 Hull; upgrade both Main and Sub weapons +1 level.',
+          zh: '变色龙专属：损失 1 点车体；主炮与副武器同时 +1 级。',
+        },
+        requires: (b, run) => onlyChassis(['chameleon'], { en: 'Chameleon-X', zh: '变色龙' })(b, run) ?? needHull(2)(b, run),
+        resolve: (c) => {
+          c.loseHull(1);
+          const m = c.upgradeOutcome(canUpgradeWeapon(c.build, 'main') ? 'main' : null);
+          const s = c.upgradeOutcome(canUpgradeWeapon(c.build, 'sub') ? 'sub' : null);
+          return joinOutcome(m, `${s.en} (-1 Hull)`, `${s.zh}（-1 车体）`);
+        },
+      },
+      {
+        id: 'cham_rare',
+        label: { en: 'Install universal module', zh: '安装通用模组' },
+        hint: {
+          en: 'Chameleon-X: gain a random Rare relic and +40 Gold.',
+          zh: '变色龙专属：获得 1 件随机稀有遗物与 +40 金币。',
+        },
+        requires: onlyChassis(['chameleon'], { en: 'Chameleon-X', zh: '变色龙' }),
+        resolve: (c) => {
+          c.gainGold(40);
+          return c.randomRelic(['rare'], ' (+40G)', '（+40G）');
+        },
+      },
+      {
+        id: 'cham_salvage',
+        label: { en: 'Salvage spare actuators', zh: '回收备用致动器' },
+        hint: { en: 'Gain +70 Gold and refill ammo.', zh: '获得 +70 金币并补满弹药。' },
+        resolve: (c) => {
+          c.gainGold(70);
+          c.refillAmmo();
+          return { en: 'Salvaged actuators: +70G, ammo full.', zh: '回收备用组件：+70G，弹药补满。' };
         },
       },
     ],

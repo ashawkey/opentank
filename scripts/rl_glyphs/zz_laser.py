@@ -119,4 +119,20 @@ GLYPHS = {k: _pad(v) for k, v in {
         "....RRDDDDDR....",
         "......RRRR......",
     ],
+    # shifting cyan/gold adaptive prism core for Chameleon-X secret quest
+    'mimic_core': [
+        ".....CCCCCC.....",
+        "...CCDDDDDDCC...",
+        "..CDDCC++CCDD..",
+        ".CDDC+GGGG+CDDC.",
+        ".CDC+GGWWGG+CDC.",
+        "CDC+GWW++WWG+CDC",
+        "CDC+GW++++WG+CDC",
+        "CDC+GWW++WWG+CDC",
+        ".CDC+GGWWGG+CDC.",
+        ".CDDC+GGGG+CDDC.",
+        "..CDDCC++CCDD..",
+        "...CCDDDDDDCC...",
+        ".....CCCCCC.....",
+    ],
 }.items()}

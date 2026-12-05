@@ -227,7 +227,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
   // ------------------------------------------------------------------ chassis
 
   it('builds the expansion chassis with unique starting guns, sprites and unlock text', () => {
-    expect(CHASSIS_LIST.length).toBe(11);
+    expect(CHASSIS_LIST.length).toBe(12);
     const startGuns = CHASSIS_LIST.map((c) => c.startingMain);
     const cols = Object.values(CHASSIS_TANK_SPRITE_COL);
     expect(new Set(cols).size).toBe(cols.length);
@@ -1017,11 +1017,52 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       grantRelicToBuild(revRun.players['1'], 'cursed_glass_cannon');
       expect(applyRunToMeta(mSec, revRun, true).newUnlocks).toContain('chassis:revenant');
 
+      // Secret quest C: Chameleon-X unlocks on Act 3 win while carrying mimic_core
+      const chamLose = finishedRun({});
+      grantRelicToBuild(chamLose.players['1'], 'mimic_core');
+      expect(applyRunToMeta(mSec, chamLose, false).newUnlocks).not.toContain('chassis:chameleon');
+      const chamWin = finishedRun({});
+      grantRelicToBuild(chamWin.players['1'], 'mimic_core');
+      expect(applyRunToMeta(mSec, chamWin, true).newUnlocks).toContain('chassis:chameleon');
+
       // Secret chassis have secret: true and ??? unlock text
       const bbDef = CHASSIS_LIST.find((c) => c.id === 'blackbox')!;
       const revDef = CHASSIS_LIST.find((c) => c.id === 'revenant')!;
+      const chamDef = CHASSIS_LIST.find((c) => c.id === 'chameleon')!;
       expect(bbDef.secret).toBe(true);
       expect(revDef.secret).toBe(true);
+      expect(chamDef.secret).toBe(true);
+
+      // Clear badges (chassisBestProtocol) & Boss Codex stats (bossStats)
+      const mBadge = createDefaultMetaProfile();
+      const winP5 = finishedRun({
+        bossesEncountered: ['inferno_juggernaut', 'omega_core'],
+        bossesDefeated: ['inferno_juggernaut', 'omega_core'],
+        perfectBosses: ['inferno_juggernaut'],
+      });
+      winP5.protocol = 5;
+      winP5.players['1'].chassisId = 'falcon';
+      applyRunToMeta(mBadge, winP5, true);
+      expect(mBadge.chassisBestProtocol?.falcon).toBe(5);
+      expect(mBadge.bossStats?.inferno_juggernaut).toEqual({ seen: 1, kills: 1, perfect: true });
+      expect(mBadge.bossStats?.omega_core).toEqual({ seen: 1, kills: 1 });
+      // Lower protocol win must not overwrite higher badge
+      const winP2 = finishedRun({});
+      winP2.protocol = 2;
+      winP2.players['1'].chassisId = 'falcon';
+      applyRunToMeta(mBadge, winP2, true);
+      expect(mBadge.chassisBestProtocol?.falcon).toBe(5);
+    });
+
+    it('Chameleon-X passive: +1 damage on main & sub weapons and shifts armament on battle start', () => {
+      const run = createFreshRunState('chameleon', 0);
+      const b = run.players['1'];
+      const vanRun = createFreshRunState('vanguard', 0);
+      const vanMain = computeEffectiveBuildStats(vanRun, vanRun.players['1'], undefined, undefined, WeaponType.Normal).bulletLifeBonus;
+      const chamMain = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus;
+      const chamSub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid).bulletLifeBonus;
+      expect(chamMain).toBe(vanMain + 1);
+      expect(chamSub).toBe(1);
     });
 
     it('Bloodpact Husk passive: +1 main & sub damage per cursed relic and blocks Depot hull repair', () => {

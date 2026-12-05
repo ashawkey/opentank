@@ -60,7 +60,8 @@ export function firePlayerChargeLaser(
   const level = Math.max(1, Math.min(3, b.subLevel));
   const chargeBonus = Math.floor(Math.max(0, chargeMs) / LASER_CHARGE_STEP_MS);
   const revenantBonus = b.chassisId === 'revenant' ? countCursedRelics(b) : 0;
-  const relicBonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0) + revenantBonus;
+  const chameleonBonus = b.chassisId === 'chameleon' ? 1 : 0;
+  const relicBonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0) + revenantBonus + chameleonBonus;
   const damage = level + 1 + chargeBonus + relicBonus;
   const halfWidthPx = level >= 3 ? 8 : level >= 2 ? 6 : 4;
   const extraShieldStrip = (level >= 3 ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0);
@@ -341,7 +342,10 @@ function discardCarrier(engine: GameEngine, carrier: BulletEntity): void {
 export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: TankEntity, b: PlayerBuildState, carrier: BulletEntity): boolean {
   if (!isVirtualSub(b.subWeapon)) return false;
   const level = Math.max(1, Math.min(3, b.subLevel));
-  const bonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (b.chassisId === 'revenant' ? countCursedRelics(b) : 0);
+  const bonus =
+    (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) +
+    (b.chassisId === 'revenant' ? countCursedRelics(b) : 0) +
+    (b.chassisId === 'chameleon' ? 1 : 0);
   if (b.subWeapon === SUB_MORTAR) {
     discardCarrier(engine, carrier);
     // One guided shell on the nearest enemy at every level; Lv2 widens the blast instead of splitting it

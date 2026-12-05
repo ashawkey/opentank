@@ -17,12 +17,15 @@ import { actPoolOf, getBossBehavior } from '../content/bosses';
 import { blockAt, blockBehind, canPlaceMineAt, placeMine, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
-import { getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subCarrierWeapon } from '../content/weapons';
+import { resolveLocalizedText } from '../../../modHost';
+import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subCarrierWeapon } from '../content/weapons';
+import { getLocalizedWeaponName } from '../render/visualRegistry';
 import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
   addGold,
   ammoCookieRefillFor,
   anyPlayerHasRelic,
+  canSwapSubWeapon,
   getActivePlayerBuilds,
   getDisplayAuxCore,
   getPlayerBuild,
@@ -30,6 +33,7 @@ import {
   hasRelic,
   maxAmmoFor,
   repairHull,
+  switchMainGun,
   syncBuildCapacities,
 } from '../state';
 import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
@@ -255,6 +259,19 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     b.mineSlowMs = 0;
     b.mineSlowMaxMs = 0;
 
+    // Chameleon-X passive: shift Main Gun & Sub-Weapon before each battle (keeping levels) and refill sub ammo
+    let shiftedNotice = false;
+    if (b.chassisId === 'chameleon') {
+      const mainPool = MAIN_GUNS.filter((g) => g.id !== b.mainGun);
+      if (mainPool.length > 0) switchMainGun(b, mainPool[engine.rng.random(mainPool.length)].id);
+      if (canSwapSubWeapon(b)) {
+        const subPool = SUB_WEAPONS.filter((w) => w !== b.subWeapon);
+        if (subPool.length > 0) b.subWeapon = subPool[engine.rng.random(subPool.length)];
+      }
+      b.specialAmmo = maxAmmoFor(b.subWeapon, b);
+      shiftedNotice = true;
+    }
+
     // Sub-weapon ammo is a run resource: it carries over exactly between battles, with no free top-up.
     // Crates / refits are the way back to ammo; Bandolier is the only relic that still hands out a crate at battle start.
     b.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), b.specialAmmo);
@@ -279,6 +296,12 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
       tank.speedLvl = 1;
       // Vanilla powerLvl (Rapid spread, Fire/Explose/Mine level) is driven by the sub-weapon level
       tank.powerLvl = b.subLevel;
+      if (shiftedNotice) {
+        const gunDef = getMainGunDef(b.mainGun);
+        const en = `SHIFT: ${resolveLocalizedText(gunDef.name, 'en')} + ${getLocalizedWeaponName(b.subWeapon, 'en')}`;
+        const zh = `拟态：${resolveLocalizedText(gunDef.name, 'zh')} + ${getLocalizedWeaponName(b.subWeapon, 'zh')}`;
+        engine.spawnFloatingText(en, tank.x - 16, tank.y - 12, 'Text2', { kind: 'localized', en, zh });
+      }
     }
     resetBattlePassives(engine, run, b, tank);
   }
@@ -295,6 +318,8 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   if (isBoss) {
     const boss = getBossBehavior(run.battleBossId);
     run.battleBossId = boss.spec.id;
+    const seen = (run.stats.bossesEncountered ??= []);
+    if (!seen.includes(boss.spec.id)) seen.push(boss.spec.id);
     // Endless loops scale the boss beyond its home Act (+45% HP per Act past it); 2P doubles Boss HP
     const hpMult =
       (1 + Math.max(0, run.act - actPoolOf(run.act)) * 0.45) *

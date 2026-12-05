@@ -279,6 +279,31 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     startingRelics: [],
     tags: ['damage', 'elite'],
   },
+  {
+    id: 'chameleon',
+    name: { en: 'Chameleon-X', zh: '变色龙' },
+    title: { en: 'Adaptive Mimic', zh: '拟态变形底盘' },
+    description: {
+      en: 'Experimental adaptive tank that reconfigures its armament before every battle.',
+      zh: '实验型拟态战车，每场战斗前都会重新构造主炮与副武器配置。',
+    },
+    passiveName: { en: 'Adaptive Shift', zh: '拟态重构' },
+    passiveDesc: {
+      en: 'Before each battle, randomly shifts Main Gun and Sub-Weapon (keeping levels), refills sub ammo, and grants +1 damage to all weapons.',
+      zh: '每场战斗开始前随机切换主炮与副武器（保留等级）、补满副武器弹药，且所有武器伤害 +1。',
+    },
+    accentColor: '#22d3ee',
+    visualKey: 'chassis_chameleon',
+    unlockRequirement: { en: '???', zh: '???' },
+    secret: true,
+    baseHull: 5,
+    baseShield: 0,
+    speedBonusPct: 15,
+    startingMain: 'standard',
+    startingSub: WeaponType.Rapid,
+    startingRelics: [],
+    tags: ['damage', 'ammo'],
+  },
 ];
 
 export const CHASSIS_MAP: Readonly<Record<ChassisId, ChassisDef>> = Object.fromEntries(

@@ -8,7 +8,8 @@
 import type { Lang } from '../../../../i18n';
 import { ModApi, resolveLocalizedText } from '../../../modHost';
 import { PROTOCOL_LEVELS } from '../content/affixes';
-import { getBossSpec } from '../content/bosses';
+import { BOSS_LIST, getBossSpec } from '../content/bosses';
+import { getBriefingOption } from '../content/briefings';
 import { getVaultVariant } from '../content/vaults';
 import { CHASSIS_LIST, getChassisDef } from '../content/chassis';
 import { FIELD_EVENT_MAP } from '../content/events';
@@ -20,7 +21,7 @@ import { getActiveMarket, getMarketVariant } from '../content/markets';
 import { CoopFlow, DRAFT_SKIP_GOLD, getDepotRepairAmount, isHeldPhase } from '../core/coopFlow';
 import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
-import { getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, runPlayerNums, totalGold } from '../state';
+import { formatSeedCode, getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, parseSeedInput, runPlayerNums, totalGold } from '../state';
 import { DEPOT_BASE_REPAIR, DEPOT_SUPPLY_GOLD, describeDepotChoice, getDepotChoices } from '../systems/depotSystem';
 import { canRerollShopStock, getEventChoiceBlock } from '../systems/lootSystem';
 import {
@@ -29,8 +30,9 @@ import {
   isChassisUnlocked,
   loadMetaProfile,
   recordRunCompletion,
+  spendBlackBoxPoints,
 } from '../systems/metaProgression';
-import type { ChassisId, DepotChoiceId, RelicDef, RunState } from '../types';
+import type { ChassisId, DepotChoiceId, RelicDef, RoguelikeMetaProfile, RunState } from '../types';
 import {
   MAP_PAD_BOT,
   MAP_PAD_TOP,
@@ -61,6 +63,7 @@ interface LocalView {
   chassisTab: 'deploy' | 'codex';
   chassisSel: Record<'1' | '2', ChassisId>;
   protocol: number;
+  seedInput: string;
   /** Lets a finished player browse their partner's shop/reward while waiting (read-only) */
   peek: 1 | 2 | null;
   summaryRecorded: { key: string; unlocks: string[]; points: number } | null;
@@ -75,6 +78,7 @@ export class RunScreens {
     chassisTab: 'deploy',
     chassisSel: { '1': 'vanguard', '2': 'bastion' },
     protocol: 0,
+    seedInput: '',
     peek: null,
     summaryRecorded: null,
     lineTimer: null,
@@ -148,6 +152,8 @@ export class RunScreens {
     switch (run.phase) {
       case 'chassis_pick':
         return this.renderChassis(root, run);
+      case 'briefing':
+        return this.renderBriefing(root, run);
       case 'sector_map':
         return this.renderMap(root, run);
       case 'reward_draft':
@@ -274,9 +280,18 @@ export class RunScreens {
     const canDeploy = acting === 1 && allPicked && (this.flow.isHost || !this.flow.online);
     const protoInfo = PROTOCOL_LEVELS[this.view.protocol] ?? PROTOCOL_LEVELS[0];
 
+    const clearBadge = (id: ChassisId): string => {
+      const best = meta.chassisBestProtocol?.[id];
+      if (best === undefined) return '';
+      const tier = best >= 8 ? 'gold' : best >= 4 ? 'silver' : 'bronze';
+      const icon = best >= 8 ? '♛' : '★';
+      const tip = zh ? `最高通关协议：P${best}` : `Highest cleared: P${best}`;
+      return `<span class="rl-clear-badge ${tier}" data-tip="${escapeAttr(tip)}">${icon} P${best}</span>`;
+    };
+
     let body: string;
     if (this.view.chassisTab === 'codex') {
-      body = this.codexBody(meta.discoveredRelics);
+      body = this.codexBody(meta);
     } else {
       const takenBy = (id: ChassisId) =>
         runPlayerNums(run)
@@ -288,7 +303,7 @@ export class RunScreens {
         const hidden = Boolean(c.secret && !unlocked);
         const isSel = selId === c.id;
         const progress = !unlocked && !hidden ? formatChassisUnlockProgress(meta, c.id, lang) : null;
-        const titleText = hidden ? '???' : `${resolveLocalizedText(c.name, lang)} ${takenBy(c.id)}`;
+        const titleText = hidden ? '???' : `${resolveLocalizedText(c.name, lang)} ${clearBadge(c.id)} ${takenBy(c.id)}`;
         const descText = unlocked
           ? resolveLocalizedText(c.title, lang)
           : hidden
@@ -308,6 +323,15 @@ export class RunScreens {
       }).join('');
       const startRelics = sel.startingRelics.map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
       const spd = `${sel.speedBonusPct >= 0 ? '+' : ''}${sel.speedBonusPct}%`;
+      const showSeedBox = this.flow.isHost || !this.flow.online;
+      const seedBox = showSeedBox
+        ? `<div class="rl-seed-row">
+             <span class="rl-stat-lbl">${zh ? '种子' : 'SEED'}</span>
+             <input class="rl-seed-input" id="rl-seed-input" type="text" maxlength="24" value="${escapeAttr(this.view.seedInput)}" placeholder="${zh ? '留空为随机' : 'Random if empty'}" />
+             <button class="rl-btn sm" id="rl-seed-rand" title="${zh ? '随机种子' : 'Random seed'}">🎲</button>
+             ${this.view.seedInput ? `<button class="rl-btn sm" id="rl-seed-clear" title="${zh ? '清空' : 'Clear'}">✕</button>` : ''}
+           </div>`
+        : '';
       body = `
         <div class="rl-chassis-layout">
           <div class="rl-chassis-list">${list}</div>
@@ -315,7 +339,7 @@ export class RunScreens {
             <div class="rl-brief-hero">
               <span class="rl-icon-well lg" style="width:84px;height:84px;">${sprite('Tank', CHASSIS_TANK_SPRITE_COL[sel.id] ?? 0, 2)}</span>
               <div class="rl-card-head">
-                <span class="rl-gold-title" style="font-size:15px;color:${sel.accentColor}">${resolveLocalizedText(sel.name, lang)}</span>
+                <span class="rl-gold-title" style="font-size:15px;color:${sel.accentColor}">${resolveLocalizedText(sel.name, lang)} ${clearBadge(sel.id)}</span>
                 <span class="rl-tag">${resolveLocalizedText(sel.title, lang)}</span>
                 <div class="rl-kv" style="margin-top:3px;">
                   <span>${zh ? '车体' : 'HULL'}</span><span>${pips(sel.baseHull, sel.baseHull, 'hull')}</span>
@@ -334,6 +358,7 @@ export class RunScreens {
               <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(sel.startingSub), 1)}${getLocalizedWeaponName(sel.startingSub, lang)}<span class="sub">${zh ? '副武器' : 'SUB'}</span></div>
               ${startRelics.map((r) => relicRowHtml(r, lang)).join('')}
             </div>
+            ${seedBox}
             ${this.waitBanner(run)}
           </div>
         </div>`;
@@ -423,7 +448,26 @@ export class RunScreens {
     });
     this.bind(root, '#rl-chassis-go', () => {
       this.sfx('SignIn');
-      this.flow.dispatch({ t: 'start_run', protocol: this.view.protocol });
+      const parsedSeed = parseSeedInput(this.view.seedInput);
+      this.flow.dispatch({
+        t: 'start_run',
+        protocol: this.view.protocol,
+        ...(parsedSeed !== null ? { seed: parsedSeed } : {}),
+      });
+    });
+    const seedEl = root.querySelector<HTMLInputElement>('#rl-seed-input');
+    seedEl?.addEventListener('input', () => {
+      this.view.seedInput = seedEl.value;
+    });
+    this.bind(root, '#rl-seed-rand', () => {
+      this.sfx('Select');
+      this.view.seedInput = formatSeedCode(((Date.now() ^ (Math.floor(Math.random() * 0xffffffff))) >>> 0) || 1);
+      this.sync();
+    });
+    this.bind(root, '#rl-seed-clear', () => {
+      this.sfx('Select');
+      this.view.seedInput = '';
+      this.sync();
     });
     this.bind(root, '#rl-chassis-cancel', () => {
       this.sfx('Select');
@@ -431,10 +475,12 @@ export class RunScreens {
     });
   }
 
-  private codexBody(discovered: string[]): string {
+  private codexBody(meta: RoguelikeMetaProfile): string {
     const zh = this.lang === 'zh';
     const lang = this.lang;
-    const disc = new Set(discovered);
+    const disc = new Set(meta.discoveredRelics);
+    const bossStats = meta.bossStats ?? {};
+    const seenBosses = BOSS_LIST.filter((b) => (bossStats[b.spec.id]?.seen ?? 0) > 0 || (bossStats[b.spec.id]?.kills ?? 0) > 0).length;
     const weaponRow = (iconHtml: string, name: string, levels: string[]) => `
       <div class="rl-row r-weapon">
         ${iconHtml}
@@ -443,8 +489,34 @@ export class RunScreens {
           ${levels.map((t, i) => `<span class="rl-row-desc">${bmp(`L${i + 1}`, 'Text2')} ${t}</span>`).join('')}
         </div>
       </div>`;
+    const bossRows = BOSS_LIST.map((b) => {
+      const st = bossStats[b.spec.id];
+      const known = Boolean(st && (st.seen > 0 || st.kills > 0));
+      const sig = b.rewardRelic ? getRelicDef(b.rewardRelic) : undefined;
+      const actTag = b.spec.acts.map((a) => `ACT ${a}`).join('/');
+      const name = known ? resolveLocalizedText(b.spec.name, lang) : '???';
+      const sub = known
+        ? `${resolveLocalizedText(b.spec.subtitle, lang)}${sig ? ` · ${zh ? '专属遗物' : 'Sig'}: ${resolveLocalizedText(sig.name, lang)}` : ''}`
+        : zh ? '尚未遭遇' : 'Not yet encountered';
+      const killsPill = known
+        ? `<span class="rl-boss-pill" style="color:${st!.kills > 0 ? '#b7f07c' : '#94a3b8'}">${zh ? `击败 ${st!.kills}` : `KILLS ${st!.kills}`}</span>`
+        : '';
+      const perfPill = st?.perfect
+        ? `<span class="rl-boss-pill" style="color:#fde047">★ ${zh ? '无伤' : 'PERFECT'}</span>`
+        : '';
+      return `<div class="rl-row ${known ? 'r-boss' : 'r-locked'}">
+        <span class="rl-icon-well sm w-${known ? 'red' : 'silver'}" style="width:30px;height:30px;">${sig ? glyph(sig.id, 1, known ? '' : 'rl-sprite-mystery') : nodeSprite('boss', 1)}</span>
+        <div class="rl-row-text">
+          <span class="rl-row-name" style="color:${known ? '#fca5a5' : '#7a7260'}">${name} <span style="color:#b3a57a;font-size:9px">${actTag}</span>${killsPill}${perfPill}</span>
+          <span class="rl-row-desc">${sub}</span>
+        </div>
+      </div>`;
+    }).join('');
     return `
       <div class="rl-scroll">
+        <div class="rl-dossier-sec-title"><span>${zh ? '首领档案' : 'BOSS ARCHIVE'}</span><span class="rl-head-badge">${seenBosses}/${BOSS_LIST.length}</span></div>
+        <div class="rl-row-list">${bossRows}</div>
+        <div class="rl-orange-bar"></div>
         <div class="rl-dossier-sec-title"><span>${zh ? '主炮' : 'MAIN CANNONS'}</span></div>
         <div class="rl-row-list">
           ${MAIN_GUNS.map((g) => weaponRow(glyph(`gun_${g.id}`, 1), resolveLocalizedText(g.name, lang), g.levels.map((t) => resolveLocalizedText(t, lang)))).join('')}
@@ -458,6 +530,66 @@ export class RunScreens {
         <div class="rl-dossier-sec-title"><span>${zh ? '遗物' : 'RELICS'}</span><span class="rl-head-badge">${disc.size}/${RELICS.length}</span></div>
         <div class="rl-row-list">${RELICS.map((r) => relicRowHtml(r, lang, !disc.has(r.id))).join('')}</div>
       </div>`;
+  }
+
+  // ---------------------------------------------------------------- quartermaster briefing
+
+  private renderBriefing(root: HTMLElement, run: RunState): void {
+    const zh = this.lang === 'zh';
+    const lang = this.lang;
+    const meta = loadMetaProfile();
+    const pn = this.shownPlayer();
+    const canAct = this.interactive();
+    const ids = getMenu(run, pn).briefing ?? [];
+    const cards = ids
+      .map((id) => {
+        const opt = getBriefingOption(id);
+        if (!opt) return '';
+        const afford = meta.blackBoxPoints >= opt.cost;
+        const clickable = canAct && afford;
+        const costLabel = zh ? `消耗 ${opt.cost} 黑匣子` : `SPEND ${opt.cost} PTS`;
+        const footer = `<div class="rl-card-foot" style="color:${afford ? '#fde047' : '#f87171'}">${afford ? costLabel : zh ? `黑匣子不足 (${opt.cost})` : `NEED ${opt.cost} PTS`}</div>`;
+        return `<div class="rl-card t-${opt.tone}${clickable ? '' : ' disabled'}" data-brief="${opt.id}">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;">
+            <span class="rl-icon-well lg w-${opt.tone}" style="width:56px;height:56px;">${glyph(opt.glyphKey, 2)}</span>
+            <span class="rl-card-title c-${opt.tone}" style="font-size:13px;white-space:normal;">${resolveLocalizedText(opt.title, lang)}</span>
+            <span class="rl-tag g-${opt.tone}" style="align-self:center;">${zh ? '开局特批' : 'REQUISITION'}</span>
+          </div>
+          <div class="rl-orange-bar"></div>
+          <div class="rl-card-desc" style="text-align:center;font-size:11.5px;">${resolveLocalizedText(opt.desc, lang)}</div>
+          ${footer}
+        </div>`;
+      })
+      .join('');
+    const body = `
+      <div class="rl-gold-frame" style="flex:1;">
+        <div class="rl-section-head">
+          <span class="rl-lavender-title">${zh ? '消耗黑匣子点数，选择 1 项初始补给（或直接免费出发）' : 'SPEND BLACK-BOX PTS ON 1 STARTING PACKAGE (OR DEPLOY FREE)'}</span>
+          <span class="rl-head-badge" style="color:#fde047">${zh ? `持有 ${meta.blackBoxPoints} 点` : `${meta.blackBoxPoints} PTS`}</span>
+        </div>
+        <div class="rl-grid-3">${cards}</div>
+        ${this.waitBanner(run)}
+      </div>`;
+    const seedTag = run.seed !== undefined ? `<span class="sep">◆</span><span>${zh ? `种子 ${formatSeedCode(run.seed)}` : `SEED ${formatSeedCode(run.seed)}`}</span>` : '';
+    const eyebrow = `<span>${zh ? `协议 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span>${seedTag}`;
+    const right = canAct
+      ? `<button class="rl-btn rl-btn-gold" id="rl-brief-skip">${zh ? '免费出发 ▶' : 'DEPLOY FREE ▶'}</button>`
+      : '';
+    root.innerHTML = this.screen('rl-bg-title', eyebrow, zh ? '军需官简报' : 'QUARTERMASTER BRIEFING', '', body, right, run);
+    this.bindPeek(root);
+    if (!canAct) return;
+    root.querySelectorAll<HTMLElement>('[data-brief]').forEach((el) => {
+      if (el.classList.contains('disabled')) return;
+      el.addEventListener('click', () => {
+        const opt = getBriefingOption(el.dataset.brief!);
+        if (!opt || !spendBlackBoxPoints(opt.cost)) return;
+        this.flow.dispatch({ t: 'briefing_take', optionId: opt.id });
+      });
+    });
+    this.bind(root, '#rl-brief-skip', () => {
+      this.sfx('Select');
+      this.flow.dispatch({ t: 'briefing_skip' });
+    });
   }
 
   // ---------------------------------------------------------------- sector map
@@ -531,7 +663,8 @@ export class RunScreens {
       <button class="rl-tab${this.view.mapTab === 'map' ? ' active' : ''}" id="rl-tab-map">${zh ? '路线' : 'MAP'}</button>
       <button class="rl-tab${this.view.mapTab === 'loadout' ? ' active' : ''}" id="rl-tab-loadout">${zh ? '配装' : 'BUILD'}</button>
       ${this.flow.isHost ? `<button class="rl-btn" id="rl-map-title">${zh ? '菜单' : 'MENU'}</button>` : ''}`;
-    const eyebrow = `<span>${zh ? `协议 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span><span class="sep">◆</span><span>${zh ? `已攻克 ${run.stats.floorsCleared} 层` : `${run.stats.floorsCleared} FLOORS`}</span><span class="sep">◆</span><span>${zh ? `击毁 ${run.stats.kills}` : `${run.stats.kills} KILLS`}</span>`;
+    const seedChip = run.seed !== undefined ? `<span class="sep">◆</span><span>${zh ? `种子 ${formatSeedCode(run.seed)}` : `SEED ${formatSeedCode(run.seed)}`}</span>` : '';
+    const eyebrow = `<span>${zh ? `协议 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span><span class="sep">◆</span><span>${zh ? `已攻克 ${run.stats.floorsCleared} 层` : `${run.stats.floorsCleared} FLOORS`}</span><span class="sep">◆</span><span>${zh ? `击毁 ${run.stats.kills}` : `${run.stats.kills} KILLS`}</span>${seedChip}`;
     const actBg = run.act % 3 === 1 ? 'rl-bg-act1' : run.act % 3 === 2 ? 'rl-bg-act2' : 'rl-bg-act3';
     root.innerHTML = this.screen(actBg, eyebrow, actTitle, '', body, consoleRight, run);
 
@@ -1034,7 +1167,7 @@ export class RunScreens {
     root.innerHTML = `
       <div class="rl-screen ${won ? 'rl-bg-win' : 'rl-bg-lose'}">
         <div class="rl-hero">
-          <div class="rl-eyebrow"><span>${zh ? '铁血轮回' : 'IRON PROTOCOL'}</span><span class="sep">◆</span><span>${bmp(`P${run.protocol}`, 'Text2')}</span></div>
+          <div class="rl-eyebrow"><span>${zh ? '铁血轮回' : 'IRON PROTOCOL'}</span><span class="sep">◆</span><span>${bmp(`P${run.protocol}`, 'Text2')}</span>${run.seed !== undefined ? `<span class="sep">◆</span><span>${zh ? `种子 ${formatSeedCode(run.seed)}` : `SEED ${formatSeedCode(run.seed)}`}</span>` : ''}</div>
           <div class="rl-hero-title-wrap">
             ${sprite('Flag', won ? 0 : 8, 0.75)}
             <h1 class="rl-hero-title${won ? '' : ' danger'}">${won ? (zh ? '战役胜利' : 'MISSION COMPLETE') : zh ? '战车损毁' : 'MISSION FAILED'}</h1>

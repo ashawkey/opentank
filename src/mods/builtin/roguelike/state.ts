@@ -345,3 +345,27 @@ export function totalGold(run: RunState): number {
 export function anyPlayerHasRelic(engine: GameEngine, run: RunState, relicId: string): boolean {
   return getActivePlayerBuilds(engine, run).some((b) => hasRelic(b, relicId));
 }
+
+/**
+ * Parses a player-entered seed string into an unsigned 32-bit integer (null when empty).
+ * Pure decimal integers are used directly; any other string is hashed deterministically via FNV-1a.
+ */
+export function parseSeedInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    if (Number.isFinite(n)) return (n >>> 0) || 1;
+  }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0) || 1;
+}
+
+/** Displays a uint32 seed in a compact, copy-friendly numeric form */
+export function formatSeedCode(seed: number): string {
+  return String(seed >>> 0);
+}

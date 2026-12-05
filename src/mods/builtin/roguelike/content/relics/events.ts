@@ -112,4 +112,13 @@ export const EVENT_RELICS: readonly RelicDef[] = [
     tags: ['damage'],
     eventOnly: true,
   },
+  {
+    id: 'mimic_core',
+    rarity: 'rare',
+    name: { en: 'Mimic Core', zh: '拟态核心' },
+    description: { en: 'Adaptive core resonating with your arsenal that awakens if carried past the Act 3 Boss.', zh: '记录武器换装数据的拟态核心，携带它击败第 3 战区首领将触发觉醒。' },
+    visualKey: 'relic_mimic_core',
+    tags: ['damage', 'ammo'],
+    eventOnly: true,
+  },
 ];

@@ -14,6 +14,7 @@
  */
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { FIELD_EVENT_MAP, drawFieldEvent } from '../content/events';
+import { applyBriefingOption, drawBriefingOptions } from '../content/briefings';
 import { getLastAct1BossId, rememberAct1BossId } from '../systems/metaProgression';
 import { drawActLaws } from '../content/actLaws';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
@@ -47,7 +48,9 @@ export const DRAFT_SKIP_GOLD = 15;
 
 export type Action =
   | { t: 'pick_chassis'; chassis: ChassisId }
-  | { t: 'start_run'; protocol: number }
+  | { t: 'start_run'; protocol: number; seed?: number }
+  | { t: 'briefing_take'; optionId: string }
+  | { t: 'briefing_skip' }
   | { t: 'vote_node'; nodeId: string }
   | { t: 'draft_take'; uid: string }
   | { t: 'draft_reroll' }
@@ -68,7 +71,7 @@ type NetMsg =
 export { getDepotRepairAmount } from '../systems/depotSystem';
 
 /** Phases where every player acts and the run waits until all are done */
-const MENU_PHASES: readonly RunPhase[] = ['chassis_pick', 'sector_map', 'reward_draft', 'boss_reward', 'shop', 'depot', 'event'];
+const MENU_PHASES: readonly RunPhase[] = ['chassis_pick', 'briefing', 'sector_map', 'reward_draft', 'boss_reward', 'shop', 'depot', 'event'];
 /** Run-end screens: P1 (the host online) decides what happens next */
 const SUMMARY_PHASES: readonly RunPhase[] = ['victory', 'defeat'];
 
@@ -236,6 +239,14 @@ export class CoopFlow {
     applyPostBattleRecovery(this.engine, run);
 
     const wasBoss = node?.type === 'boss';
+    if (wasBoss && run.battleBossId) {
+      const defeated = (run.stats.bossesDefeated ??= []);
+      if (!defeated.includes(run.battleBossId)) defeated.push(run.battleBossId);
+      if (run.battlePerfect) {
+        const perf = (run.stats.perfectBosses ??= []);
+        if (!perf.includes(run.battleBossId)) perf.push(run.battleBossId);
+      }
+    }
     if (wasBoss && run.act === 3 && run.endlessLoop === 0) {
       settleExpiredChains(run, this.engine.rng, 99);
       this.setPhase(run, 'victory');
@@ -343,8 +354,20 @@ export class CoopFlow {
       case 'start_run':
         // Only P1 starts (after everyone has picked)
         if (run.phase !== 'chassis_pick' || p !== 1 || this.waitingOn().length > 0) return;
-        this.startRun(run, a.protocol);
+        this.startRun(run, a.protocol, a.seed);
         return this.commit();
+      case 'briefing_take': {
+        if (run.phase !== 'briefing' || m.done || !m.briefing?.includes(a.optionId)) return;
+        const out = applyBriefingOption(run, p, a.optionId, this.engine.rng);
+        if (!out) return;
+        this.engine.playSfx('GetCookie');
+        m.done = true;
+        break;
+      }
+      case 'briefing_skip':
+        if (run.phase !== 'briefing' || m.done) return;
+        m.done = true;
+        break;
       case 'vote_node': {
         if (run.phase !== 'sector_map' || !getSelectableNodeIds(run).includes(a.nodeId)) return;
         if (this.online) {
@@ -451,7 +474,7 @@ export class CoopFlow {
     this.commit();
   }
 
-  private startRun(run: RunState, protocol: number): void {
+  private startRun(run: RunState, protocol: number, customSeed?: number): void {
     const fresh = createFreshRunState(getMenu(run, 1).chassis ?? 'vanguard', protocol);
     fresh.playerCount = run.playerCount;
     if (run.playerCount === 2) {
@@ -462,14 +485,25 @@ export class CoopFlow {
         fresh.flagHp += WARDEN_BASE_HP_BONUS;
       }
     }
-    const prevAct1Boss = getLastAct1BossId();
+    if (customSeed !== undefined) {
+      const normalized = (customSeed >>> 0) || 1;
+      this.engine.rng.setSeed(normalized);
+      fresh.seed = normalized;
+      fresh.customSeed = true;
+    } else {
+      fresh.seed = this.engine.rng.getSeed();
+    }
+    const prevAct1Boss = fresh.customSeed ? undefined : getLastAct1BossId();
     drawActLaws(fresh, this.engine.rng);
     fresh.sectorMap = generateSectorMap(1, protocol, this.engine.rng, prevAct1Boss ? [prevAct1Boss] : []);
     recordActBoss(fresh);
-    rememberAct1BossId(fresh.sectorMap.nodes.find((n) => n.type === 'boss')?.bossId);
+    if (!fresh.customSeed) rememberAct1BossId(fresh.sectorMap.nodes.find((n) => n.type === 'boss')?.bossId);
     // Wall-clock id is fine here: it is host-only state that the guest adopts via the snapshot
     fresh.runId = Date.now();
-    this.enterMap(fresh);
+    this.setPhase(fresh, 'briefing');
+    for (const pn of runPlayerNums(fresh)) {
+      getMenu(fresh, pn).briefing = drawBriefingOptions(fresh, pn, this.engine.rng);
+    }
     this.run = fresh;
   }
 
@@ -477,6 +511,8 @@ export class CoopFlow {
   private tryAdvance(run: RunState): void {
     if (this.waitingOn().length > 0) return;
     switch (run.phase) {
+      case 'briefing':
+        return this.enterMap(run);
       case 'sector_map': {
         // Votes stay visible on the map; keep waiting until both players pick the same node
         const votes = runPlayerNums(run).map((pn) => getMenu(run, pn).vote);
@@ -553,7 +589,8 @@ export class CoopFlow {
       this.engine.simulationHeld = run.active && isHeldPhase(run.phase);
       if (
         run.active &&
-        (run.phase === 'sector_map' ||
+        (run.phase === 'briefing' ||
+          run.phase === 'sector_map' ||
           run.phase === 'shop' ||
           run.phase === 'depot' ||
           run.phase === 'event' ||
