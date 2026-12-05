@@ -2,8 +2,10 @@ import { DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
+import { hasActLaw } from '../content/actLaws';
 import { ELITE_AFFIXES } from '../content/affixes';
 import { getBossBehavior } from '../content/bosses';
+import { markBossMines } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
 import { VETERAN_TRAITS } from '../content/veterans';
 import { WeaponType } from '../../../../data/constants';
@@ -345,6 +347,21 @@ export function renderRoguelikePlayfield(
         }
       }
     }
+    if (em.affixes.includes('cryo_aura')) {
+      ring(ctx, sx + 16, sy + 16, 64, '#67e8f9', { dash: 4, gap: 4, phase: tick >> 1 });
+    }
+    if (em.affixes.includes('vanguard_link')) {
+      for (const ally of engine.tanks) {
+        if (ally.isPlayer || ally.dead || ally.id === tank.id || ally.spawnAnimMs > 0) continue;
+        if (run.elites.some((e) => e.tankId === ally.id) || run.bosses.some((b) => b.tankId === ally.id)) continue;
+        if (Math.hypot(ally.x - tank.x, ally.y - tank.y) <= 80) {
+          line(ctx, sx + 16, sy + 16, ally.x + 16 + OX, ally.y + 16 + OY, '#86efac', { dash: 3, gap: 2, phase: tick >> 1 });
+        }
+      }
+    }
+    if ((em.overclockWarnMs ?? 0) > 0) {
+      ring(ctx, sx + 16, sy + 16, 20 - ((tick >> 1) & 3), blink ? '#ffffff' : '#fb7185', { dash: 3, gap: 2, phase: tick });
+    }
 
     const pct = Math.max(0, Math.min(1, tank.armor / Math.max(1, em.maxHp)));
     gauge(ctx, sx + 1, sy - 6, 30, 2, pct, primary.color, { frame: false });
@@ -412,6 +429,8 @@ export function renderRoguelikePlayfield(
       getBossBehavior(bm.bossId).renderOverlay?.(ctx, { engine, run }, bm, OX, OY, tick);
     }
   }
+  // 7b. Minefield Protocol law: keep faded pre-laid / elite-dropped mines marked so the field stays readable
+  if (hasActLaw(run, 'minefield_protocol')) markBossMines(ctx, engine, 0, OX, OY);
   getActiveVault(run)?.renderOverlay?.(ctx, engine, run, OX, OY, tick);
 
   ctx.restore();

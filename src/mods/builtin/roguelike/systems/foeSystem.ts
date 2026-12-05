@@ -2,11 +2,11 @@ import { DIFFICULTIES, DIR_DX, DIR_DY, Direction, TILE_SIZE, WeaponType } from '
 import { createEnemyTank, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import { hasActLaw } from '../content/actLaws';
-import { ELITE_AFFIX_LIST } from '../content/affixes';
+import { ELITE_AFFIXES, ELITE_AFFIX_LIST } from '../content/affixes';
 import { FOE_VARIANTS, FOE_VARIANT_LIST, VETERAN_TRAITS, VETERAN_TRAIT_LIST, variantChance, veteranChances } from '../content/veterans';
 import type { EliteAffixId, EliteRuntimeMeta, RunState, VeteranTraitId } from '../types';
-import { blockBehind, spawnFireBlock } from '../content/bosses/common';
-import { getNearestPlayer } from './aiUtil';
+import { blockBehind, bossShell, canPlaceMineAt, freezeGround, placeMine, spawnFireBlock } from '../content/bosses/common';
+import { dirToward, getNearestPlayer } from './aiUtil';
 import { chillPlayer, ensureFoe, getFoe, isFoeStunned, pushDanger, stunFoe, updateDangers, updateFoeTimers, updateFoeVariant } from './specialWeapons';
 
 /**
@@ -30,6 +30,13 @@ export function actCannonCooldownMult(act: number): number {
 export const COMMANDER_RANGE_PX = 96;
 const COMMANDER_PERIOD_MULT = 0.7;
 const COMMANDER_DEATH_STUN_MS = 2000;
+/** Overclock elites: charge 0.9s every 7s then fire a 3-shot AP fan */
+export const OVERCLOCK_CD_MS = 7000;
+const OVERCLOCK_WARN_MS = 900;
+/** Vanguard Link elites: damage reduction range */
+export const VANGUARD_LINK_RANGE_PX = 5 * TILE_SIZE;
+/** Cryo Aura elites: slow range */
+export const CRYO_AURA_RANGE_PX = 4 * TILE_SIZE;
 /** Phase elites: blink a short distance in a random direction */
 export const PHASE_CD_MS = 8000;
 const PHASE_WARN_MS = 800;
@@ -49,6 +56,12 @@ export const ARTILLERY_COVER_MS = 18000;
 const ARTILLERY_SHELLS = 3;
 /** Flank Breach law: share of enemies that become flankers */
 const FLANK_BREACH_PCT = 40;
+/** Reactive Plating law: share of enemies that gain Reactive Armor */
+const REACTIVE_PLATING_PCT = 35;
+/** Field Logistics law: ms without taking damage before an injured non-boss foe heals +1 */
+export const FIELD_LOGISTICS_REGEN_MS = 6000;
+/** Minefield Protocol law: minimum distance (px) from the Flag for pre-laid / elite-drop mines */
+const LAW_MINE_FLAG_CLEAR_PX = 80;
 
 function eliteOf(run: RunState, id: number): EliteRuntimeMeta | undefined {
   return run.elites.find((e) => e.tankId === id);
@@ -79,27 +92,43 @@ export function onEnemySpawn(engine: GameEngine, run: RunState, tank: TankEntity
 
   const rng = engine.rng;
   const act = Math.min(run.act, 4);
-  // Weapon variant (Mortar / Frost from Act 2, Arc from Act 3)
-  if (rng.random(100) < variantChance(act, run.protocol)) {
-    const pool = FOE_VARIANT_LIST.filter((v) => FOE_VARIANTS[v].minAct <= act);
+  // Weapon variant (Mortar / Frost from Act 2, Arc from Act 3; Permafrost doubles Frost & unlocks it in Act 1)
+  const permafrost = hasActLaw(run, 'permafrost');
+  const varChance = variantChance(act, run.protocol) + (permafrost && act <= 1 ? 12 : 0);
+  if (rng.random(100) < varChance) {
+    const pool = FOE_VARIANT_LIST.filter((v) => FOE_VARIANTS[v].minAct <= act || (permafrost && v === 'frost'));
     if (pool.length > 0) {
+      const weighted = permafrost ? [...pool, ...pool.filter((v) => v === 'frost')] : pool;
       const f = ensureFoe(run, tank.id);
-      f.variant = pool[rng.random(pool.length)];
+      f.variant = weighted[rng.random(weighted.length)];
     }
   }
   // Veteran traits
   const ch = veteranChances(act, run.protocol);
   const want = rng.random(100) < ch.one ? (rng.random(100) < ch.two ? 2 : 1) : 0;
   const traits: VeteranTraitId[] = [];
-  const pool = VETERAN_TRAIT_LIST.filter((t) => VETERAN_TRAITS[t].minAct <= act);
+  const fieldLogistics = hasActLaw(run, 'field_logistics');
+  const sniperLockdown = hasActLaw(run, 'sniper_lockdown');
+  const pool = VETERAN_TRAIT_LIST.filter(
+    (t) =>
+      VETERAN_TRAITS[t].minAct <= act ||
+      (fieldLogistics && t === 'medic') ||
+      (sniperLockdown && t === 'sniper')
+  );
   for (let i = 0; i < want; i++) {
     const avail = pool.filter((t) => !traits.includes(t));
     if (avail.length === 0) break;
-    // Electronic Warfare: Jammers twice as common
-    const weighted = hasActLaw(run, 'electronic_war') ? [...avail, ...avail.filter((t) => t === 'jammer')] : avail;
+    // Electronic Warfare / Field Logistics / Sniper Lockdown double their signature veteran's weight
+    const weighted = [...avail];
+    if (hasActLaw(run, 'electronic_war') && avail.includes('jammer')) weighted.push('jammer');
+    if (fieldLogistics && avail.includes('medic')) weighted.push('medic');
+    if (sniperLockdown && avail.includes('sniper')) weighted.push('sniper');
     traits.push(weighted[rng.random(weighted.length)]);
   }
+  if (fieldLogistics && !traits.includes('medic') && want === 0 && rng.random(100) < 18) traits.push('medic');
+  if (sniperLockdown && !traits.includes('sniper') && want === 0 && rng.random(100) < 18) traits.push('sniper');
   if (hasActLaw(run, 'flank_breach') && !traits.includes('hunter') && rng.random(100) < FLANK_BREACH_PCT) traits.push('hunter');
+  if (hasActLaw(run, 'reactive_plating') && !traits.includes('reactive') && rng.random(100) < REACTIVE_PLATING_PCT) traits.push('reactive');
   if (traits.length > 0) {
     const f = ensureFoe(run, tank.id);
     f.traits = traits;
@@ -116,10 +145,7 @@ export function eliteAffixCount(run: RunState): number {
 /** Rolls rule-based affixes (respecting minAct) for a new elite */
 export function rollEliteAffixes(engine: GameEngine, run: RunState): EliteAffixId[] {
   const count = eliteAffixCount(run);
-  const pool = ELITE_AFFIX_LIST.filter((a) => {
-    const min = a === 'reflect' || a === 'scorch' ? 2 : a === 'nullify' ? 3 : 1;
-    return min <= Math.min(3, run.act);
-  });
+  const pool = ELITE_AFFIX_LIST.filter((a) => (ELITE_AFFIXES[a].minAct ?? 1) <= Math.min(3, run.act));
   const affixes: EliteAffixId[] = [];
   for (let i = 0; i < count; i++) {
     const avail = pool.filter((a) => !affixes.includes(a));
@@ -160,7 +186,7 @@ export function decorateEnemyShell(run: RunState, tank: TankEntity, bullet: { we
 
 /** beforeEnemyAiControl: stun, Phase blink, Flank hunters. Returns 'cancel' | 'hunter' | null */
 export function enemyAiOverride(engine: GameEngine, run: RunState, tank: TankEntity): 'cancel' | 'hunter' | null {
-  if (isFoeStunned(run, tank.id)) {
+  if (isFoeStunned(run, tank.id) || (eliteOf(run, tank.id)?.overclockWarnMs ?? 0) > 0) {
     tank.moving = false;
     engine.commandTank(tank, 4);
     return 'cancel';
@@ -237,6 +263,7 @@ export function updateFoes(engine: GameEngine, run: RunState, dt: number): void 
   updateDangers(engine, run, dt);
   const frozen = engine.holdEnemyMs > 0;
 
+  const fieldLogistics = hasActLaw(run, 'field_logistics');
   for (const tank of engine.tanks) {
     if (tank.isPlayer || tank.dead || tank.spawnAnimMs > 0) continue;
     const f = getFoe(run, tank.id);
@@ -245,8 +272,36 @@ export function updateFoes(engine: GameEngine, run: RunState, dt: number): void 
       if (f.traits.includes('sniper') && (f.stunMs ?? 0) <= 0) updateSniper(engine, run, tank, f, dt);
       if (f.traits.includes('medic')) updateMedic(engine, tank, f, dt);
     }
+    if (fieldLogistics && !frozen && tank.armor < tank.maxArmor && !run.bosses.some((bm) => bm.tankId === tank.id)) {
+      const meta = ensureFoe(run, tank.id);
+      meta.outOfCombatMs = (meta.outOfCombatMs ?? 0) + dt;
+      if (meta.outOfCombatMs >= FIELD_LOGISTICS_REGEN_MS) {
+        meta.outOfCombatMs = 0;
+        tank.armor = Math.min(tank.maxArmor, tank.armor + 1);
+        engine.spawnFloatingText('+1', tank.x + 12, tank.y - 8, 'Text2');
+      }
+    }
     const em = eliteOf(run, tank.id);
     if (em && !frozen && !isFoeStunned(run, tank.id)) updateEliteAbilities(engine, run, tank, em, dt);
+  }
+
+  // Minefield Protocol: player shells can shoot & pop pre-laid / elite-dropped law mines (ownerId === 0)
+  if (hasActLaw(run, 'minefield_protocol')) {
+    const lawMines = engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === 0);
+    if (lawMines.length > 0) {
+      for (const b of engine.bullets) {
+        if (b.dead || b.team <= 0 || b.lifetimeMs <= 0) continue;
+        for (const m of lawMines) {
+          if (m.dead) continue;
+          if (b.x + 15 < m.x + 2 || b.x + 1 > m.x + 14 || b.y + 15 < m.y + 2 || b.y + 1 > m.y + 14) continue;
+          m.dead = true;
+          b.lifetimeMs = 0;
+          engine.spawnExplosion(m.x + 8, m.y + 8, b.team, b.ownerId, m.level);
+          engine.playSfx('ExploseShort1');
+          break;
+        }
+      }
+    }
   }
 
   // Artillery Cover: telegraphed barrage around a player
@@ -282,7 +337,8 @@ function updateSniper(engine: GameEngine, run: RunState, tank: TankEntity, f: { 
   const dir = Math.abs(dx) <= 12 ? (dy >= 0 ? Direction.Down : Direction.Up) : dx >= 0 ? Direction.Right : Direction.Left;
   tank.dir = dir;
   run.lasers.push({ ownerId: tank.id, x: tank.x + 16, y: tank.y + 16, dir, timerMs: SNIPER_WARN_MS, maxTimerMs: SNIPER_WARN_MS, life: SNIPER_LIFE });
-  f.abilityCdMs = SNIPER_CD_MS + engine.rng.random(1500);
+  const baseCd = SNIPER_CD_MS + engine.rng.random(1500);
+  f.abilityCdMs = hasActLaw(run, 'sniper_lockdown') ? Math.round(baseCd * 0.75) : baseCd;
 }
 
 function updateMedic(engine: GameEngine, tank: TankEntity, f: { abilityCdMs?: number }, dt: number): void {
@@ -312,6 +368,25 @@ function updateEliteAbilities(engine: GameEngine, run: RunState, tank: TankEntit
   if (em.affixes.includes('scorch') && tank.speed > 0 && engine.tickCount % 10 === 0) {
     const [tx, ty] = blockBehind(tank);
     spawnFireBlock(engine, tx, ty, 0, tank.id, 0, 2500);
+  }
+  // Overclock: charge 0.9s every 7s then fire a 3-shot AP fan toward the nearest player
+  if (em.affixes.includes('overclock')) {
+    if ((em.overclockWarnMs ?? 0) > 0) {
+      em.overclockWarnMs = Math.max(0, (em.overclockWarnMs ?? 0) - dt);
+      if (em.overclockWarnMs === 0) {
+        const target = getNearestPlayer(engine, tank.x, tank.y);
+        const dir = target ? dirToward(tank.x, tank.y, target.x, target.y) : (tank.dir as Direction);
+        tank.dir = dir;
+        for (const sp of [-2, 0, 2]) bossShell(engine, tank, WeaponType.Armor, dir, { life: 3, speed: 9500, perpSpread: sp });
+        engine.playSfx('S_Armor');
+      }
+    } else {
+      em.auraCdMs -= dt;
+      if (em.auraCdMs <= 0) {
+        em.auraCdMs = OVERCLOCK_CD_MS;
+        em.overclockWarnMs = OVERCLOCK_WARN_MS;
+      }
+    }
   }
 }
 
@@ -373,6 +448,49 @@ export function igniteScorchedEarth(engine: GameEngine, run: RunState): void {
     const ty = 4 + engine.rng.random(18);
     for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) engine.spawnFire(tx + dx, ty + dy, 0, 0, 1, 14000);
   }
+}
+
+/** Permafrost law: icy patches across midfield (never overlaps active fire) */
+export function applyPermafrost(engine: GameEngine, run: RunState): void {
+  if (!hasActLaw(run, 'permafrost')) return;
+  for (let i = 0; i < 6; i++) {
+    const tx = 4 + engine.rng.random(31);
+    const ty = 5 + engine.rng.random(16);
+    for (let dy = 0; dy < 4; dy++) {
+      for (let dx = 0; dx < 4; dx++) {
+        const x = tx + dx;
+        const y = ty + dy;
+        if (engine.fires.some((f) => !f.dead && f.tileX === x && f.tileY === y)) continue;
+        freezeGround(engine, x, y);
+      }
+    }
+  }
+}
+
+/** Minefield Protocol law: pre-laid hostile mines across midfield (clear of players and Flag apron) */
+export function layLawMinefield(engine: GameEngine, run: RunState): void {
+  if (!hasActLaw(run, 'minefield_protocol')) return;
+  const fx = engine.flag.x + 16;
+  const fy = engine.flag.y + 16;
+  let placed = 0;
+  for (let tries = 0; tries < 40 && placed < 6; tries++) {
+    const tx = 4 + engine.rng.random(32);
+    const ty = 6 + engine.rng.random(15);
+    if (!canPlaceMineAt(engine, tx, ty)) continue;
+    const mx = tx * TILE_SIZE + 16;
+    const my = ty * TILE_SIZE + 16;
+    if (!run.battleNoFlag && Math.max(Math.abs(mx - fx), Math.abs(my - fy)) < LAW_MINE_FLAG_CLEAR_PX) continue;
+    if (engine.tanks.some((p) => p.isPlayer && !p.dead && Math.abs(p.x + 16 - mx) < 32 && Math.abs(p.y + 16 - my) < 32)) continue;
+    placeMine(engine, run, tx, ty, 0, 0, 0);
+    placed++;
+  }
+}
+
+/** Applies all battle-start Act Law field hazards */
+export function applyBattleStartLaws(engine: GameEngine, run: RunState): void {
+  igniteScorchedEarth(engine, run);
+  applyPermafrost(engine, run);
+  layLawMinefield(engine, run);
 }
 
 /** Splitter scouts / generic helper for spawning a light enemy (kept here so foes stay consistent) */

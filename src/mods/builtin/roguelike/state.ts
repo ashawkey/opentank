@@ -45,6 +45,7 @@ export function maxAmmoFor(weapon: SubWeaponId, build?: PlayerBuildState): numbe
   if (build.subMastery) pct += SUB_MASTERY_AMMO_PCT;
   if (weapon === WeaponType.Mine) pct += getRelicStacks(build, 'mine_satchel') * MINE_SATCHEL_PCT;
   if (hasRelic(build, 'boss_ammo_printer')) pct += AMMO_PRINTER_MAX_PCT;
+  if (hasRelic(build, 'cursed_lone_wolf')) pct = Math.floor(pct / 2);
   return Math.max(1, Math.floor((base * pct) / 100));
 }
 
@@ -181,6 +182,7 @@ export function syncBuildCapacities(build: PlayerBuildState): void {
   }
 
   if (hasRelic(build, 'cursed_glass_cannon')) maxHull = Math.min(maxHull, 3);
+  if (hasRelic(build, 'cursed_paper_hull')) maxHull = 1;
   if (hasRelic(build, 'cursed_berserk_engine')) maxShield = 0;
 
   build.maxHull = Math.max(1, maxHull);
@@ -223,6 +225,10 @@ export function grantRelicToBuild(
   if (baseHp && run) {
     run.flagMaxHp += baseHp;
     run.flagHp += baseHp;
+  }
+  if (relicId === 'cursed_fragile_base' && run) {
+    run.flagMaxHp = 1;
+    run.flagHp = Math.min(run.flagHp, 1);
   }
   return true;
 }

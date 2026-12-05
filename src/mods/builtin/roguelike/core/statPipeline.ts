@@ -71,6 +71,20 @@ export const SUB_MASTERY_COOLDOWN_PCT = -20;
 /** Enemy Jammer veterans: player reload +40% within this range */
 export const JAMMER_RANGE_PX = 4 * TILE_SIZE;
 export const JAMMER_RELOAD_PCT = 40;
+/** Enemy Cryo Aura elites: players within 4 tiles move 35% slower */
+export const CRYO_AURA_SPEED_PCT = -35;
+const CRYO_AURA_RANGE_PX = 4 * TILE_SIZE;
+
+/** True if a living Cryo Aura elite is within 4 tiles of this tank */
+export function isInCryoAura(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
+  for (const em of run.elites) {
+    if (!em.affixes.includes('cryo_aura')) continue;
+    const e = engine.tanks.find((t) => t.id === em.tankId && !t.dead && t.spawnAnimMs <= 0);
+    if (e && Math.hypot(e.x - tank.x, e.y - tank.y) <= CRYO_AURA_RANGE_PX) return true;
+  }
+  return false;
+}
+
 /** Enemy Frost tanks: chilled players move 50% slower (same one-hit slow as the player's Frost gun) */
 export const PLAYER_CHILL_SPEED_PCT = -FROST_SLOW_PCT[0];
 
@@ -170,8 +184,13 @@ export function computeEffectiveBuildStats(
     acc.maxSpeedPct += 30;
     acc.magReloadPct -= 30;
   }
+  if (build.relics['cursed_desperate_trigger'] && build.hull <= 2) {
+    acc.maxSpeedPct += 20;
+    if (isMain) acc.bulletLifeFlat += 2;
+  }
 
   if ((build.chillMs ?? 0) > 0) acc.maxSpeedPct += PLAYER_CHILL_SPEED_PCT;
+  if (engine && tank && isInCryoAura(engine, run, tank)) acc.maxSpeedPct += CRYO_AURA_SPEED_PCT;
   if (engine && tank && isJammed(engine, run, tank)) acc.magReloadPct += JAMMER_RELOAD_PCT;
 
   const magSize = Math.max(
@@ -190,7 +209,7 @@ export function computeEffectiveBuildStats(
     bulletSpeedMult: Math.max(0.6, Math.min(MAX_BULLET_SPEED_MULT, 1 + acc.bulletSpeedPct / 100)),
     rangeMult: Math.max(0.3, 1 + acc.rangePct / 100),
     goldMult: Math.max(0.5, (1 + acc.goldMultPct / 100) * (run.protocol >= 2 ? 0.85 : 1)),
-    magnetRadiusPx: build.chassisId === 'scavenger' ? Infinity : BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
+    magnetRadiusPx: build.chassisId === 'scavenger' || build.relics['cursed_greed_magnet'] ? Infinity : BASE_MAGNET_RADIUS_PX + acc.magnetRadiusFlat,
     magSize,
     fireIntervalMs,
     magReloadMs,

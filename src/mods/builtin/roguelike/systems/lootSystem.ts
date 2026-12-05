@@ -327,6 +327,7 @@ export function getShopPriceMult(run: RunState, build: PlayerBuildState): number
     (run.protocol >= 2 ? 1.2 : 1) *
     (hasRelic(build, 'kinetic_penetrator') ? 1.25 : 1) *
     (hasRelic(build, 'boss_golden_idol') ? 1.2 : 1) *
+    (hasRelic(build, 'cursed_greed_magnet') ? 1.3 : 1) *
     (hasRelic(build, 'quartermaster_seal') ? 0.85 : 1)
   );
 }
@@ -918,6 +919,9 @@ export function handleRoguelikeCookiePickup(
       return healed;
     };
 
+    if (hasActLaw(run, 'supply_embargo')) {
+      giveGold(4);
+    }
     switch (cookie) {
       case CookieType.Score200:
       case CookieType.Score500:

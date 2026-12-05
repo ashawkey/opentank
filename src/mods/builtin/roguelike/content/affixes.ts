@@ -94,6 +94,30 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     desc: { en: 'While alive, Hearts and shield regeneration do nothing.', zh: '存活期间黄心与护盾再生失效。' },
     minAct: 3,
   },
+  cryo_aura: {
+    id: 'cryo_aura',
+    name: { en: 'Cryo Aura', zh: '寒霜场' },
+    shortTag: { en: 'CRYO', zh: '寒霜' },
+    color: '#67e8f9',
+    desc: { en: 'Players within 4 tiles are slowed by 35%.', zh: '靠近 4 格内的玩家移速降低 35%。' },
+    minAct: 2,
+  },
+  vanguard_link: {
+    id: 'vanguard_link',
+    name: { en: 'Vanguard Link', zh: '护卫连结' },
+    shortTag: { en: 'LINK', zh: '连结' },
+    color: '#86efac',
+    desc: { en: 'Takes -1 damage (min 1) while any ordinary ally is within 5 tiles.', zh: '5 格内存在存活普通友军时所受伤害 -1（最低 1 点）。' },
+    minAct: 2,
+  },
+  overclock: {
+    id: 'overclock',
+    name: { en: 'Overclock', zh: '超频' },
+    shortTag: { en: 'OVRC', zh: '超频' },
+    color: '#fb7185',
+    desc: { en: 'Every 7s charges 0.9s then fires a 3-shot AP fan.', zh: '每 7 秒原地蓄力 0.9 秒后发射 3 发高速穿甲扇形弹。' },
+    minAct: 3,
+  },
 };
 
 /** Append-only roll order */
@@ -108,6 +132,9 @@ export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
   'reflect',
   'scorch',
   'nullify',
+  'cryo_aura',
+  'vanguard_link',
+  'overclock',
 ];
 
 export interface ProtocolLevelInfo {

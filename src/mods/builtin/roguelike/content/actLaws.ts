@@ -45,6 +45,48 @@ export const ACT_LAWS: readonly ActLawDef[] = [
     desc: { en: 'Battles start with hostile fire patches burning across the field.', zh: '战斗开局时战场上已有敌方火区燃烧（仅灼伤我方）。' },
     color: '#fb923c',
   },
+  {
+    id: 'permafrost',
+    name: { en: 'Permafrost', zh: '冻土寒潮' },
+    desc: { en: 'Battles start with icy patches across the field; Frost tanks are twice as common.', zh: '开局战场上覆盖成片冰面；冰霜车出现率翻倍。' },
+    color: '#67e8f9',
+  },
+  {
+    id: 'minefield_protocol',
+    name: { en: 'Minefield Protocol', zh: '雷区封锁' },
+    desc: { en: 'Hostile mines are pre-laid across midfield (shoot to clear); fallen elites leave a mine.', zh: '开局战场中段预埋敌方地雷（可射爆排雷）；精英阵亡时遗留一枚地雷。' },
+    color: '#f87171',
+  },
+  {
+    id: 'reactive_plating',
+    name: { en: 'Reactive Plating', zh: '反应装甲' },
+    desc: { en: '35% of enemies gain Reactive Armor; enemy shields regenerate 30% faster.', zh: '35% 的敌军获得反应装甲；敌方护盾再生速度加快 30%。' },
+    color: '#facc15',
+  },
+  {
+    id: 'volatile_wrecks',
+    name: { en: 'Volatile Wrecks', zh: '殉爆协议' },
+    desc: { en: 'Fallen veterans and elites detonate after a 1.1s warning, hurting everyone nearby.', zh: '老兵与精英阵亡后残骸会在 1.1 秒预警后殉爆（敌我不分）。' },
+    color: '#fb7185',
+  },
+  {
+    id: 'field_logistics',
+    name: { en: 'Field Logistics', zh: '战地抢修' },
+    desc: { en: 'Field Medics appear early and twice as often; injured non-boss foes heal +1 after 6s out of fire.', zh: '维修型老兵提前出现且概率翻倍；受伤的非首领敌军 6 秒未受击恢复 1 点护甲。' },
+    color: '#86efac',
+  },
+  {
+    id: 'sniper_lockdown',
+    name: { en: 'Sniper Lockdown', zh: '狙击戒严' },
+    desc: { en: 'Sniper veterans appear early and twice as often; sniper laser cooldown is 25% shorter.', zh: '狙击型老兵提前出现且概率翻倍；狙击激光冷却缩短 25%。' },
+    color: '#f43f5e',
+  },
+  {
+    id: 'supply_embargo',
+    name: { en: 'Supply Embargo', zh: '限时补给' },
+    desc: { en: 'Battlefield drops expire after 8s instead of 15s, but picking one up awards +4 Gold.', zh: '战场道具 8 秒后自毁消失，但成功拾取时额外获得 +4 金币。' },
+    color: '#fde047',
+  },
 ];
 
 export const ACT_LAW_MAP: Readonly<Record<ActLawId, ActLawDef>> = Object.fromEntries(ACT_LAWS.map((l) => [l.id, l])) as Record<

@@ -12,8 +12,9 @@ import {
 } from '../../../../data/constants';
 import { createEnemyTank, MineEntity, TankEntity } from '../../../../engine/entities';
 import type { GameEngine } from '../../../../engine/gameEngine';
+import { hasActLaw } from '../content/actLaws';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
-import { blockAt, blockBehind, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
+import { blockAt, blockBehind, canPlaceMineAt, placeMine, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
 import { getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subCarrierWeapon } from '../content/weapons';
@@ -33,9 +34,9 @@ import {
 } from '../state';
 import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
-import { igniteScorchedEarth, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
+import { applyBattleStartLaws, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
 import { grantSubAmmoOnKill, refillMagazine, resetBattlePassives, returnOneRound, updatePlayerPassives } from './playerPassives';
-import { handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
+import { chillFoe, frostShellLevel, getFoe, handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
 import { isStrike, pushStrike, resolveStrike, trackStrike } from './strikes';
 
 /** Gold economy (scrap coins dropped on kill) */
@@ -120,10 +121,11 @@ export function absorbEnemyShieldHit(engine: GameEngine, run: RunState, tank: Ta
 
 function updateEnemyShields(engine: GameEngine, run: RunState, dt: number): void {
   if (engine.state !== 'playing') return;
+  const speedMult = hasActLaw(run, 'reactive_plating') ? 0.7 : 1;
   const regen = (sh: EnemyShield | undefined, delayMs: number, tankId: number) => {
     if (!sh || sh.layers >= sh.max) return;
     sh.regenMs += dt;
-    if (sh.regenMs < delayMs) return;
+    if (sh.regenMs < delayMs * speedMult) return;
     sh.regenMs = 0;
     sh.layers += 1;
     const tank = engine.tanks.find((t) => t.id === tankId && !t.dead);
@@ -258,11 +260,14 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     }
 
     const tank = engine.tanks.find((t) => t.isPlayer && t.playerNum === p.playerNum && !t.dead);
+    if (hasRelic(b, 'cursed_desperate_trigger') && b.hull > 1) {
+      b.hull = Math.max(1, b.hull - 1);
+    }
     if (tank) {
       tank.maxArmor = b.maxHull;
       tank.armor = Math.max(1, b.hull);
       tank.specialWeapon = subCarrierWeapon(b.subWeapon);
-      tank.specialAmmo = b.specialAmmo;
+      tank.specialAmmo = hasRelic(b, 'cursed_gold_ammo') && b.gold >= 3 ? Math.max(1, b.specialAmmo) : b.specialAmmo;
       tank.auxItem = getDisplayAuxCore(b);
       tank.speedLvl = 1;
       // Vanilla powerLvl (Rapid spread, Fire/Explose/Mine level) is driven by the sub-weapon level
@@ -270,7 +275,12 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
     }
     resetBattlePassives(engine, run, b, tank);
   }
-  igniteScorchedEarth(engine, run);
+  if (!run.battleNoFlag && anyPlayerHasRelic(engine, run, 'cursed_fragile_base')) {
+    run.flagMaxHp = 1;
+    run.flagHp = Math.min(run.flagHp, 1);
+    engine.guardFlag(false);
+  }
+  applyBattleStartLaws(engine, run);
 
   // Vault node: the variant drawn with the map places its treasure / guards / hazards
   if (isVault) getActiveVault(run)?.populate(engine, run);
@@ -376,6 +386,9 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
 
     // Sync live hull/ammo back to build
     b.hull = pt.armor;
+    if (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 3 && pt.specialAmmo <= 0) {
+      pt.specialAmmo = 1;
+    }
     b.specialAmmo = pt.specialAmmo;
     pt.powerLvl = b.subLevel;
     pt.auxItem = getDisplayAuxCore(b);
@@ -412,12 +425,17 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     updateExpansionPassives(engine, run, pt, b, dt);
     updatePlayerPassives(engine, run, pt, b, dt);
 
-    // Aegis Dynamo: recharge 1 shield after SHIELD_REGEN_DELAY_MS without taking damage (-2s per extra stack)
+    // Aegis Dynamo / Paper-Thin Hull: recharge 1 shield after delay without taking damage
     // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely
     const dynamo = getRelicStacks(b, 'shield_regenerator');
-    if (dynamo > 0 && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0) {
+    const paperHull = hasRelic(b, 'cursed_paper_hull');
+    if ((dynamo > 0 || paperHull) && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0) {
+      const delayMs = Math.min(
+        dynamo > 0 ? SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS : Infinity,
+        paperHull ? 6000 : Infinity
+      );
       b.shieldRegenTimerMs += dt;
-      if (b.shieldRegenTimerMs >= SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS) {
+      if (b.shieldRegenTimerMs >= delayMs) {
         b.shieldRegenTimerMs = 0;
         b.shield = Math.min(b.maxShield, b.shield + 1);
         engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', {
@@ -892,7 +910,19 @@ export function handleAfterBulletSpawn(
         });
       }
     }
+    if (hasRelic(b, 'cursed_overheated_bore') && (shot + 1) % 12 === 0) {
+      const tx = Math.floor((tank.x + 16) / TILE_SIZE);
+      const ty = Math.floor((tank.y + 16) / TILE_SIZE);
+      engine.spawnFire(tx, ty, 0, 0, 0, 5000);
+    }
     return;
+  }
+
+  // Black-Market Shells: sub-weapon shots spend 3 Gold instead of ammo when affordable
+  if (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 3) {
+    b.gold -= 3;
+    tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + 1);
+    b.specialAmmo = tank.specialAmmo;
   }
 
   if (weapon === WeaponType.Explose && handlePlayerVirtualSub(engine, run, tank, b, main)) return;
@@ -934,7 +964,24 @@ export function handleBulletHitWall(
   hitTiles: readonly (readonly [number, number])[],
   maxWallCost = 0
 ): boolean {
-  if (bullet.team <= 0 || bullet.weapon !== WeaponType.Normal) return false;
+  if (bullet.team <= 0) return false;
+  // Frost Prism: Frost shells (Rapid carrier) ricochet once off walls
+  if (bullet.weapon !== WeaponType.Normal) {
+    if (frostShellLevel(run, bullet.id) > 0) {
+      const b = getPlayerBuild(run, bullet.team as 1 | 2);
+      const key = String(bullet.id);
+      if (hasRelic(b, 'frost_prism') && (run.ricochetCounts[key] ?? 0) < 1) {
+        run.ricochetCounts[key] = 1;
+        const intoWall = bullet.dir;
+        bullet.dir = ((intoWall + 2) & 3) as Direction;
+        bullet.x -= DIR_DX[intoWall] * 6;
+        bullet.y -= DIR_DY[intoWall] * 6;
+        engine.playSfx('HitWall');
+        return true;
+      }
+    }
+    return false;
+  }
   const owner = engine.tanks.find((t) => t.id === bullet.ownerId && t.isPlayer);
   if (!owner) return false;
   const b = buildForPlayerTank(run, owner);
@@ -1076,10 +1123,15 @@ export function handleRoguelikeTankKilled(
 
   const eliteIdx = run.elites.findIndex((e) => e.tankId === tank.id);
   const eliteMeta = eliteIdx >= 0 ? run.elites[eliteIdx] : null;
+  const foeBeforeDeath = getFoe(run, tank.id);
+  const hadVeteranTraits = (foeBeforeDeath?.traits.length ?? 0) > 0;
+  const wasChilled = (foeBeforeDeath?.chillMs ?? 0) > 0;
+  let spawnedVolatile = false;
   if (eliteMeta) {
     run.elites.splice(eliteIdx, 1);
     run.stats.elitesKilled += 1;
     if (eliteMeta.affixes.includes('volatile')) {
+      spawnedVolatile = true;
       run.blasts.push({
         id: run.nextLocalId++,
         x: tank.x + 16,
@@ -1096,6 +1148,28 @@ export function handleRoguelikeTankKilled(
     if (eliteMeta.affixes.includes('splitter')) {
       for (const ox of [-16, 16]) spawnScout(engine, Math.max(16, Math.min(608, tank.x + ox)), tank.y);
     }
+    if (hasActLaw(run, 'minefield_protocol')) {
+      const tx = Math.round(tank.x / TILE_SIZE);
+      const ty = Math.round(tank.y / TILE_SIZE);
+      const mx = tx * TILE_SIZE + 16;
+      const my = ty * TILE_SIZE + 16;
+      const nearFlag = !run.battleNoFlag && Math.max(Math.abs(mx - (engine.flag.x + 16)), Math.abs(my - (engine.flag.y + 16))) < 80;
+      if (!nearFlag && canPlaceMineAt(engine, tx, ty)) placeMine(engine, run, tx, ty, 0, 0, 0);
+    }
+  }
+  if (!spawnedVolatile && hasActLaw(run, 'volatile_wrecks') && (eliteMeta || hadVeteranTraits)) {
+    run.blasts.push({
+      id: run.nextLocalId++,
+      x: tank.x + 16,
+      y: tank.y + 16,
+      radiusPx: 40,
+      timerMs: 1100,
+      maxTimerMs: 1100,
+      level: 1,
+      team: -1,
+      ownerId: tank.id,
+      kind: 'volatile',
+    });
   }
   onEnemyKilled(engine, run, tank, !!eliteMeta?.affixes.includes('commander'));
 
@@ -1226,6 +1300,19 @@ export function handleRoguelikeTankKilled(
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, 2);
   }
 
+  // Cryo Shatter: killing a chilled enemy blasts nearby foes for 2 damage + chill
+  if (wasChilled && hasRelic(b, 'frost_shatter')) {
+    engine.spawnFx('_B_32B', cx, cy);
+    engine.playSfx('ExploseShort1');
+    for (const foe of engine.tanks.slice()) {
+      if (foe.isPlayer || foe.dead || foe.id === tank.id || foe.spawnAnimMs > 0) continue;
+      if (Math.hypot(foe.x + 16 - cx, foe.y + 16 - cy) <= 3 * TILE_SIZE) {
+        chillFoe(run, foe, Math.max(1, b.subLevel));
+        engine.damageTank(foe, 2, attackerTeam, attackerId, true);
+      }
+    }
+  }
+
   // Minelord Charter: every 2nd kill leaves a mine on the wreck
   if (hasRelic(b, 'boss_minelord') && run.stats.kills % 2 === 0) {
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, Math.max(1, b.subWeapon === WeaponType.Mine ? b.subLevel : 1));
@@ -1303,7 +1390,8 @@ export function applyPostBattleRecovery(engine: GameEngine, run: RunState): void
   for (const b of builds) {
     // Interest Ledger pays on the Gold held before this battle's clear bonus
     const interest = hasRelic(b, 'interest_ledger') ? Math.min(INTEREST_MAX, Math.floor((b.gold * INTEREST_PCT) / 100)) : 0;
-    addGold(run, b.playerNum, bonus + getRelicStacks(b, 'scrap_crane') * SCRAP_CRANE_GOLD + interest);
+    const fragileBonus = hasRelic(b, 'cursed_fragile_base') ? 25 : 0;
+    addGold(run, b.playerNum, bonus + fragileBonus + getRelicStacks(b, 'scrap_crane') * SCRAP_CRANE_GOLD + interest);
   }
   run.coins = [];
 }

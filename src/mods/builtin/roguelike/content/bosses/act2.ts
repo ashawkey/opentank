@@ -1,8 +1,9 @@
-import { AuxItem, DIFFICULTIES, MAP_COLS, TILE_SIZE, WeaponType } from '../../../../../data/constants';
+import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
+import { isBrick, isIron, isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { chunkyRing, ring } from '../../render/pixelDraw';
+import { box, chunkyRing, line, ring } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
   BOSS_AIRSTRIKE_WARN_MS,
@@ -278,6 +279,353 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
     for (const bl of run.blasts) {
       if (bl.ownerId !== bm.tankId) continue;
       chunkyRing(ctx, bl.x + ox, bl.y + oy, bl.radiusPx - 5, '#cffafe', { width: 1, segments: 12, duty: 0.5, phase: -(tick >> 2) / 4, outline: '#0e4a5c' });
+    }
+  },
+};
+
+// ---------------------------------------------------------------- Tesla Weaver
+
+/** Internal tile coords of the 4 Tesla coil deployment points */
+const TESLA_COILS: readonly (readonly [number, number])[] = [[10, 10], [31, 10], [10, 21], [31, 21]];
+const TESLA_COIL_HP = 6;
+const TESLA_GRID_CD_MS = 5600;
+const TESLA_GRID_WARN_MS = 1200;
+const TESLA_GRID_ACTIVE_MS = 1500;
+
+/** Distance from point (px, py) to segment (ax, ay)-(bx, by) */
+function pointToSegmentDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const len2 = vx * vx + vy * vy;
+  if (len2 === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / len2));
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function teslaNodes(engine: GameEngine, bm: { generators?: { tx: number; ty: number; alive: boolean }[]; tankId: number; phase: number }): [number, number][] {
+  const pts: [number, number][] = [];
+  for (const g of bm.generators ?? []) {
+    if (g.alive) pts.push([g.tx * TILE_SIZE + 8, g.ty * TILE_SIZE + 8]);
+  }
+  if (bm.phase >= 2) {
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (tank) pts.push([tank.x + 16, tank.y + 16]);
+  }
+  return pts;
+}
+
+export const TESLA_WEAVER: BossBehavior = {
+  spec: {
+    id: 'tesla_weaver',
+    acts: [2],
+    name: { en: 'TESLA WEAVER', zh: '磁暴织网者' },
+    subtitle: { en: 'Act II High-Voltage Engineer', zh: '第二战区 · 高压电网工兵' },
+    tip: {
+      en: 'Destroy its Tesla coils to cut the high-voltage grid; in Phase 2 the boss itself anchors a live beam.',
+      zh: '优先摧毁场上的特斯拉线圈柱即可剪断电网；二阶段首领本体也会拉起高压电弧。',
+    },
+    baseHp: 88,
+    accentColor: '#22d3ee',
+  },
+  arena: {
+    anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS, ...TESLA_COILS.map(([tx, ty]) => [tx - 2, ty - 2] as const)],
+    reserveRects: TESLA_COILS.map(([tx, ty]) => [tx - 3, ty - 3, 5, 5] as const),
+  },
+  rewardRelic: 'sig_tesla_coil',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 15, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Rapid);
+    main.auxItem = AuxItem.None;
+    // Start with 3 of the 4 coils deployed; the 4th slot starts destroyed and can be rebuilt later
+    const gens = placePylons(engine, TESLA_COILS.slice(0, 3), TESLA_COIL_HP);
+    gens.push({ tx: TESLA_COILS[3][0], ty: TESLA_COILS[3][1], hp: 0, maxHp: TESLA_COIL_HP, alive: false });
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2800,
+      generators: gens,
+      vars: { gridCdMs: 3600, gridWarnMs: 0, gridActiveMs: 0 },
+    });
+  },
+  tick({ engine, run }, bm, dt) {
+    if (engine.state !== 'playing') return;
+    damagePylons(engine, bm, { en: 'COIL DOWN!', zh: '线圈摧毁!' });
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!tank || engine.holdEnemyMs > 0) return;
+
+    const v = bossVars(bm);
+    const nodes = teslaNodes(engine, bm);
+    if (nodes.length < 2) {
+      v.gridWarnMs = 0;
+      v.gridActiveMs = 0;
+      return;
+    }
+
+    if (v.gridActiveMs > 0) {
+      v.gridActiveMs = Math.max(0, v.gridActiveMs - dt);
+      for (const p of engine.tanks) {
+        if (!p.isPlayer || p.dead || p.spawnAnimMs > 0 || p.invulnMs > 0) continue;
+        const px = p.x + 16;
+        const py = p.y + 16;
+        for (let i = 0; i < nodes.length; i++) {
+          const a = nodes[i];
+          const b = nodes[(i + 1) % nodes.length];
+          if (nodes.length === 2 && i > 0) break;
+          if (pointToSegmentDist(px, py, a[0], a[1], b[0], b[1]) <= 14) {
+            engine.damageTank(p, 1, 0, tank.id, true);
+            (run.arcFx ??= []).push({ pts: [a[0], a[1], px, py], ttlMs: 220, team: 0 });
+            engine.playSfx('HitTank');
+            break;
+          }
+        }
+      }
+      return;
+    }
+
+    if (v.gridWarnMs > 0) {
+      v.gridWarnMs -= dt;
+      if (v.gridWarnMs <= 0) {
+        v.gridWarnMs = 0;
+        v.gridActiveMs = TESLA_GRID_ACTIVE_MS;
+        engine.playSfx('S_Rapid');
+      }
+      return;
+    }
+
+    v.gridCdMs -= dt;
+    if (v.gridCdMs <= 0) {
+      v.gridWarnMs = TESLA_GRID_WARN_MS;
+      v.gridCdMs = Math.round(TESLA_GRID_CD_MS * bossCdFactor(run, bm));
+    }
+  },
+  control({ engine, run }, bm, tank) {
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && bm.phase < 2) {
+      bm.phase = 2;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 2: HIGH VOLTAGE!', '二阶段：高压过载!');
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    steerBoss(engine, bm, tank, target, false, 55);
+    bossCannon(engine, tank, 12);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target) {
+      const cd = bossCdFactor(run, bm);
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      const aliveCoils = (bm.generators ?? []).filter((g) => g.alive);
+      if (bm.skillIndex % 2 === 0) {
+        // Arc Volley + refraction bolt from the nearest alive coil
+        for (const spread of [-2, 0, 2]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 9200 });
+        if (aliveCoils.length > 0) {
+          const c = aliveCoils[bm.skillIndex % aliveCoils.length];
+          const cx = c.tx * TILE_SIZE + 8;
+          const cy = c.ty * TILE_SIZE + 8;
+          const rDir = dirToward(cx - 16, cy - 16, target.x, target.y);
+          engine.spawnBullet({ weapon: WeaponType.Armor, dir: rDir, team: 0, ownerId: tank.id, x: cx - 8, y: cy - 8, life: 3, speed: 8500 });
+          (run.arcFx ??= []).push({ pts: [tank.x + 16, tank.y + 16, cx, cy], ttlMs: 260, team: 0 });
+        }
+        engine.playSfx('S_Rapid');
+      } else {
+        // Redeploy a destroyed coil (up to 3 alive) if free of player hulls, else 4-way Arc Nova
+        const dead = (bm.generators ?? []).find(
+          (g) =>
+            !g.alive &&
+            !engine.tanks.some((t) => !t.dead && Math.abs(t.x + 16 - (g.tx * TILE_SIZE + 8)) < 28 && Math.abs(t.y + 16 - (g.ty * TILE_SIZE + 8)) < 28)
+        );
+        if (dead && aliveCoils.length < 3) {
+          dead.alive = true;
+          dead.hp = TESLA_COIL_HP - 1;
+          dead.maxHp = TESLA_COIL_HP - 1;
+          engine.map.set1(dead.tx, dead.ty, 40, false);
+          engine.spawnFx('_B_32A', dead.tx * TILE_SIZE + 8, dead.ty * TILE_SIZE + 8);
+          bossFloat(engine, tank, 'COIL DEPLOYED!', '线圈部署!', false);
+        } else {
+          for (let d = 0; d < 4; d++) bossShell(engine, tank, WeaponType.Armor, d as Direction, { life: 3, speed: 8000 });
+          engine.playSfx('S_Armor');
+        }
+      }
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(3100 * cd);
+    }
+  },
+  renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
+    const v = bm.vars;
+    if (!v) return;
+    const nodes = teslaNodes(engine, bm);
+    if (nodes.length < 2) return;
+    const blink = ((tick >> 1) & 1) === 1;
+    if (v.gridWarnMs > 0) {
+      const col = v.gridWarnMs < 350 && blink ? '#ffffff' : '#22d3ee';
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        const b = nodes[(i + 1) % nodes.length];
+        if (nodes.length === 2 && i > 0) break;
+        line(ctx, a[0] + ox, a[1] + oy, b[0] + ox, b[1] + oy, col, { dash: 4, gap: 4, phase: -(tick >> 1) });
+      }
+    } else if (v.gridActiveMs > 0) {
+      const col = blink ? '#ffffff' : '#67e8f9';
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        const b = nodes[(i + 1) % nodes.length];
+        if (nodes.length === 2 && i > 0) break;
+        line(ctx, a[0] + ox, a[1] + oy, b[0] + ox, b[1] + oy, '#0891b2', { size: 3 });
+        line(ctx, a[0] + ox, a[1] + oy, b[0] + ox, b[1] + oy, col, { size: 1 });
+      }
+    }
+  },
+};
+
+// ---------------------------------------------------------------- Bastion Architect
+
+const BASTION_BUILD_WARN_MS = 1000;
+const BASTION_BRICK_TTL_MS = 12000;
+const BASTION_IRON_TTL_MS = 8000;
+
+/** 4 tiles of the wall bar centered at internal tile (cx, cy) perpendicular to `dir` */
+function bastionWallTiles(cx: number, cy: number, dir: Direction): [number, number][] {
+  const horiz = dir === Direction.Up || dir === Direction.Down;
+  const out: [number, number][] = [];
+  for (let o = -2; o <= 1; o++) {
+    out.push(horiz ? [cx + o, cy] : [cx, cy + o]);
+  }
+  return out;
+}
+
+function canBuildWallAt(engine: GameEngine, tx: number, ty: number): boolean {
+  if (tx < 2 || ty < 2 || tx > MAP_COLS - 3 || ty > MAP_ROWS - 3) return false;
+  if (engine.map.get1(tx, ty) >= 24 || isWater(engine.map.get0(tx, ty))) return false;
+  const mx = tx * TILE_SIZE + 8;
+  const my = ty * TILE_SIZE + 8;
+  return !engine.tanks.some((t) => !t.dead && Math.abs(t.x + 16 - mx) < 26 && Math.abs(t.y + 16 - my) < 26);
+}
+
+export const BASTION_ARCHITECT: BossBehavior = {
+  spec: {
+    id: 'bastion_architect',
+    acts: [2],
+    name: { en: 'BASTION ARCHITECT', zh: '重筑巨像' },
+    subtitle: { en: 'Act II Mobile Fortress Builder', zh: '第二战区 · 移动筑垒要塞' },
+    tip: {
+      en: 'It raises temporary walls then shatters them into shrapnel — break its walls early or flank around its shields.',
+      zh: '它会构筑临时掩体再引爆为破片——趁引爆前拆掉墙体，或绕侧翼打击本体。',
+    },
+    baseHp: 94,
+    accentColor: '#eab308',
+  },
+  arena: { anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS] },
+  rewardRelic: 'sig_bastion_kit',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 13, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Explose);
+    main.auxItem = AuxItem.None;
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2600,
+      shield: { layers: 2, max: 2, regenMs: 0 },
+      vars: { buildMs: 0, bx: 0, by: 0, bDir: Direction.Down },
+    });
+  },
+  tick({ engine }, bm, dt) {
+    if (engine.state !== 'playing') return;
+    const v = bossVars(bm);
+    // Decay temporary constructed walls
+    for (const key of Object.keys(v)) {
+      if (!key.startsWith('w')) continue;
+      v[key] -= dt;
+      if (v[key] > 0) continue;
+      delete v[key];
+      const idx = Number(key.slice(1));
+      const tx = idx % MAP_COLS;
+      const ty = (idx - tx) / MAP_COLS;
+      const t1 = engine.map.get1(tx, ty);
+      if (isBrick(t1) || isIron(t1)) {
+        engine.map.set1(tx, ty, -1, false);
+        engine.spawnFx('_B_16', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
+      }
+    }
+    // Complete telegraphed wall construction
+    if (v.buildMs > 0) {
+      v.buildMs -= dt;
+      if (v.buildMs <= 0) {
+        v.buildMs = 0;
+        const tiles = bastionWallTiles(v.bx, v.by, v.bDir as Direction);
+        tiles.forEach(([tx, ty], i) => {
+          if (!canBuildWallAt(engine, tx, ty)) return;
+          const makeIron = bm.phase >= 2 && (i === 1 || i === 2);
+          engine.map.set1(tx, ty, makeIron ? 56 + (i & 3) : 24 + (i & 3), false);
+          v[`w${ty * MAP_COLS + tx}`] = makeIron ? BASTION_IRON_TTL_MS : BASTION_BRICK_TTL_MS;
+          engine.spawnFx('_B_16', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
+        });
+        engine.playSfx('HitWall');
+      }
+    }
+  },
+  control({ engine, run }, bm, tank) {
+    const v = bossVars(bm);
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && bm.phase < 2) {
+      bm.phase = 2;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 2: IRON CITADEL!', '二阶段：钢铁堡垒!');
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    steerBoss(engine, bm, tank, target, v.buildMs > 0, 50);
+    bossCannon(engine, tank, 12);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target && v.buildMs <= 0) {
+      const cd = bossCdFactor(run, bm);
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      const wallKeys = Object.keys(v).filter((k) => k.startsWith('w'));
+      if (bm.skillIndex % 2 === 0 || wallKeys.length === 0) {
+        // Telegraph a 4-tile wall bar 3 tiles ahead toward the target
+        const cx = Math.round((tank.x + 16) / TILE_SIZE) + DIR_DX[fireDir] * 3;
+        const cy = Math.round((tank.y + 16) / TILE_SIZE) + DIR_DY[fireDir] * 3;
+        v.bx = Math.max(4, Math.min(MAP_COLS - 5, cx));
+        v.by = Math.max(4, Math.min(MAP_ROWS - 5, cy));
+        v.bDir = fireDir;
+        v.buildMs = BASTION_BUILD_WARN_MS;
+      } else {
+        // Shatter up to 3 of its surviving walls into 4-way shrapnel
+        let shattered = 0;
+        for (const k of wallKeys) {
+          if (shattered >= 3) break;
+          delete v[k];
+          const idx = Number(k.slice(1));
+          const tx = idx % MAP_COLS;
+          const ty = (idx - tx) / MAP_COLS;
+          const t1 = engine.map.get1(tx, ty);
+          if (!isBrick(t1) && !isIron(t1)) continue;
+          engine.map.set1(tx, ty, -1, false);
+          engine.spawnFx('_B_32A', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
+          for (let d = 0; d < 4; d++) {
+            engine.spawnBullet({
+              weapon: WeaponType.Rapid,
+              dir: d as Direction,
+              team: 0,
+              ownerId: tank.id,
+              x: tx * TILE_SIZE,
+              y: ty * TILE_SIZE,
+              life: 1,
+              speed: 7500,
+              lifetimeMs: 1100,
+            });
+          }
+          shattered++;
+        }
+        if (shattered > 0) {
+          engine.playSfx('ExploseShort1');
+          bossFloat(engine, tank, 'SHATTER!', '破障震荡!', false);
+        } else {
+          for (const spread of [-2, 0, 2]) bossShell(engine, tank, WeaponType.Explose, fireDir, { perpSpread: spread, powerLvl: 2 });
+          engine.playSfx('S_Explose');
+        }
+      }
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(3000 * cd);
+    }
+  },
+  renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
+    const v = bm.vars;
+    if (!v || v.buildMs <= 0) return;
+    const hot = v.buildMs < 350 && ((tick >> 2) & 1) === 1 ? '#ffffff' : '#eab308';
+    for (const [tx, ty] of bastionWallTiles(v.bx, v.by, v.bDir as Direction)) {
+      if (!canBuildWallAt(engine, tx, ty)) continue;
+      box(ctx, tx * TILE_SIZE + ox, ty * TILE_SIZE + oy, TILE_SIZE, TILE_SIZE, hot);
     }
   },
 };

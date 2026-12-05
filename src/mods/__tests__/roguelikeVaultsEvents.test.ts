@@ -133,7 +133,7 @@ describe('Iron Protocol treasure vault variants', () => {
       }
       for (const v of VAULT_VARIANTS) {
         if ((v.minAct ?? 1) > act) expect(counts[v.id] ?? 0, v.id).toBe(0);
-        else expect(counts[v.id] ?? 0, v.id).toBeGreaterThan(300);
+        else expect(counts[v.id] ?? 0, v.id).toBeGreaterThan(200);
       }
       expect(counts.central_vault / 3000).toBeLessThan(0.3);
     }

@@ -6,6 +6,7 @@ import type { DelphiRng } from '../../../../engine/rng';
 import type { LocalizedText } from '../../../modHost';
 import { gauge, line, pattern, ring } from '../render/pixelDraw';
 import { promoteTankToElite } from '../systems/combatSystem';
+import { pushDanger } from '../systems/specialWeapons';
 import type { RunState, VaultCrateKind } from '../types';
 import { CRATE_STYLE, placeVaultLoot, pruneVaultCrates, resetVaultState, rollVaultRewards } from './vaultCrates';
 
@@ -549,6 +550,123 @@ export const SUNKEN_VAULT: VaultVariantDef = {
 };
 
 /** Append-only (draws index into the filtered list) */
+const FROST_SPRINT_LOOT: readonly Spot[] = [[8, 9], [8, 13], [8, 16], [30, 9], [30, 13], [30, 16]];
+
+export const FROST_SPRINT_VAULT: VaultVariantDef = {
+  id: 'frost_sprint_vault',
+  name: { en: 'Glacier Sprint', zh: '极速冰库' },
+  desc: {
+    en: '6 high-value caches lie along two icy speedways and expire after 22s.',
+    zh: '6 个高价值补给箱分布在两侧冰道上，22 秒后依次过期消失。',
+  },
+  weight: 6,
+  reserveRects: [[6, 7, 8, 12], [26, 7, 8, 12]],
+  anchors: [[9, 13], [29, 13]],
+  build(stage, rng) {
+    for (const x0 of [7, 27]) {
+      for (let y = 8; y <= 17; y++) {
+        for (let x = x0; x <= x0 + 5; x++) {
+          setTile(stage, x, y, -1, rng.random(4)); // Ice
+        }
+      }
+    }
+  },
+  populate(engine, run) {
+    resetVaultState(run);
+    placeLoot(engine, run, FROST_SPRINT_LOOT, [['relic', 40], ['repair', 30], ['gold', 30]], 22000);
+  },
+  tick(engine, run) {
+    pruneSometimes(engine, run);
+  },
+  renderOverlay: renderVaultCrates,
+};
+
+const ARTILLERY_VAULT_LOOT: readonly Spot[] = [[19, 13], [17, 11], [21, 11], [17, 15], [21, 15], [19, 16]];
+
+export const ARTILLERY_VAULT: VaultVariantDef = {
+  id: 'artillery_vault',
+  name: { en: 'Artillery Trial', zh: '炮火试炼库' },
+  desc: {
+    en: 'An open central cache rich in loot, shelled by telegraphed mortar barrages every 8s.',
+    zh: '中央开放型重宝库，但每隔 8 秒会落下一轮预警迫击炮轰炸。',
+  },
+  weight: 6,
+  reserveRects: [[14, 9, 12, 10]],
+  anchors: [[19, 13]],
+  build(stage) {
+    for (let y = 10; y <= 17; y++) {
+      for (let x = 15; x <= 24; x++) setTile(stage, x, y, -1);
+    }
+    for (const [x, y] of [[15, 10], [24, 10], [15, 17], [24, 17]] as const) setTile(stage, x, y, 40);
+  },
+  populate(engine, run) {
+    const v = resetVaultState(run);
+    v.vars.barrageCdMs = 5000;
+    placeLoot(engine, run, ARTILLERY_VAULT_LOOT, [['relic', 60], ['repair', 20], ['gold', 20]], 60000, 0);
+  },
+  tick(engine, run, dt) {
+    pruneSometimes(engine, run);
+    if (engine.state !== 'playing' || engine.holdEnemyMs > 0 || !run.vault) return;
+    if (engine.cookies.length === 0) return;
+    run.vault.vars.barrageCdMs = (run.vault.vars.barrageCdMs ?? 8000) - dt;
+    if (run.vault.vars.barrageCdMs > 0) return;
+    run.vault.vars.barrageCdMs = 8000;
+    for (let i = 0; i < 3; i++) {
+      const tx = 16 + engine.rng.random(9);
+      const ty = 11 + engine.rng.random(7);
+      pushDanger(run, {
+        kind: 'mortar',
+        ownerId: 0,
+        x: (tx + 1) * TILE_SIZE + 8,
+        y: (ty + 1) * TILE_SIZE + 8,
+        radiusPx: 30,
+        timerMs: 1400 + i * 200,
+        damage: 1,
+      });
+    }
+  },
+  renderOverlay: renderVaultCrates,
+};
+
+const TWIN_GUARD_LOOT: readonly Spot[] = [[8, 10], [10, 10], [9, 12], [28, 10], [30, 10], [29, 12]];
+
+export const TWIN_GUARD_VAULT: VaultVariantDef = {
+  id: 'twin_guard_vault',
+  name: { en: 'Twin Guardhouses', zh: '双子守卫库' },
+  desc: {
+    en: 'Two symmetric side vaults, each guarded by an elite sentinel.',
+    zh: '左右对称两座小型宝库，各由 1 名精英守卫把守。',
+  },
+  weight: 6,
+  minAct: 2,
+  reserveRects: [[5, 8, 10, 10], [25, 8, 10, 10]],
+  anchors: [[9, 16], [29, 16]],
+  build(stage) {
+    for (const x0 of [7, 27]) {
+      for (let y = 9; y <= 14; y++) {
+        for (let x = x0; x <= x0 + 5; x++) {
+          const isWall = x === x0 || x === x0 + 5 || y === 9;
+          setTile(stage, x, y, isWall ? ((x + y) % 2 === 0 ? 40 : 24) : -1);
+        }
+      }
+    }
+  },
+  populate(engine, run) {
+    resetVaultState(run);
+    placeLoot(engine, run, TWIN_GUARD_LOOT, [['relic', 45], ['repair', 25], ['gold', 30]], 90000);
+    const leftGuard = createEnemyTank(13, 10 * TILE_SIZE, 16 * TILE_SIZE, DIFFICULTIES[engine.difficulty], engine.rng);
+    promoteTankToElite(engine, run, leftGuard, ['aegis']);
+    engine.tanks.push(leftGuard);
+    const rightGuard = createEnemyTank(15, 30 * TILE_SIZE, 16 * TILE_SIZE, DIFFICULTIES[engine.difficulty], engine.rng);
+    promoteTankToElite(engine, run, rightGuard, ['volatile']);
+    engine.tanks.push(rightGuard);
+  },
+  tick(engine, run) {
+    pruneSometimes(engine, run);
+  },
+  renderOverlay: renderVaultCrates,
+};
+
 export const VAULT_VARIANTS: readonly VaultVariantDef[] = [
   CENTRAL_VAULT,
   SCATTERED_CACHES,
@@ -556,6 +674,9 @@ export const VAULT_VARIANTS: readonly VaultVariantDef[] = [
   GUARDED_VAULT,
   MINEFIELD_VAULT,
   SUNKEN_VAULT,
+  FROST_SPRINT_VAULT,
+  ARTILLERY_VAULT,
+  TWIN_GUARD_VAULT,
 ];
 
 export const VAULT_VARIANT_MAP: Readonly<Record<string, VaultVariantDef>> = Object.fromEntries(VAULT_VARIANTS.map((v) => [v.id, v]));

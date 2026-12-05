@@ -1,12 +1,28 @@
-import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, WEAPONS, WeaponType } from '../../../../../data/constants';
+import { AuxItem, DIFFICULTIES, DIR_DX, DIR_DY, TILE_SIZE, WEAPONS, WeaponType } from '../../../../../data/constants';
 import { createEnemyTank, TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { getMainGunProfile, subCarrierWeapon } from '../weapons';
 import { getPlayerBuild } from '../../state';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { label } from '../../render/pixelDraw';
+import { chunkyRing, label } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
-import { BOSS_SHELL_SPEED_SCALE, bossCdFactor, bossFloat, bossShell, bossVars, createBossMeta, markBossMines, spawnBossTank, steerBoss } from './common';
+import {
+  BOSS_AIRSTRIKE_WARN_MS,
+  BOSS_SHELL_SPEED_SCALE,
+  bossAirstrike,
+  bossCannon,
+  bossCdFactor,
+  bossFloat,
+  bossShell,
+  bossStrikeLine,
+  bossVars,
+  createBossMeta,
+  damagePylons,
+  markBossMines,
+  placePylons,
+  spawnBossTank,
+  steerBoss,
+} from './common';
 import type { BossBehavior } from './types';
 
 /** Mirror Ace hull archetype (decoys share it, so they look the same) */
@@ -148,5 +164,121 @@ export const MIRROR_ACE: BossBehavior = {
     // Mines copied from the player stealth-fade like vanilla enemy mines: keep them marked
     markBossMines(ctx, engine, bm.tankId, ox, oy);
     label(ctx, `≡P${bm.vars.copyPlayer}`, tank.x + 16 + ox, tank.y - 22 + oy, '#f5d0fe', { size: 9, align: 'center', weight: 900 });
+  },
+};
+
+// ---------------------------------------------------------------- Orbital Arbiter
+
+/** Internal tile coords of the 2 Phase-2 Orbital Relay Beacons */
+const ARBITER_RELAYS: readonly (readonly [number, number])[] = [[10, 9], [31, 9]];
+const ARBITER_RELAY_HP = 7;
+const ARBITER_RELAY_CD_MS = 5500;
+const ARBITER_LASER_WARN_MS = 1200;
+
+export const ORBITAL_ARBITER: BossBehavior = {
+  spec: {
+    id: 'orbital_arbiter',
+    acts: [3],
+    name: { en: 'ORBITAL ARBITER', zh: '天穹裁决者' },
+    subtitle: { en: 'Act III Orbital Siege Array', zh: '终局战区 · 轨道裁决阵列' },
+    tip: {
+      en: 'Dodge its perpendicular rail locks; destroy the 2 Phase-2 Relay Beacons to halt their extra orbital strikes.',
+      zh: '躲开垂直交叉的磁轨预警线；二阶段摧毁 2 座轨道中继塔可中止额外空袭。',
+    },
+    baseHp: 145,
+    accentColor: '#a78bfa',
+  },
+  arena: {
+    anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS, ...ARBITER_RELAYS.map(([tx, ty]) => [tx - 1, ty - 1] as const)],
+    reserveRects: ARBITER_RELAYS.map(([tx, ty]) => [tx - 2, ty - 2, 4, 4] as const),
+  },
+  rewardRelic: 'sig_orbital_beacon',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 19, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Armor);
+    main.auxItem = AuxItem.None;
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2600,
+      vars: { relayCdMs: ARBITER_RELAY_CD_MS },
+    });
+  },
+  tick({ engine, run }, bm, dt) {
+    if (engine.state !== 'playing' || !bm.generators) return;
+    const alive = damagePylons(engine, bm, { en: 'RELAY DOWN!', zh: '中继塔摧毁!' });
+    if (alive <= 0 || engine.holdEnemyMs > 0) return;
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!tank) return;
+    const v = bossVars(bm);
+    v.relayCdMs -= dt;
+    if (v.relayCdMs <= 0) {
+      v.relayCdMs = Math.round(ARBITER_RELAY_CD_MS * (alive >= 2 ? 0.85 : 1));
+      const target = getNearestPlayer(engine, tank.x, tank.y);
+      if (target) {
+        bossAirstrike(run, tank, target.x + 16, target.y + 16, 38, BOSS_AIRSTRIKE_WARN_MS, 2);
+        engine.playSfx('S_Explose');
+      }
+    }
+  },
+  control({ engine, run }, bm, tank) {
+    const hpRatio = tank.armor / Math.max(1, bm.maxHp);
+    const late = run.protocol >= 10 ? 0.1 : 0;
+    if (hpRatio <= 0.7 + late && bm.phase < 2) {
+      bm.phase = 2;
+      bm.generators = placePylons(engine, ARBITER_RELAYS, ARBITER_RELAY_HP);
+      bm.shield = { layers: 2, max: 2, regenMs: 0 };
+      bossFloat(engine, tank, 'PHASE 2: RELAY ARRAY!', '二阶段：轨道中继!');
+      engine.playSfx('SignIn');
+    }
+    if (hpRatio <= 0.35 + late && bm.phase < 3) {
+      bm.phase = 3;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 3: JUDGMENT!', '三阶段：天穹裁决!');
+    }
+
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+    const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
+    steerBoss(engine, bm, tank, target, telegraphing, 55);
+    if (!telegraphing) bossCannon(engine, tank, 12);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target && !telegraphing) {
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      const cycle = bm.skillIndex % 3;
+      bm.skillIndex++;
+      if (cycle === 0) {
+        // Cardinal Rail Cross: 2 perpendicular laser locks (Phase 3: all 4 cardinal directions!)
+        const dirs = bm.phase >= 3 ? [0, 1, 2, 3] : [fireDir, (fireDir + 1) & 3];
+        tank.dir = fireDir;
+        for (const d of dirs) {
+          run.lasers.push({
+            ownerId: tank.id,
+            x: tank.x + 16,
+            y: tank.y + 16,
+            dir: d,
+            timerMs: ARBITER_LASER_WARN_MS,
+            maxTimerMs: ARBITER_LASER_WARN_MS,
+          });
+        }
+      } else if (cycle === 1) {
+        // Orbital Strike Line across the target (dodge sideways)
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 3 ? 4 : 3, 40, BOSS_AIRSTRIKE_WARN_MS, 2);
+        engine.playSfx('S_Explose');
+      } else {
+        // Purge Volley: 5-shell Rapid fan
+        for (const spread of [-4, -2, 0, 2, 4]) bossShell(engine, tank, WeaponType.Rapid, fireDir, { perpSpread: spread, speed: 9500 });
+        engine.playSfx('S_Rapid');
+      }
+      bm.skillCdMs = Math.round(3000 * bossCdFactor(run, bm));
+    }
+  },
+  renderOverlay(ctx, _ctxB, bm, ox, oy, tick) {
+    if (!bm.generators) return;
+    for (const g of bm.generators) {
+      if (!g.alive) continue;
+      chunkyRing(ctx, g.tx * TILE_SIZE + 8 + ox, g.ty * TILE_SIZE + 8 + oy, 13, '#c4b5fd', {
+        segments: 6,
+        duty: 0.55,
+        phase: (tick >> 2) / 6,
+      });
+    }
   },
 };

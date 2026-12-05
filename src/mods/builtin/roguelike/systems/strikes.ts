@@ -10,7 +10,7 @@ import type { PendingBlastZone, RunState } from '../types';
  */
 export function pushStrike(
   run: RunState,
-  opts: { x: number; y: number; radiusPx: number; timerMs: number; team: number; ownerId: number; damage: number; kind?: 'bombard' | 'mortar'; fire?: boolean; trackId?: number }
+  opts: { x: number; y: number; radiusPx: number; timerMs: number; team: number; ownerId: number; damage: number; kind?: 'bombard' | 'mortar'; fire?: boolean; trackId?: number; stunMs?: number }
 ): void {
   run.blasts.push({
     id: run.nextLocalId++,
@@ -26,6 +26,7 @@ export function pushStrike(
     damage: opts.damage,
     ...(opts.fire ? { fire: true } : {}),
     ...(opts.trackId !== undefined ? { trackId: opts.trackId } : {}),
+    ...(opts.stunMs ? { stunMs: opts.stunMs } : {}),
   });
 }
 
@@ -56,6 +57,11 @@ export function resolveStrike(engine: GameEngine, run: RunState, bl: PendingBlas
     if (t.isPlayer && t.invulnMs > 0) continue;
     if (Math.hypot(t.x + 16 - bl.x, t.y + 16 - bl.y) > bl.radiusPx + 10) continue;
     engine.damageTank(t, dmg, bl.team > 0 ? bl.team : 0, bl.ownerId, true);
+    if (bl.stunMs && !t.isPlayer && !t.dead && !run.bosses.some((bm) => bm.tankId === t.id)) {
+      const foes = (run.foes ??= {});
+      const f = (foes[String(t.id)] ??= { traits: [] });
+      f.stunMs = Math.max(f.stunMs ?? 0, bl.stunMs);
+    }
   }
   engine.spawnFx('_B_32B', bl.x, bl.y);
   engine.playSfx('ExploseShort1');

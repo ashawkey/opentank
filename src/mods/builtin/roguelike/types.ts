@@ -115,7 +115,10 @@ export type EliteAffixId =
   | 'aegis'
   | 'reflect'
   | 'scorch'
-  | 'nullify';
+  | 'nullify'
+  | 'cryo_aura'
+  | 'vanguard_link'
+  | 'overclock';
 
 /** Veteran traits rolled on ordinary enemies from Act 2 on (content/veterans.ts) */
 export type VeteranTraitId = 'heavy' | 'reactive' | 'jammer' | 'sniper' | 'medic' | 'hunter';
@@ -138,6 +141,8 @@ export interface FoeMeta {
   abilityCdMs?: number;
   /** Reactive Armor: the first hit is still to be absorbed */
   reactiveReady?: boolean;
+  /** Field Logistics law: ms since this injured non-boss foe last took damage */
+  outOfCombatMs?: number;
   /** Reflect elites: hits taken (every 4th is reflected) */
   hitsTaken?: number;
   /** Armored elites: low-damage hits taken (every 2nd one lands) */
@@ -158,7 +163,19 @@ export interface DangerTelegraph {
 }
 
 /** Act Law ids (content/actLaws.ts) */
-export type ActLawId = 'electronic_war' | 'artillery_cover' | 'steel_tide' | 'flank_breach' | 'scorched_earth';
+export type ActLawId =
+  | 'electronic_war'
+  | 'artillery_cover'
+  | 'steel_tide'
+  | 'flank_breach'
+  | 'scorched_earth'
+  | 'permafrost'
+  | 'minefield_protocol'
+  | 'reactive_plating'
+  | 'volatile_wrecks'
+  | 'field_logistics'
+  | 'sniper_lockdown'
+  | 'supply_embargo';
 
 /** Repair Depot actions (systems/depotSystem.ts) */
 export type DepotChoiceId = 'heal' | 'base' | 'main' | 'sub' | 'refill' | 'supply';
@@ -243,6 +260,8 @@ export interface PlayerBuildState {
   mineSlowMaxMs?: number;
   /** Relay Beacon: artillery strike already used this battle */
   relayBeaconUsed?: boolean;
+  /** Siege Sight (sig_howitzer_sight): last engine tick when the bonus mortar blast triggered */
+  howitzerLastTick?: number;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
@@ -295,6 +314,8 @@ export interface PendingBlastZone {
   fire?: boolean;
   /** Player mortar: tank id the guided shell follows until it lands */
   trackId?: number;
+  /** Concussion Mount (mortar_concussion): stun duration (ms) applied to non-boss foes hit */
+  stunMs?: number;
 }
 
 /** Delayed main-cannon follow-up shell (Twin Lv3 other barrel / Double-Tap Trigger) */
@@ -337,6 +358,8 @@ export interface EliteRuntimeMeta {
   auraCdMs: number;
   maxHp: number;
   shield?: EnemyShield;
+  /** Overclock elite affix: remaining telegraph ms before firing a 3-shot AP fan */
+  overclockWarnMs?: number;
 }
 
 export interface BossRuntimeMeta {

@@ -103,7 +103,7 @@ function findArcTarget(pool: readonly TankEntity[], hit: ReadonlySet<number>, cx
  * The first hop prefers the forward half-plane but falls back to any direction, so a shot is never wasted;
  * the first target takes `firstDmg`, every chained target takes `chainDmg`.
  */
-function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, startX: number, startY: number, dir: Direction | null, range: number, hops: number, firstDmg: number, chainDmg: number, stunMs: number): number {
+function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, startX: number, startY: number, dir: Direction | null, range: number, hops: number, firstDmg: number, chainDmg: number, stunMs: number, extraShieldStrip = false): number {
   const team = ownerTank.team;
   const pool = enemiesOf(engine, team);
   const hit = new Set<number>();
@@ -117,6 +117,13 @@ function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, star
     cx = best.x + 16;
     cy = best.y + 16;
     pts.push(cx, cy);
+    if (extraShieldStrip && team > 0) {
+      const sh = run.elites.find((e) => e.tankId === best.id)?.shield ?? run.bosses.find((b) => b.tankId === best.id)?.shield;
+      if (sh && sh.layers > 0) {
+        sh.layers = Math.max(0, sh.layers - 1);
+        sh.regenMs = 0;
+      }
+    }
     if (!(best.isPlayer && best.invulnMs > 0)) engine.damageTank(best, i === 0 ? firstDmg : chainDmg, team, ownerTank.id, true);
     if (stunMs > 0 && !best.dead) stunFoe(run, best, stunMs);
   }
@@ -128,12 +135,12 @@ function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, star
 
 /** Applies Frost chill to an enemy: one hit slows immediately (no stacking, no freeze).
  *  Bosses cap at the Lv1 slow: a permanently re-applied 80% would freeze the whole fight. */
-export function chillFoe(run: RunState, tank: TankEntity, level: number): void {
+export function chillFoe(run: RunState, tank: TankEntity, level: number, durationMult = 1): void {
   if (tank.isPlayer) return;
   const f = ensureFoe(run, tank.id);
   const boss = run.bosses.some((bm) => bm.tankId === tank.id);
   f.chill = Math.max(f.chill ?? 0, boss ? FROST_SLOW_PCT[0] : frostSlowPct(level));
-  f.chillMs = FROST_SLOW_MS;
+  f.chillMs = Math.max(f.chillMs ?? 0, Math.round(FROST_SLOW_MS * durationMult));
 }
 
 /** Speed multiplier (x100) of a chilled / stunned foe */
@@ -200,18 +207,22 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
     const x = target ? target.x + 16 : Math.max(24, Math.min(MAP_COLS * TILE_SIZE - 40, tank.x + 16 + DIR_DX[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
     const y = target ? target.y + 16 : Math.max(24, Math.min(MAP_ROWS * TILE_SIZE - 40, tank.y + 16 + DIR_DY[tank.dir] * MORTAR_BLIND_TILES * TILE_SIZE));
     const salvo = 1 + (hasRelic(b, 'mortar_battery') ? 1 : 0) + (hasRelic(b, 'sig_twin_coil') ? 1 : 0);
+    const baseRadius = level >= 2 ? MORTAR_LV2_RADIUS_PX : MORTAR_RADIUS_PX;
+    const radiusPx = hasRelic(b, 'mortar_concussion') ? Math.round(baseRadius * 1.2) : baseRadius;
+    const stunMs = hasRelic(b, 'mortar_concussion') ? 1200 : undefined;
     for (let i = 0; i < salvo; i++) {
       pushStrike(run, {
         x,
         y,
-        radiusPx: level >= 2 ? MORTAR_LV2_RADIUS_PX : MORTAR_RADIUS_PX,
+        radiusPx,
         timerMs: MORTAR_FLIGHT_MS + i * 200,
         team: tank.team,
         ownerId: tank.id,
         damage: level + 1 + bonus, // 2 / 3 / 4 by level
         kind: 'bombard',
-        fire: level >= 3,
+        fire: level >= 3 || hasRelic(b, 'mortar_phosphorus'),
         trackId: target?.id,
+        stunMs,
       });
     }
     engine.playSfx('S_Explose');
@@ -221,12 +232,26 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
     discardCarrier(engine, carrier);
     // Superconductor: one extra chain target and +1 damage on every hit
     const superconductor = hasRelic(b, 'arc_superconductor') ? 1 : 0;
+    const capacitor = hasRelic(b, 'arc_capacitor');
+    const staticField = hasRelic(b, 'arc_static_field');
+    const range = ARC_RANGE_PX + (capacitor ? 3 * TILE_SIZE : 0);
+    const stunMs = Math.max(level >= 3 ? 500 : 0, staticField ? 800 : 0);
+    if (staticField) {
+      const px = tank.x + 16;
+      const py = tank.y + 16;
+      for (const eb of engine.bullets) {
+        if (!eb.dead && eb.team === 0 && eb.weapon === WeaponType.Normal && Math.hypot(eb.x + 8 - px, eb.y + 8 - py) <= 3 * TILE_SIZE) {
+          eb.dead = true;
+          engine.spawnFx('_B_16', eb.x + 8, eb.y + 8);
+        }
+      }
+    }
     const hops = level + 1 + superconductor;
     const sx = tank.x + 16 + DIR_DX[tank.dir] * 14;
     const sy = tank.y + 16 + DIR_DY[tank.dir] * 14;
-    arcChain(engine, run, tank, sx, sy, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
+    arcChain(engine, run, tank, sx, sy, tank.dir, range, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, stunMs, capacitor);
     if (hasRelic(b, 'sig_twin_coil')) {
-      arcChain(engine, run, tank, sx + DIR_DY[tank.dir] * 10, sy + DIR_DX[tank.dir] * 10, tank.dir, ARC_RANGE_PX, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, level >= 3 ? 500 : 0);
+      arcChain(engine, run, tank, sx + DIR_DY[tank.dir] * 10, sy + DIR_DX[tank.dir] * 10, tank.dir, range, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, stunMs, capacitor);
     }
     return true;
   }
@@ -281,10 +306,10 @@ export function frostShellLevel(run: RunState, bulletId: number): number {
 }
 
 /** A shell hit (or was blocked by) a tank: Frost shells chill it, Shield of Moon included */
-export function onFrostShellHit(run: RunState, bulletId: number, target: TankEntity): void {
+export function onFrostShellHit(run: RunState, bulletId: number, target: TankEntity, durationMult = 1): void {
   const level = run.ricochetCounts?.[`frost:${bulletId}`];
   if (!level) return;
-  chillFoe(run, target, level);
+  chillFoe(run, target, level, durationMult);
 }
 
 /** Frost stream deals 1 damage every 2nd hit so even 1-HP enemies survive the first hit and feel the slow */
@@ -295,13 +320,14 @@ export function consumeFrostHitDamage(run: RunState, target: TankEntity): boolea
   return (f.frostHits & 1) === 0;
 }
 
-/** A Frost shell died: Lv3 leaves ice */
-export function onFrostShellKill(engine: GameEngine, run: RunState, bullet: { id: number; x: number; y: number }): void {
+/** A Frost shell died: Lv3 or Frost Prism leaves ice */
+export function onFrostShellKill(engine: GameEngine, run: RunState, bullet: { id: number; team: number; x: number; y: number }): void {
   const key = `frost:${bullet.id}`;
   const level = run.ricochetCounts?.[key];
   if (!level) return;
   delete run.ricochetCounts[key];
-  if (level >= 3) freezeGround(engine, bullet.x + 8, bullet.y + 8);
+  const prism = bullet.team > 0 && hasRelic(getPlayerBuild(run, bullet.team as 1 | 2), 'frost_prism');
+  if (level >= 3 || prism) freezeGround(engine, bullet.x + 8, bullet.y + 8);
 }
 
 // ------------------------------------------------------------------ enemy variants

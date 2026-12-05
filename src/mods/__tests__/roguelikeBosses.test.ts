@@ -92,13 +92,13 @@ describe('Iron Protocol Act Bosses', () => {
     ironProtocolTestOptions.quickStart = false;
   });
 
-  it('has 8 bosses: Act pools 3 / 3 / 2, each with a valid signature Boss relic', () => {
-    expect(BOSS_LIST.length).toBe(8);
-    expect(new Set(BOSS_LIST.map((b) => b.spec.id)).size).toBe(8);
-    expect(getBossPool(1).length).toBe(3);
-    expect(getBossPool(2).length).toBe(3);
-    expect(getBossPool(3).length).toBe(2);
-    expect(BOSS_SIGNATURE_RELICS.length).toBe(8);
+  it('has 13 bosses: Act pools 5 / 5 / 3, each with a valid signature Boss relic', () => {
+    expect(BOSS_LIST.length).toBe(13);
+    expect(new Set(BOSS_LIST.map((b) => b.spec.id)).size).toBe(13);
+    expect(getBossPool(1).length).toBe(5);
+    expect(getBossPool(2).length).toBe(5);
+    expect(getBossPool(3).length).toBe(3);
+    expect(BOSS_SIGNATURE_RELICS.length).toBe(13);
     const sigs = new Set<string>();
     for (const b of BOSS_LIST) {
       const relic = RELICS.find((r) => r.id === b.rewardRelic);
@@ -111,21 +111,21 @@ describe('Iron Protocol Act Bosses', () => {
         expect(typeof t === 'string' ? t : t.en.length && t.zh.length).toBeTruthy();
       }
     }
-    expect(sigs.size).toBe(8);
+    expect(sigs.size).toBe(13);
   });
 
   it('draws one boss per Act from its pool and Endless avoids already-fought bosses', () => {
     for (let act = 1; act <= 3; act++) {
       const pool = getBossPool(act).map((b) => b.spec.id);
       const seen = new Set<string>();
-      for (let s = 0; s < 40; s++) seen.add(drawActBoss(act, new DelphiRng(1000 + s)));
+      for (let s = 0; s < 80; s++) seen.add(drawActBoss(act, new DelphiRng(1000 + s)));
       expect([...seen].every((id) => pool.includes(id))).toBe(true);
       expect(seen.size).toBe(pool.length);
       expect(drawActBoss(act, new DelphiRng(77))).toBe(drawActBoss(act, new DelphiRng(77)));
     }
-    // Endless Act 4 uses the Act 1 pool and skips the two Act 1 bosses already met
+    // Endless Act 4 uses the Act 1 pool and skips the Act 1 bosses already met
     const a1 = getBossPool(1).map((b) => b.spec.id);
-    for (let s = 0; s < 10; s++) expect(drawActBoss(4, new DelphiRng(s), a1.slice(0, 2))).toBe(a1[2]);
+    for (let s = 0; s < 10; s++) expect(drawActBoss(4, new DelphiRng(s), a1.slice(0, 4))).toBe(a1[4]);
     // Cross-run anti-repeat: passing the previous run's Act 1 boss avoids drawing it back-to-back
     for (const prev of a1) {
       for (let s = 0; s < 20; s++) expect(drawActBoss(1, new DelphiRng(200 + s), [prev])).not.toBe(prev);
@@ -512,6 +512,80 @@ describe('Iron Protocol Act Bosses', () => {
       chillFoe(run, boss, 2);
       expect(getFoe(run, boss.id)?.chill).toBe(50);
       expect(foeSpeedPct(run, boss.id)).toBe(50);
+    }
+  });
+
+  it('new bosses: howitzer overheats, stalker locks & bursts, weaver activates grid, bastion builds walls, arbiter deploys relays', () => {
+    // Iron Howitzer: fires mortar salvo then enters overheat window
+    {
+      const { engine, run } = startBoss(501, 'iron_howitzer');
+      const bm = run.bosses[0];
+      let overheated = false;
+      for (let i = 0; i < 400 && !overheated; i++) {
+        fight(engine, 1);
+        overheated = (bm.vars?.overheatMs ?? 0) > 0;
+      }
+      expect(overheated).toBe(true);
+    }
+    // Phantom Stalker: locks aim then fires AP burst
+    {
+      const { engine, run } = startBoss(502, 'phantom_stalker');
+      const bm = run.bosses[0];
+      let aimed = false;
+      let bursted = false;
+      for (let i = 0; i < 400 && !bursted; i++) {
+        fight(engine, 1);
+        if ((bm.vars?.aimMs ?? 0) > 0) aimed = true;
+        if ((bm.vars?.burstLeft ?? 0) > 0) bursted = true;
+      }
+      expect(aimed).toBe(true);
+      expect(bursted).toBe(true);
+    }
+    // Tesla Weaver: starts with 3 alive coils and activates high-voltage grid after warning
+    {
+      const { engine, run } = startBoss(503, 'tesla_weaver');
+      const bm = run.bosses[0];
+      expect(bm.generators?.filter((g) => g.alive).length).toBe(3);
+      let warned = false;
+      let active = false;
+      for (let i = 0; i < 500 && !active; i++) {
+        fight(engine, 1);
+        if ((bm.vars?.gridWarnMs ?? 0) > 0) warned = true;
+        if ((bm.vars?.gridActiveMs ?? 0) > 0) active = true;
+      }
+      expect(warned).toBe(true);
+      expect(active).toBe(true);
+    }
+    // Bastion Architect: telegraphs then raises temporary wall tiles tracked in vars
+    {
+      const { engine, run } = startBoss(504, 'bastion_architect');
+      const bm = run.bosses[0];
+      let built = false;
+      for (let i = 0; i < 400 && !built; i++) {
+        fight(engine, 1);
+        built = Object.keys(bm.vars ?? {}).some((k) => k.startsWith('w'));
+      }
+      expect(built).toBe(true);
+    }
+    // Orbital Arbiter: Phase 2 deploys 2 Relay Beacons & shield; Phase 3 locks 4-way cardinal lasers
+    {
+      const { engine, run } = startBoss(505, 'orbital_arbiter');
+      const bm = run.bosses[0];
+      const tank = engine.tanks.find((t) => t.id === bm.tankId)!;
+      tank.spawnAnimMs = 0;
+      tank.armor = Math.ceil(bm.maxHp * 0.65);
+      fight(engine, 10);
+      expect(bm.phase).toBe(2);
+      expect(bm.generators?.filter((g) => g.alive).length).toBe(2);
+      expect(bm.shield?.layers).toBe(2);
+      tank.armor = Math.ceil(bm.maxHp * 0.3);
+      let fourWay = false;
+      for (let i = 0; i < 500 && !fourWay; i++) {
+        fight(engine, 1);
+        fourWay = run.lasers.filter((l) => l.ownerId === tank.id).length === 4;
+      }
+      expect(bm.phase).toBe(3);
+      expect(fourWay).toBe(true);
     }
   });
 });

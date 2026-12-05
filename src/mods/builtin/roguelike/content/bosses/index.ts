@@ -1,7 +1,7 @@
 import type { DelphiRng } from '../../../../../engine/rng';
-import { MINEFIELD_QUEEN, SIEGE_CRUSHER } from './act1';
-import { GLACIER_LEVIATHAN, HIVE_CARRIER } from './act2';
-import { MIRROR_ACE } from './act3';
+import { IRON_HOWITZER, MINEFIELD_QUEEN, PHANTOM_STALKER, SIEGE_CRUSHER } from './act1';
+import { BASTION_ARCHITECT, GLACIER_LEVIATHAN, HIVE_CARRIER, TESLA_WEAVER } from './act2';
+import { MIRROR_ACE, ORBITAL_ARBITER } from './act3';
 import { INFERNO_JUGGERNAUT, OMEGA_CORE, TWIN_RAIL_STRIDERS } from './classic';
 import type { BossBehavior, BossSpec } from './types';
 
@@ -17,6 +17,11 @@ export const BOSS_LIST: readonly BossBehavior[] = [
   HIVE_CARRIER,
   GLACIER_LEVIATHAN,
   MIRROR_ACE,
+  IRON_HOWITZER,
+  PHANTOM_STALKER,
+  TESLA_WEAVER,
+  BASTION_ARCHITECT,
+  ORBITAL_ARBITER,
 ];
 
 export const BOSS_REGISTRY: Readonly<Record<string, BossBehavior>> = Object.fromEntries(BOSS_LIST.map((b) => [b.spec.id, b]));

@@ -1,16 +1,20 @@
-import { AuxItem, Direction, TILE_SIZE, WeaponType } from '../../../../../data/constants';
+import { AuxItem, DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import type { StageData } from '../../../../../data/stageLoader';
 import type { TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
-import { box, chevron, chunkyRing, dither, hazardStripes, rect, ringPoint } from '../../render/pixelDraw';
+import { pushDanger } from '../../systems/specialWeapons';
+import { box, chevron, chunkyRing, dither, hazardStripes, line, rect, ringPoint } from '../../render/pixelDraw';
 import type { BossRuntimeMeta } from '../../types';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
+  BOSS_AIRSTRIKE_WARN_MS,
   bossCannon,
   bossCdFactor,
   bossFloat,
+  bossShell,
+  bossStrikeLine,
   bossVars,
   canPlaceMineAt,
   createBossMeta,
@@ -487,5 +491,244 @@ export const SIEGE_CRUSHER: BossBehavior = {
         rect(ctx, sx, sy - 1, 1, 3, '#fde047');
       }
     }
+  },
+};
+
+// ---------------------------------------------------------------- Iron Howitzer
+
+/** Playable top-left coords of the 4 destructible 4x2 brick bunkers in the Howitzer arena */
+const HOWITZER_BUNKERS: readonly (readonly [number, number])[] = [[8, 12], [28, 12], [8, 20], [28, 20]];
+const HOWITZER_OVERHEAT_MS = 2000;
+
+export const IRON_HOWITZER: BossBehavior = {
+  spec: {
+    id: 'iron_howitzer',
+    acts: [1],
+    name: { en: 'IRON HOWITZER', zh: '铁穹炮垒' },
+    subtitle: { en: 'Act I Siege Artillery', zh: '第一战区 · 远程攻城炮台' },
+    tip: {
+      en: 'Its mortar barrages wreck cover, then overheat the barrel — rush in during the overheat window.',
+      zh: '重炮齐射会不断拆毁掩体并在之后短暂过热——利用过热窗口突进输出。',
+    },
+    baseHp: 58,
+    accentColor: '#f59e0b',
+  },
+  arena: {
+    anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS],
+    reserveRects: HOWITZER_BUNKERS.map(([x, y]) => [x - 1, y - 1, 6, 4] as const),
+    postProcess(stage: StageData) {
+      for (const [bx, by] of HOWITZER_BUNKERS) {
+        for (let dy = 0; dy < 2; dy++) {
+          for (let dx = 0; dx < 4; dx++) {
+            const i = (by + dy) * 40 + bx + dx;
+            stage.layer0[i] = -1;
+            stage.layer1[i] = 24 + ((dx + dy * 2) & 3);
+          }
+        }
+      }
+    },
+  },
+  rewardRelic: 'sig_howitzer_sight',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 19, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Explose);
+    main.auxItem = AuxItem.None;
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2600,
+      vars: { overheatMs: 0 },
+    });
+  },
+  control({ engine, run }, bm, tank) {
+    const v = bossVars(bm);
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && bm.phase < 2) {
+      bm.phase = 2;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 2: BARRAGE!', '二阶段：饱和炮击!');
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+
+    // Overheat punish window: barrel vents, cannon stops firing, hull holds still
+    if (v.overheatMs > 0) {
+      v.overheatMs = Math.max(0, v.overheatMs - 40);
+      engine.commandTank(tank, 4);
+      return;
+    }
+
+    steerBoss(engine, bm, tank, target, false, 45);
+    bossCannon(engine, tank, 12);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target) {
+      const cd = bossCdFactor(run, bm);
+      if (bm.skillIndex % 2 === 0) {
+        // Telegraphed mortar line over walls (perpendicular sidestep always clears it), then barrel overheats
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 2 ? 4 : 3, 38, BOSS_AIRSTRIKE_WARN_MS, 2);
+        engine.playSfx('S_Explose');
+        v.overheatMs = HOWITZER_OVERHEAT_MS;
+        bossFloat(engine, tank, 'OVERHEAT!', '炮管过热!', false);
+      } else {
+        // Bunker-buster Explose fan
+        const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+        tank.dir = fireDir;
+        for (const spread of [-2, 0, 2]) {
+          bossShell(engine, tank, WeaponType.Explose, fireDir, { perpSpread: spread, powerLvl: bm.phase >= 2 ? 3 : 2 });
+        }
+        engine.playSfx('S_Explose');
+      }
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(3100 * cd);
+    }
+  },
+  renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
+    const v = bm.vars;
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!v || !tank || v.overheatMs <= 0) return;
+    const cx = Math.round(tank.x + 16 + ox);
+    const cy = Math.round(tank.y + oy);
+    const hot = ((tick >> 2) & 1) === 1 ? '#ffffff' : '#f59e0b';
+    // Venting heat pips rising from the turret
+    for (let i = -1; i <= 1; i++) {
+      const rise = ((tick + i * 7) & 15) >> 1;
+      rect(ctx, cx + i * 7 - 1, cy - 6 - rise, 3, 3, hot);
+    }
+  },
+};
+
+// ---------------------------------------------------------------- Phantom Stalker
+
+/** Playable top-left coords of the 4 grass/forest concealment groves (6x4 each) */
+const STALKER_GROVES: readonly (readonly [number, number])[] = [[6, 8], [28, 8], [6, 18], [28, 18]];
+const STALKER_AIM_MS = 900;
+const STALKER_BURST_GAP_MS = 120;
+
+function pickStalkerBlink(engine: GameEngine, tank: TankEntity): { x: number; y: number } | null {
+  const start = engine.rng.random(4);
+  const dist = (4 + engine.rng.random(3)) * TILE_SIZE;
+  for (let i = 0; i < 4; i++) {
+    const dir = ((start + i) & 3) as Direction;
+    const tx = Math.round((tank.x + DIR_DX[dir] * dist) / TILE_SIZE);
+    const ty = Math.round((tank.y + DIR_DY[dir] * dist) / TILE_SIZE);
+    if (tx < 2 || ty < 2 || tx > MAP_COLS - 4 || ty > MAP_ROWS - 4) continue;
+    let ok = true;
+    for (let oy = 0; oy <= 1 && ok; oy++) {
+      for (let ox = 0; ox <= 1 && ok; ox++) {
+        const t1 = engine.map.get1(tx + ox, ty + oy);
+        const t0 = engine.map.get0(tx + ox, ty + oy);
+        if (t1 >= 24 || isWater(t0)) ok = false;
+      }
+    }
+    if (!ok) continue;
+    const px = tx * TILE_SIZE;
+    const py = ty * TILE_SIZE;
+    if (engine.tanks.some((t) => !t.dead && Math.abs(t.x - px) < 36 && Math.abs(t.y - py) < 36)) continue;
+    return { x: px, y: py };
+  }
+  return null;
+}
+
+export const PHANTOM_STALKER: BossBehavior = {
+  spec: {
+    id: 'phantom_stalker',
+    acts: [1],
+    name: { en: 'PHANTOM STALKER', zh: '幽影猎手' },
+    subtitle: { en: 'Act I Forest Ambusher', zh: '第一战区 · 密林突袭车' },
+    tip: {
+      en: 'It flanks through forest cover and locks on before a 3-shot burst — punish it while it holds still to aim.',
+      zh: '它善用树林包抄并锁定连射——锁定瞬间完全静止，烧毁树林可压缩它的藏身空间。',
+    },
+    baseHp: 48,
+    accentColor: '#22c55e',
+  },
+  arena: {
+    anchors: [CENTER_ANCHOR, ...ESCORT_ANCHORS],
+    postProcess(stage: StageData) {
+      for (const [gx, gy] of STALKER_GROVES) {
+        for (let dy = 0; dy < 4; dy++) {
+          for (let dx = 0; dx < 6; dx++) {
+            const i = (gy + dy) * 40 + gx + dx;
+            if (stage.layer0[i] >= 4 && stage.layer0[i] <= 7) continue;
+            if (stage.layer1[i] >= 24) continue;
+            stage.layer1[i] = 8 + ((dx + dy) & 3);
+          }
+        }
+      }
+    },
+  },
+  rewardRelic: 'sig_phantom_cloak',
+  spawn({ engine, run }, hpMult) {
+    const main = spawnBossTank(engine, 21, 20, 3, Math.round(this.spec.baseHp * hpMult), WeaponType.Armor);
+    main.auxItem = AuxItem.None;
+    createBossMeta(run, main, this.spec.id, {
+      skillCdMs: 2200,
+      vars: { aimMs: 0, aimDir: Direction.Down, burstLeft: 0, burstCdMs: 0 },
+    });
+  },
+  control({ engine, run }, bm, tank) {
+    const v = bossVars(bm);
+    if (tank.armor / Math.max(1, bm.maxHp) <= enrageThreshold(run) && bm.phase < 2) {
+      bm.phase = 2;
+      bm.enraged = true;
+      bossFloat(engine, tank, 'PHASE 2: HUNTING!', '二阶段：猎杀时刻!');
+    }
+    const target = getNearestPlayer(engine, tank.x, tank.y);
+
+    // Burst fire after lock-on completes
+    if (v.burstLeft > 0) {
+      engine.commandTank(tank, 4);
+      tank.dir = v.aimDir as Direction;
+      v.burstCdMs -= 40;
+      if (v.burstCdMs <= 0) {
+        if (bm.phase >= 2) {
+          for (const sp of [-1, 1]) bossShell(engine, tank, WeaponType.Armor, v.aimDir as Direction, { life: 3, speed: 10500, perpSpread: sp });
+        } else {
+          bossShell(engine, tank, WeaponType.Armor, v.aimDir as Direction, { life: 3, speed: 10500 });
+        }
+        engine.playSfx('S_Armor');
+        v.burstLeft -= 1;
+        v.burstCdMs = STALKER_BURST_GAP_MS;
+        if (v.burstLeft === 0) {
+          // Tactical phase sidestep after finishing the burst
+          const spot = pickStalkerBlink(engine, tank);
+          if (spot) pushDanger(run, { kind: 'phase', ownerId: tank.id, x: spot.x + 16, y: spot.y + 16, radiusPx: 18, timerMs: 800, damage: 0 });
+        }
+      }
+      return;
+    }
+
+    // Telegraphed lock-on: holds completely still with a green sightline
+    if (v.aimMs > 0) {
+      engine.commandTank(tank, 4);
+      tank.dir = v.aimDir as Direction;
+      v.aimMs -= 40;
+      if (v.aimMs <= 0) {
+        v.burstLeft = 3;
+        v.burstCdMs = 0;
+      }
+      return;
+    }
+
+    steerBoss(engine, bm, tank, target, false, 75);
+    bossCannon(engine, tank, 10);
+
+    bm.skillCdMs -= 40;
+    if (bm.skillCdMs <= 0 && target) {
+      v.aimDir = dirToward(tank.x, tank.y, target.x, target.y);
+      v.aimMs = STALKER_AIM_MS;
+      bm.skillIndex++;
+      bm.skillCdMs = Math.round(3200 * bossCdFactor(run, bm));
+    }
+  },
+  renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
+    const v = bm.vars;
+    const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
+    if (!v || !tank || v.aimMs <= 0) return;
+    const dir = v.aimDir as Direction;
+    const sx = tank.x + 16 + ox;
+    const sy = tank.y + 16 + oy;
+    const ex = sx + DIR_DX[dir] * 640;
+    const ey = sy + DIR_DY[dir] * 480;
+    const urgent = v.aimMs < 300;
+    const col = urgent && ((tick >> 1) & 1) === 1 ? '#ffffff' : '#4ade80';
+    line(ctx, sx + DIR_DX[dir] * 16, sy + DIR_DY[dir] * 16, ex, ey, col, urgent ? {} : { dash: 6, gap: 4, phase: -(tick >> 1) });
+    chunkyRing(ctx, sx, sy, 18, col, { segments: 4, duty: 0.5, phase: (tick >> 2) / 4 });
   },
 };

@@ -13,11 +13,11 @@ import { RELICS } from '../builtin/roguelike/content/relics';
 import { SUB_ARC, SUB_FROST, SUB_MORTAR, SUB_WEAPONS, FROST_SLOW_MS, FROST_SLOW_PCT } from '../builtin/roguelike/content/weapons';
 import { generateSectorMap } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
-import { getEligibleRelics } from '../builtin/roguelike/systems/lootSystem';
+import { getEligibleRelics, getShopPriceMult } from '../builtin/roguelike/systems/lootSystem';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
-import { createFreshRunState, getRunState, grantRelicToBuild, switchSubWeapon } from '../builtin/roguelike/state';
+import { createFreshRunState, getRunState, grantRelicToBuild, maxAmmoFor, switchSubWeapon } from '../builtin/roguelike/state';
 import { promoteTankToElite } from '../builtin/roguelike/systems/combatSystem';
-import { actAiPeriodMult, eliteAffixCount, onEnemySpawn, PHASE_CD_MS } from '../builtin/roguelike/systems/foeSystem';
+import { actAiPeriodMult, applyBattleStartLaws, eliteAffixCount, FIELD_LOGISTICS_REGEN_MS, onEnemySpawn, PHASE_CD_MS } from '../builtin/roguelike/systems/foeSystem';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 import { ensureFoe, getFoe } from '../builtin/roguelike/systems/specialWeapons';
 import type { RunState } from '../builtin/roguelike/types';
@@ -118,7 +118,8 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(run.actLaws).toHaveLength(2);
     expect(run.actLaws![0]).toBe(act2);
     expect(new Set(run.actLaws).size).toBe(2);
-    expect(ACT_LAWS.length).toBeGreaterThanOrEqual(5);
+    expect(ACT_LAWS.length).toBe(12);
+    expect(new Set(ACT_LAWS.map((l) => l.id)).size).toBe(12);
   });
 
   it('veterans and weapon variants only appear from Act 2; Act 1 enemies are plain', () => {
@@ -654,6 +655,208 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       engine.damageTank(reflElite, 2, 1, pTank.id);
       expect(reflElite.armor).toBeLessThan(before);
       sp.dead = true;
+    }
+  });
+
+  it('new Act Laws: permafrost, minefield_protocol, reactive_plating, volatile_wrecks, field_logistics, sniper_lockdown, supply_embargo', () => {
+    // Permafrost: freezes midfield patches at battle start & boosts Frost variants
+    {
+      const { engine, run } = boot(701);
+      run.act = 2;
+      run.actLaws = ['permafrost'];
+      for (let y = 5; y <= 24; y++) for (let x = 4; x <= 36; x++) { engine.map.set0(x, y, -1); engine.map.set1(x, y, -1); }
+      applyBattleStartLaws(engine, run);
+      let iceTiles = 0;
+      for (let y = 1; y < MAP_ROWS - 1; y++) for (let x = 1; x < MAP_COLS - 1; x++) if (isIce(engine.map.get0(x, y))) iceTiles++;
+      expect(iceTiles).toBeGreaterThan(20);
+    }
+
+    // Minefield Protocol: lays midfield mines at battle start & drops a mine when an elite dies
+    {
+      const { engine, run, pTank, spawnEnemy } = boot(702);
+      run.act = 2;
+      run.actLaws = ['minefield_protocol'];
+      for (let y = 5; y <= 22; y++) for (let x = 4; x <= 36; x++) { engine.map.set0(x, y, -1); engine.map.set1(x, y, -1); }
+      applyBattleStartLaws(engine, run);
+      const startMines = engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === 0).length;
+      expect(startMines).toBeGreaterThan(0);
+
+      const elite = spawnEnemy(200, 160, 2);
+      promoteTankToElite(engine, run, elite, ['commander']);
+      elite.armor = 1;
+      engine.damageTank(elite, 2, 1, pTank.id);
+      const afterMines = engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === 0).length;
+      expect(afterMines).toBeGreaterThanOrEqual(startMines);
+    }
+
+    // Reactive Plating: rolls Reactive Armor on enemies & speeds up elite shield regen
+    {
+      const { engine, run, spawnEnemy } = boot(703);
+      run.act = 2;
+      run.actLaws = ['reactive_plating'];
+      let reactiveCount = 0;
+      for (let i = 0; i < 120; i++) {
+        const t = createEnemyTank(0, 100, 100, DIFFICULTIES[2], engine.rng);
+        t.id = 90000 + i;
+        onEnemySpawn(engine, run, t);
+        if (getFoe(run, t.id)?.traits.includes('reactive')) reactiveCount++;
+      }
+      expect(reactiveCount).toBeGreaterThan(25);
+
+      const shielded = spawnEnemy(200, 200, 10);
+      promoteTankToElite(engine, run, shielded, ['aegis']);
+      const em = run.elites.find((e) => e.tankId === shielded.id)!;
+      em.shield!.layers = 1;
+      // 3.6s (180 ticks) is < vanilla 5s delay, but > 5000 * 0.7 = 3.5s
+      step(engine, 180);
+      expect(em.shield!.layers).toBe(2);
+    }
+
+    // Volatile Wrecks: fallen veteran detonates with a neutral volatile blast
+    {
+      const { engine, run, pTank, spawnEnemy } = boot(704);
+      run.act = 2;
+      run.actLaws = ['volatile_wrecks'];
+      const vet = spawnEnemy(200, 200, 1);
+      ensureFoe(run, vet.id).traits = ['heavy'];
+      engine.damageTank(vet, 2, 1, pTank.id);
+      expect(run.blasts.some((bl) => bl.kind === 'volatile' && bl.ownerId === vet.id && bl.team === -1)).toBe(true);
+    }
+
+    // Field Logistics: unlocks Medics early & heals injured non-boss foes after 6s out of fire
+    {
+      const { engine, run, spawnEnemy } = boot(705);
+      run.act = 2;
+      run.actLaws = ['field_logistics'];
+      let medics = 0;
+      for (let i = 0; i < 120; i++) {
+        const t = createEnemyTank(0, 100, 100, DIFFICULTIES[2], engine.rng);
+        t.id = 91000 + i;
+        onEnemySpawn(engine, run, t);
+        if (getFoe(run, t.id)?.traits.includes('medic')) medics++;
+      }
+      expect(medics).toBeGreaterThan(5);
+
+      const injured = spawnEnemy(200, 200, 10);
+      injured.armor = 5;
+      step(engine, Math.ceil(FIELD_LOGISTICS_REGEN_MS / FIXED_TICK_MS) + 2);
+      expect(injured.armor).toBeGreaterThan(5);
+    }
+
+    // Sniper Lockdown: unlocks Snipers early in Act 2
+    {
+      const { engine, run } = boot(706);
+      run.act = 2;
+      run.actLaws = ['sniper_lockdown'];
+      let snipers = 0;
+      for (let i = 0; i < 120; i++) {
+        const t = createEnemyTank(0, 100, 100, DIFFICULTIES[2], engine.rng);
+        t.id = 92000 + i;
+        onEnemySpawn(engine, run, t);
+        if (getFoe(run, t.id)?.traits.includes('sniper')) snipers++;
+      }
+      expect(snipers).toBeGreaterThan(5);
+    }
+
+    // Supply Embargo: drops last 8s instead of 15s, and picking up a cookie awards +4 bonus gold
+    {
+      const { engine, run, b, pTank } = boot(707);
+      run.act = 2;
+      run.actLaws = ['supply_embargo'];
+      const dropCtx = { tank: pTank, cookieType: CookieType.Score500, lifeMs: 15000 };
+      engine.hooks.emit('beforeEnemyDrop', dropCtx as never);
+      expect(dropCtx.lifeMs).toBe(8000);
+
+      const goldBefore = b.gold;
+      const pickCtx = { tank: pTank, cookie: CookieType.Caisson, cancel: false };
+      engine.hooks.emit('beforeCookiePickup', pickCtx as never);
+      expect(b.gold).toBe(goldBefore + 4);
+    }
+  });
+
+  it('expansion v3: 8 new Cursed relics, 7 virtual sub-weapon relics, and 3 new Elite affixes', () => {
+    const newRelicIds = [
+      'cursed_blood_belt',
+      'cursed_gold_ammo',
+      'cursed_paper_hull',
+      'cursed_desperate_trigger',
+      'cursed_overheated_bore',
+      'cursed_greed_magnet',
+      'cursed_lone_wolf',
+      'cursed_fragile_base',
+      'mortar_concussion',
+      'mortar_phosphorus',
+      'arc_capacitor',
+      'arc_static_field',
+      'frost_biting_cold',
+      'frost_shatter',
+      'frost_prism',
+    ];
+    for (const id of newRelicIds) {
+      expect(RELICS.some((r) => r.id === id), id).toBe(true);
+      expect(RL_GLYPH[id], id).toBeTypeOf('number');
+    }
+
+    // Cursed relics: paper_hull locks hull=1 & +3 shield, greed_magnet pulls globally & +30% shop price, lone_wolf halves sub ammo
+    {
+      const { engine, run, b, pTank } = boot(801);
+      const baseAmmo = maxAmmoFor(b.subWeapon, b);
+      grantRelicToBuild(b, 'cursed_lone_wolf', false, run);
+      expect(maxAmmoFor(b.subWeapon, b)).toBeLessThan(baseAmmo);
+
+      const basePriceMult = getShopPriceMult(run, b);
+      grantRelicToBuild(b, 'cursed_greed_magnet', false, run);
+      expect(computeEffectiveBuildStats(run, b, engine, pTank).magnetRadiusPx).toBe(Infinity);
+      expect(getShopPriceMult(run, b)).toBeCloseTo(basePriceMult * 1.3, 4);
+
+      grantRelicToBuild(b, 'cursed_paper_hull', false, run);
+      expect(b.maxHull).toBe(1);
+      expect(b.maxShield).toBeGreaterThanOrEqual(3);
+
+      grantRelicToBuild(b, 'cursed_fragile_base', false, run);
+      expect(run.flagMaxHp).toBe(1);
+    }
+
+    // Cryo Shatter: killing a chilled foe damages nearby foes
+    {
+      const { engine, run, b, pTank, spawnEnemy } = boot(802);
+      grantRelicToBuild(b, 'frost_shatter', false, run);
+      const a = spawnEnemy(200, 200, 1);
+      const neighbor = spawnEnemy(232, 200, 5);
+      ensureFoe(run, a.id).chillMs = 3000;
+      engine.damageTank(a, 2, 1, pTank.id);
+      expect(neighbor.armor).toBe(3);
+    }
+
+    // Elite affixes: cryo_aura slows nearby player, vanguard_link reduces damage while ordinary ally is nearby, overclock fires 3 AP shells
+    {
+      const { engine, run, b, pTank, spawnEnemy } = boot(803);
+      run.act = 3;
+      const baseSpeed = computeEffectiveBuildStats(run, b, engine, pTank).maxSpeedMult;
+      const cryo = spawnEnemy(pTank.x + 32, pTank.y, 10);
+      promoteTankToElite(engine, run, cryo, ['cryo_aura']);
+      expect(computeEffectiveBuildStats(run, b, engine, pTank).maxSpeedMult).toBeLessThan(baseSpeed);
+      cryo.dead = true;
+
+      const linked = spawnEnemy(200, 200, 10);
+      promoteTankToElite(engine, run, linked, ['vanguard_link']);
+      const escort = spawnEnemy(232, 200, 5);
+      const hpBefore = linked.armor;
+      engine.damageTank(linked, 3, 1, pTank.id);
+      expect(linked.armor).toBe(hpBefore - 2); // -1 damage reduction
+      escort.dead = true;
+      engine.damageTank(linked, 3, 1, pTank.id);
+      expect(linked.armor).toBe(hpBefore - 5); // full 3 damage once escort dies
+      linked.dead = true;
+
+      const ov = spawnEnemy(200, 120, 10);
+      promoteTankToElite(engine, run, ov, ['overclock']);
+      const em = run.elites.find((e) => e.tankId === ov.id)!;
+      em.auraCdMs = 0;
+      step(engine, 2);
+      expect(em.overclockWarnMs).toBeGreaterThan(0);
+      step(engine, 50);
+      expect(engine.bullets.filter((bl) => !bl.dead && bl.ownerId === ov.id && bl.weapon === WeaponType.Armor).length).toBeGreaterThanOrEqual(3);
     }
   });
 });
