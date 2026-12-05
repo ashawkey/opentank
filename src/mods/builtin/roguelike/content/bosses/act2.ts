@@ -3,6 +3,7 @@ import { createEnemyTank } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isBrick, isIron, isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { queueLaser } from '../../systems/laserSystem';
 import { box, chunkyRing, line, ring } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
@@ -477,6 +478,7 @@ export const TESLA_WEAVER: BossBehavior = {
 const BASTION_BUILD_WARN_MS = 1000;
 const BASTION_BRICK_TTL_MS = 12000;
 const BASTION_IRON_TTL_MS = 8000;
+const BASTION_LASER_WARN_MS = 1100;
 
 /** 4 tiles of the wall bar centered at internal tile (cx, cy) perpendicular to `dir` */
 function bastionWallTiles(cx: number, cy: number, dir: Direction): [number, number][] {
@@ -563,15 +565,31 @@ export const BASTION_ARCHITECT: BossBehavior = {
       bossFloat(engine, tank, 'PHASE 2: IRON CITADEL!', '二阶段：钢铁堡垒!');
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);
-    steerBoss(engine, bm, tank, target, v.buildMs > 0, 50);
-    bossCannon(engine, tank, 12);
+    const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
+    steerBoss(engine, bm, tank, target, v.buildMs > 0 || telegraphing, 50);
+    if (!telegraphing) bossCannon(engine, tank, 12);
 
     bm.skillCdMs -= 40;
-    if (bm.skillCdMs <= 0 && target && v.buildMs <= 0) {
+    if (bm.skillCdMs <= 0 && target && v.buildMs <= 0 && !telegraphing) {
       const cd = bossCdFactor(run, bm);
       const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
       const wallKeys = Object.keys(v).filter((k) => k.startsWith('w'));
-      if (bm.skillIndex % 2 === 0 || wallKeys.length === 0) {
+      const step = bm.skillIndex % 3;
+      if (step === 2) {
+        // Resonance laser: pierces straight through its own temporary iron/brick walls
+        tank.dir = fireDir;
+        queueLaser(run, {
+          ownerId: tank.id,
+          team: 0,
+          x: tank.x + 16,
+          y: tank.y + 16,
+          dir: fireDir,
+          timerMs: BASTION_LASER_WARN_MS,
+          damage: 2,
+          pierceWalls: true,
+          color: '#facc15',
+        });
+      } else if (step === 0 || wallKeys.length === 0) {
         // Telegraph a 4-tile wall bar 3 tiles ahead toward the target
         const cx = Math.round((tank.x + 16) / TILE_SIZE) + DIR_DX[fireDir] * 3;
         const cy = Math.round((tank.y + 16) / TILE_SIZE) + DIR_DY[fireDir] * 3;

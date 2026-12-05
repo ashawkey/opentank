@@ -501,7 +501,7 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'take_dynamo',
         label: { en: 'Take Aegis Dynamo', zh: '拿走「神盾发电机」' },
-        hint: { en: 'Gain Aegis Dynamo (recharge 1 Shield after 8s without damage).', zh: '获得「神盾发电机」（连续 8 秒未受伤时恢复 1 层护盾）。' },
+        hint: { en: 'Gain Aegis Dynamo (stand still 8s without damage to recharge 1 Shield).', zh: '获得「神盾发电机」（保持静止且未受伤 8 秒时恢复 1 层护盾）。' },
         resolve: (c) => c.relicOutcome('shield_regenerator'),
       },
     ],

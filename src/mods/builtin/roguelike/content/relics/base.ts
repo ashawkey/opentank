@@ -268,12 +268,12 @@ export const BASE_RELICS: readonly RelicDef[] = [
     id: 'shield_regenerator',
     rarity: 'rare',
     name: { en: 'Aegis Dynamo', zh: '神盾发电机' },
-    description: { en: 'After 8s without damage, recharge 1 Shield.', zh: '连续 8 秒未受伤时，恢复 1 层护盾。' },
+    description: { en: 'Stand still for 8s without taking damage to recharge 1 Shield.', zh: '保持静止且未受伤 8 秒时，恢复 1 层护盾。' },
     visualKey: 'relic_dynamo',
     tags: ['shields'],
 
     maxStacks: 2,
-    stackDesc: { en: 'Each stack shortens the delay by 2s.', zh: '每层等待时间缩短 2 秒。' },  },
+    stackDesc: { en: 'Each stack shortens the wait by 2s.', zh: '每层等待时间缩短 2 秒。' },  },
   {
     id: 'shield_discharge',
     rarity: 'rare',

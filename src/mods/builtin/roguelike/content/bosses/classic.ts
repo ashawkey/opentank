@@ -1,5 +1,6 @@
 import { AuxItem, Direction, TILE_SIZE, WeaponType } from '../../../../../data/constants';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { queueLaser } from '../../systems/laserSystem';
 import {
   bossCannon,
   bossCdFactor,
@@ -69,14 +70,33 @@ export const INFERNO_JUGGERNAUT: BossBehavior = {
       }
     }
 
-    steerBoss(engine, bm, tank, target);
-    bossCannon(engine, tank);
+    const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
+    steerBoss(engine, bm, tank, target, telegraphing);
+    if (!telegraphing) bossCannon(engine, tank);
 
     bm.skillCdMs -= 40;
-    if (bm.skillCdMs <= 0 && target) {
-      // Signature napalm shell
-      bossShell(engine, tank, WeaponType.Fire, dirToward(tank.x, tank.y, target.x, target.y), { powerLvl: 2 });
-      engine.playSfx('S_Fire');
+    if (bm.skillCdMs <= 0 && target && !telegraphing) {
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      if (bm.phase >= 2 && bm.skillIndex % 2 === 1) {
+        // Phase 2 thermal laser: pierces cover and ignites hit targets
+        tank.dir = fireDir;
+        queueLaser(run, {
+          ownerId: tank.id,
+          team: 0,
+          x: tank.x + 16,
+          y: tank.y + 16,
+          dir: fireDir,
+          timerMs: 1100,
+          damage: 1,
+          pierceWalls: true,
+          color: '#fb923c',
+          igniteHits: true,
+        });
+      } else {
+        // Signature napalm shell
+        bossShell(engine, tank, WeaponType.Fire, fireDir, { powerLvl: 2 });
+        engine.playSfx('S_Fire');
+      }
       bm.skillIndex++;
       bm.skillCdMs = Math.round(2800 * bossCdFactor(run, bm));
     }
@@ -127,14 +147,17 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
       const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
       tank.dir = fireDir;
       if (bm.role === 'alpha') {
-        // Lock laser telegraph for a fixed 1.15s (never shortened: a hull needs ~0.9s to clear the line) then fire hyper AP bolt
-        run.lasers.push({
+        // Lock wall-piercing laser telegraph for a fixed 1.15s (never shortened: a hull needs ~0.9s to clear the line)
+        queueLaser(run, {
           ownerId: tank.id,
+          team: 0,
           x: tank.x + 16,
           y: tank.y + 16,
           dir: fireDir,
           timerMs: TWIN_LASER_WARN_MS,
-          maxTimerMs: TWIN_LASER_WARN_MS,
+          damage: 2,
+          pierceWalls: true,
+          color: '#38bdf8',
         });
         bm.skillCdMs = Math.round(4200 * cd);
       } else {

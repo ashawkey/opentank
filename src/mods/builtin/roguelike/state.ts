@@ -17,7 +17,7 @@ import {
 
 export const STARTING_GOLD = 50;
 /** Shield layers are capped (one blue ring per layer around the tank) */
-export const MAX_SHIELD_LAYERS = 4;
+export const MAX_SHIELD_LAYERS = 3;
 
 export function createPlayerMenuState(): PlayerMenuState {
   return { done: false, vote: null, chassis: null, draft: null, draftRerolls: 0, shop: null, shopRerollCost: 40, eventId: null, outcome: null };

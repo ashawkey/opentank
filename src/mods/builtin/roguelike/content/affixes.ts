@@ -118,6 +118,14 @@ export const ELITE_AFFIXES: Readonly<Record<EliteAffixId, AffixSpec>> = {
     desc: { en: 'Every 7s charges 0.9s then fires a 3-shot AP fan.', zh: '每 7 秒原地蓄力 0.9 秒后发射 3 发高速穿甲扇形弹。' },
     minAct: 3,
   },
+  laser: {
+    id: 'laser',
+    name: { en: 'Prism', zh: '棱镜' },
+    shortTag: { en: 'BEAM', zh: '激光' },
+    color: '#f43f5e',
+    desc: { en: 'Every 6.5s charges 1s then fires a wall-piercing laser.', zh: '每 6.5 秒原地蓄力 1 秒后发射一道穿墙激光。' },
+    minAct: 2,
+  },
 };
 
 /** Append-only roll order */
@@ -135,6 +143,7 @@ export const ELITE_AFFIX_LIST: readonly EliteAffixId[] = [
   'cryo_aura',
   'vanguard_link',
   'overclock',
+  'laser',
 ];
 
 export interface ProtocolLevelInfo {

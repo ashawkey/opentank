@@ -336,7 +336,7 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     b.mainLevel = 3;
     const fan = fire();
     expect(fan.length).toBe(5);
-    expect(fan.map((x) => x.perpSpread).sort((a, c) => a - c)).toEqual([-12, -6, 0, 6, 12]);
+    expect(fan.map((x) => x.perpSpread).sort((a, c) => a - c)).toEqual([-8, -4, 0, 4, 8]);
     const scatterLife = fan[0].lifetimeMs;
 
     // Range is its own stat: Railgun flies faster AND farther, Gatling shorter

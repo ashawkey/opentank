@@ -15,7 +15,9 @@ import { pushStrike } from './strikes';
  */
 
 export const ARC_RANGE_PX = 7 * TILE_SIZE;
-const ARC_CHAIN_PX = 5 * TILE_SIZE;
+export const ARC_CHAIN_PX = 5 * TILE_SIZE;
+/** Hard cap on total targets struck by a single Arc Gun bolt */
+export const MAX_ARC_TARGETS = 3;
 /** Mortar: auto-locks the nearest enemy within this radius (any direction); the guided shell tracks it */
 export const MORTAR_RANGE_TILES = 9;
 const MORTAR_FLIGHT_MS = 500;
@@ -99,33 +101,54 @@ function findArcTarget(pool: readonly TankEntity[], hit: ReadonlySet<number>, cx
 }
 
 /**
- * Arc chain: from (x, y) hit the nearest target within range, then hop to new targets.
- * The first hop prefers the forward half-plane but falls back to any direction, so a shot is never wasted;
- * the first target takes `firstDmg`, every chained target takes `chainDmg`.
+ * Arc chain: picks ONE random enemy within `range` of (startX, startY), then hops to the nearest
+ * unhit targets within `chainRange`, capped at `MAX_ARC_TARGETS` (3) total hits.
+ * The first target takes `firstDmg`, every chained target takes `chainDmg`.
  */
-function arcChain(engine: GameEngine, run: RunState, ownerTank: TankEntity, startX: number, startY: number, dir: Direction | null, range: number, hops: number, firstDmg: number, chainDmg: number, stunMs: number, extraShieldStrip = false): number {
+function arcChain(
+  engine: GameEngine,
+  run: RunState,
+  ownerTank: TankEntity,
+  startX: number,
+  startY: number,
+  dir: Direction | null,
+  range: number,
+  chainRange: number,
+  hops: number,
+  firstDmg: number,
+  chainDmg: number,
+  stunMs: number,
+  extraShieldStrip = false
+): number {
   const team = ownerTank.team;
   const pool = enemiesOf(engine, team);
   const hit = new Set<number>();
   const pts = [startX, startY];
+  const maxTargets = Math.min(MAX_ARC_TARGETS, Math.max(1, hops));
   let cx = startX;
   let cy = startY;
-  for (let i = 0; i < hops; i++) {
-    const best = i === 0 ? (findArcTarget(pool, hit, cx, cy, range, dir) ?? findArcTarget(pool, hit, cx, cy, range, null)) : findArcTarget(pool, hit, cx, cy, ARC_CHAIN_PX, null);
-    if (!best) break;
-    hit.add(best.id);
-    cx = best.x + 16;
-    cy = best.y + 16;
+  for (let i = 0; i < maxTargets; i++) {
+    let chosen: TankEntity | null = null;
+    if (i === 0) {
+      const inRange = pool.filter((e) => Math.hypot(e.x + 16 - cx, e.y + 16 - cy) <= range);
+      if (inRange.length > 0) chosen = inRange[engine.rng.random(inRange.length)];
+    } else {
+      chosen = findArcTarget(pool, hit, cx, cy, chainRange, null);
+    }
+    if (!chosen) break;
+    hit.add(chosen.id);
+    cx = chosen.x + 16;
+    cy = chosen.y + 16;
     pts.push(cx, cy);
     if (extraShieldStrip && team > 0) {
-      const sh = run.elites.find((e) => e.tankId === best.id)?.shield ?? run.bosses.find((b) => b.tankId === best.id)?.shield;
+      const sh = run.elites.find((e) => e.tankId === chosen.id)?.shield ?? run.bosses.find((b) => b.tankId === chosen.id)?.shield;
       if (sh && sh.layers > 0) {
         sh.layers = Math.max(0, sh.layers - 1);
         sh.regenMs = 0;
       }
     }
-    if (!(best.isPlayer && best.invulnMs > 0)) engine.damageTank(best, i === 0 ? firstDmg : chainDmg, team, ownerTank.id, true);
-    if (stunMs > 0 && !best.dead) stunFoe(run, best, stunMs);
+    if (!(chosen.isPlayer && chosen.invulnMs > 0)) engine.damageTank(chosen, i === 0 ? firstDmg : chainDmg, team, ownerTank.id, true);
+    if (stunMs > 0 && !chosen.dead) stunFoe(run, chosen, stunMs);
   }
   if (pts.length > 2) pushArcFx(run, pts, team);
   else pushArcFx(run, [startX, startY, startX + (dir !== null ? DIR_DX[dir] : 0) * 40, startY + (dir !== null ? DIR_DY[dir] : 0) * 40], team);
@@ -230,11 +253,12 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
   }
   if (b.subWeapon === SUB_ARC) {
     discardCarrier(engine, carrier);
-    // Superconductor: one extra chain target and +1 damage on every hit
+    // Superconductor: +1 damage on every hit and +2 tiles chain hop radius (still capped at MAX_ARC_TARGETS = 3)
     const superconductor = hasRelic(b, 'arc_superconductor') ? 1 : 0;
     const capacitor = hasRelic(b, 'arc_capacitor');
     const staticField = hasRelic(b, 'arc_static_field');
     const range = ARC_RANGE_PX + (capacitor ? 3 * TILE_SIZE : 0);
+    const chainRange = ARC_CHAIN_PX + (superconductor ? 2 * TILE_SIZE : 0);
     const stunMs = Math.max(level >= 3 ? 500 : 0, staticField ? 800 : 0);
     if (staticField) {
       const px = tank.x + 16;
@@ -246,12 +270,14 @@ export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: 
         }
       }
     }
-    const hops = level + 1 + superconductor;
+    const hops = Math.min(MAX_ARC_TARGETS, level + 1);
+    const firstDmg = (level >= 3 ? 3 : 2) + bonus + superconductor;
+    const chainDmg = 1 + bonus + superconductor;
     const sx = tank.x + 16 + DIR_DX[tank.dir] * 14;
     const sy = tank.y + 16 + DIR_DY[tank.dir] * 14;
-    arcChain(engine, run, tank, sx, sy, tank.dir, range, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, stunMs, capacitor);
+    arcChain(engine, run, tank, sx, sy, tank.dir, range, chainRange, hops, firstDmg, chainDmg, stunMs, capacitor);
     if (hasRelic(b, 'sig_twin_coil')) {
-      arcChain(engine, run, tank, sx + DIR_DY[tank.dir] * 10, sy + DIR_DX[tank.dir] * 10, tank.dir, range, hops, 2 + bonus + superconductor, 1 + bonus + superconductor, stunMs, capacitor);
+      arcChain(engine, run, tank, sx + DIR_DY[tank.dir] * 10, sy + DIR_DX[tank.dir] * 10, tank.dir, range, chainRange, hops, firstDmg, chainDmg, stunMs, capacitor);
     }
     return true;
   }

@@ -15,9 +15,11 @@ import { generateSectorMap } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
 import { getEligibleRelics, getShopPriceMult } from '../builtin/roguelike/systems/lootSystem';
 import { RL_GLYPH } from '../builtin/roguelike/render/iconAtlas';
-import { createFreshRunState, getRunState, grantRelicToBuild, maxAmmoFor, switchSubWeapon } from '../builtin/roguelike/state';
-import { promoteTankToElite } from '../builtin/roguelike/systems/combatSystem';
+import { createFreshRunState, getRunState, grantRelicToBuild, MAX_SHIELD_LAYERS, maxAmmoFor, switchSubWeapon } from '../builtin/roguelike/state';
+import { promoteTankToElite, SHIELD_REGEN_DELAY_MS, SHIELD_REGEN_STACK_MS } from '../builtin/roguelike/systems/combatSystem';
 import { actAiPeriodMult, applyBattleStartLaws, eliteAffixCount, FIELD_LOGISTICS_REGEN_MS, onEnemySpawn, PHASE_CD_MS } from '../builtin/roguelike/systems/foeSystem';
+import { fireLaserBeam, queueLaser } from '../builtin/roguelike/systems/laserSystem';
+import { MIRROR_ACE } from '../builtin/roguelike/content/bosses/act3';
 import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 import { ensureFoe, getFoe } from '../builtin/roguelike/systems/specialWeapons';
 import type { RunState } from '../builtin/roguelike/types';
@@ -145,7 +147,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(a2.vets).toBeGreaterThan(40);
     expect(a3.vets).toBeGreaterThan(a2.vets);
     expect(a2.variants).toBeGreaterThan(20);
-    // Snipers / medics / arc tanks are Act 3 only
+    // Medics and arc tanks are Act 3 only; snipers now unlock in Act 2
     run.act = 2;
     run.foes = {};
     for (let i = 0; i < 200; i++) {
@@ -153,8 +155,9 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       t.id = 60000 + i;
       onEnemySpawn(engine, run, t);
     }
+    expect(Object.values(run.foes).some((f) => f.traits.includes('sniper'))).toBe(true);
     for (const f of Object.values(run.foes)) {
-      expect(f.traits.includes('sniper') || f.traits.includes('medic')).toBe(false);
+      expect(f.traits.includes('medic')).toBe(false);
       expect(f.variant).not.toBe('arc');
     }
   });
@@ -190,19 +193,25 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(run.dangers?.some((d) => d.kind === 'arc' && d.timerMs > 300)).toBe(true);
     arc.dead = true;
 
-    // Sniper veteran: laser telegraph, then an unblockable bolt
+    // Sniper veteran: laser telegraph, then an instant wall-piercing hitscan laser beam
     run.dangers = [];
     const sniper = spawnEnemy(pTank.x, pTank.y - 12 * 16, 20);
     ensureFoe(run, sniper.id).traits = ['sniper'];
     ensureFoe(run, sniper.id).abilityCdMs = 0;
     sniper.fireCooldownMs = 1e6;
+    const hpBeforeBeam = pTank.armor;
+    pTank.invulnMs = 0;
     step(engine, 2);
     const laser = run.lasers.find((l) => l.ownerId === sniper.id);
     expect(laser).toBeDefined();
-    expect(laser!.maxTimerMs).toBeGreaterThanOrEqual(500);
-    for (let i = 0; i < 40 && run.lasers.length > 0; i++) step(engine, 1);
-    const bolt = engine.bullets.find((x) => x.ownerId === sniper.id);
-    expect(bolt?.noIntercept).toBe(true);
+    expect(laser!.maxTimerMs).toBeGreaterThanOrEqual(800);
+    expect(laser!.pierceWalls).toBe(true);
+    for (let i = 0; i < 60 && run.lasers.length > 0; i++) {
+      pTank.invulnMs = 0;
+      step(engine, 1);
+    }
+    expect(run.beamFx && run.beamFx.length > 0).toBe(true);
+    expect(pTank.armor).toBeLessThan(hpBeforeBeam);
   });
 
   it('heavy shells survive one interception; reactive armor eats the first hit; armored elites need 2 light hits', () => {
@@ -292,7 +301,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     neighbour.dead = true;
     b.subLevel = 1;
 
-    // Arc: instant chain to nearby enemies in front (first target 2 damage, chained targets 1)
+    // Arc: picks a random enemy in range (2 dmg) and chains to nearby enemies (1 dmg each), without leaking bullet slots
     switchSubWeapon(b, SUB_ARC);
     b.subLevel = 2;
     const e1 = spawnEnemy(pTank.x, pTank.y - 3 * 16, 10);
@@ -300,8 +309,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     pTank.fireCooldownMs = 0;
     pTank.specialAmmo = 10;
     engine.tryFireWeapon(pTank, WeaponType.Explose);
-    expect(e1.armor).toBe(8);
-    expect(e2.armor).toBe(9);
+    expect([e1.armor, e2.armor].sort((a, c) => a - c)).toEqual([8, 9]);
     expect(pTank.activeSlots).toBe(0);
     expect(engine.explosions.length).toBe(0);
     e1.dead = true;
@@ -390,7 +398,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(sprite(plain)).toBe('B_Repid');
   });
 
-  it('Arc Gun reaches 7 tiles, never wastes a shot, and Superconductor adds a chain target + damage', () => {
+  it('Arc Gun picks 1 random enemy in range, caps chains at 3 targets, and Superconductor boosts damage & hop range', () => {
     const { engine, run, b, pTank, spawnEnemy } = boot(311);
     switchSubWeapon(b, SUB_ARC);
     pTank.dir = Direction.Up;
@@ -400,41 +408,45 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       expect(engine.tryFireWeapon(pTank, WeaponType.Explose)).toBe(true);
     };
 
-    // Range is 7 tiles now: this target was out of reach of the old 5-tile arc, and it takes 2 damage
+    // Range is 7 tiles: a single target within 7 tiles takes 2 damage
     const far = spawnEnemy(pTank.x, pTank.y - 6 * 16, 20);
     fireArc();
     expect(far.armor).toBe(18);
     far.dead = true;
 
-    // Nothing in front: the arc locks the nearest enemy behind instead of wasting the shot
+    // Works in any direction when a target is within 7 tiles
     const behind = spawnEnemy(pTank.x, pTank.y + 4 * 16, 20);
     fireArc();
     expect(behind.armor).toBe(18);
     behind.dead = true;
 
-    // Chain: the first target takes 2, every chained target 1
+    // Chain: 1 random initial target takes 2, chained target takes 1
     const front = spawnEnemy(pTank.x, pTank.y - 3 * 16, 20);
     const next = spawnEnemy(pTank.x + 4 * 16, pTank.y - 3 * 16, 20);
     fireArc();
-    expect(front.armor).toBe(18);
-    expect(next.armor).toBe(19);
+    expect([front.armor, next.armor].sort((x, y) => x - y)).toEqual([18, 19]);
     front.dead = true;
     next.dead = true;
 
-    // Superconductor: +1 chained target and +1 damage on every hit; only offered with the Arc Gun mounted
+    // Strictly capped at 3 targets even at Lv3 + Superconductor (5 enemies clustered in range -> only 3 hit)
     expect(getEligibleRelics(b, ['rare']).some((r) => r.id === 'arc_superconductor')).toBe(true);
     switchSubWeapon(b, SUB_MORTAR);
     expect(getEligibleRelics(b, ['rare']).some((r) => r.id === 'arc_superconductor')).toBe(false);
     switchSubWeapon(b, SUB_ARC);
-    b.subLevel = 1;
+    b.subLevel = 3;
     grantRelicToBuild(b, 'arc_superconductor', false, run);
-    const a = spawnEnemy(pTank.x, pTank.y - 3 * 16, 20);
-    const c = spawnEnemy(pTank.x + 4 * 16, pTank.y - 3 * 16, 20);
-    const d = spawnEnemy(pTank.x + 8 * 16, pTank.y - 3 * 16, 20);
-    fireArc(); // Lv1 base = 2 targets, Superconductor = 3
-    expect(a.armor).toBe(17);
-    expect(c.armor).toBe(18);
-    expect(d.armor).toBe(18);
+    const cluster = [
+      spawnEnemy(pTank.x, pTank.y - 3 * 16, 20),
+      spawnEnemy(pTank.x + 2 * 16, pTank.y - 3 * 16, 20),
+      spawnEnemy(pTank.x + 4 * 16, pTank.y - 3 * 16, 20),
+      spawnEnemy(pTank.x - 2 * 16, pTank.y - 3 * 16, 20),
+      spawnEnemy(pTank.x - 4 * 16, pTank.y - 3 * 16, 20),
+    ];
+    fireArc();
+    const damaged = cluster.filter((e) => e.armor < 20);
+    expect(damaged.length).toBe(3); // hard cap at 3 targets!
+    // Lv3 first target = 3 + 1 (Superconductor) = 4 dmg; 2 chained = 1 + 1 = 2 dmg each
+    expect(damaged.map((e) => 20 - e.armor).sort((x, y) => y - x)).toEqual([4, 2, 2]);
   });
 
   it('Lv2 upgrades are no longer dead levels: Rapid refunds ammo, Fire hits for 2', () => {
@@ -858,5 +870,132 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       step(engine, 50);
       expect(engine.bullets.filter((bl) => !bl.dead && bl.ownerId === ov.id && bl.weapon === WeaponType.Armor).length).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('caps player shields at 3 layers and Aegis Dynamo only recharges while standing still (8s / 6s)', () => {
+    const { engine, run, b, pTank } = boot(901);
+    expect(MAX_SHIELD_LAYERS).toBe(3);
+    // Stack 3x Shield Capacitor + Fortress Projector (+5 flat): still capped at 3
+    grantRelicToBuild(b, 'capacitor_cell', false, run);
+    grantRelicToBuild(b, 'capacitor_cell', false, run);
+    grantRelicToBuild(b, 'capacitor_cell', false, run);
+    grantRelicToBuild(b, 'boss_fortress_shield', false, run);
+    expect(b.maxShield).toBe(3);
+
+    // Aegis Dynamo: moving resets recharge timer; standing still for 8s recharges 1 shield
+    grantRelicToBuild(b, 'shield_regenerator', false, run);
+    b.shield = 1;
+    b.shieldRegenTimerMs = 0;
+    // Clear open ground around the player so driving right never hits an obstacle during the test
+    for (let x = 2; x <= MAP_COLS - 3; x++) {
+      for (let y = 2; y <= MAP_ROWS - 3; y++) {
+        engine.map.set1(x, y, -1, false);
+        engine.map.set0(x, y, -1);
+      }
+    }
+    pTank.x = 6 * 16;
+    pTank.y = 14 * 16;
+    const moveRight = { ...emptyInput(), right: true };
+    for (let i = 0; i < 60; i++) engine.stepFixedTick(FIXED_TICK_MS, moveRight, emptyInput());
+    expect(pTank.speed).toBeGreaterThan(0);
+    expect(b.shield).toBe(1);
+    expect(b.shieldRegenTimerMs).toBe(0);
+
+    // Stand still for 8s (400 ticks at 20ms) -> +1 shield
+    pTank.speed = 0;
+    const ticksFor1Stack = SHIELD_REGEN_DELAY_MS / FIXED_TICK_MS;
+    step(engine, ticksFor1Stack + 2);
+    expect(b.shield).toBe(2);
+
+    // 2nd stack shortens wait to 6s (300 ticks)
+    grantRelicToBuild(b, 'shield_regenerator', false, run);
+    b.shield = 1;
+    b.shieldRegenTimerMs = 0;
+    const ticksFor2Stacks = (SHIELD_REGEN_DELAY_MS - SHIELD_REGEN_STACK_MS) / FIXED_TICK_MS;
+    step(engine, ticksFor2Stacks - 5);
+    expect(b.shield).toBe(1);
+    step(engine, 10);
+    expect(b.shield).toBe(2);
+  });
+
+  it('unified laser system pierces iron walls without breaking them, supports non-piercing & player-team beams, and powers Prism elites & Mirror Ace', () => {
+    const { engine, run, pTank, spawnEnemy } = boot(902);
+    run.act = 3;
+    // Place an iron wall directly between shooter and player
+    const shooter = spawnEnemy(pTank.x, pTank.y - 8 * 16, 30);
+    const wallTx = Math.floor((pTank.x + 16) / 16);
+    const wallTy = Math.floor((pTank.y - 4 * 16 + 16) / 16);
+    engine.map.set1(wallTx, wallTy, 56, false);
+
+    // 1. Wall-piercing enemy laser hits player through iron wall without destroying the iron wall
+    const hpBefore = pTank.armor;
+    pTank.invulnMs = 0;
+    const hits = fireLaserBeam(engine, run, {
+      ownerId: shooter.id,
+      team: 0,
+      x: shooter.x + 16,
+      y: shooter.y + 16,
+      dir: Direction.Down,
+      damage: 2,
+      pierceWalls: true,
+    });
+    expect(hits).toBe(1);
+    expect(pTank.armor).toBe(hpBefore - 2);
+    expect(engine.map.get1(wallTx, wallTy)).toBe(56); // iron wall intact!
+
+    // 2. Non-piercing laser stops at the iron wall and misses the player behind it
+    pTank.armor = hpBefore;
+    pTank.invulnMs = 0;
+    const blockedHits = fireLaserBeam(engine, run, {
+      ownerId: shooter.id,
+      team: 0,
+      x: shooter.x + 16,
+      y: shooter.y + 16,
+      dir: Direction.Down,
+      damage: 2,
+      pierceWalls: false,
+    });
+    expect(blockedHits).toBe(0);
+    expect(pTank.armor).toBe(hpBefore);
+
+    // 3. Extensibility: player-team laser (team = 1) hits enemies along the beam
+    const enemyHpBefore = shooter.armor;
+    const playerHits = fireLaserBeam(engine, run, {
+      ownerId: pTank.id,
+      team: 1,
+      x: pTank.x + 16,
+      y: pTank.y + 16,
+      dir: Direction.Up,
+      damage: 3,
+      pierceWalls: true,
+    });
+    expect(playerHits).toBe(1);
+    expect(shooter.armor).toBe(enemyHpBefore - 3);
+    shooter.dead = true;
+
+    // 4. Prism ('laser') elite affix queues a wall-piercing laser telegraph
+    const prism = spawnEnemy(pTank.x, pTank.y - 6 * 16, 20);
+    promoteTankToElite(engine, run, prism, ['laser']);
+    const em = run.elites.find((e) => e.tankId === prism.id)!;
+    em.laserCdMs = 0;
+    step(engine, 2);
+    expect(run.lasers.some((l) => l.ownerId === prism.id && l.pierceWalls)).toBe(true);
+    prism.dead = true;
+    run.lasers = [];
+
+    // 5. Mirror Ace fires a wall-piercing prism laser when a wall blocks line of sight
+    MIRROR_ACE.spawn({ engine, run }, 1);
+    const bm = run.bosses.find((x) => x.bossId === 'mirror_ace')!;
+    const bossTank = engine.tanks.find((t) => t.id === bm.tankId)!;
+    bossTank.spawnAnimMs = 0;
+    bossTank.x = pTank.x;
+    bossTank.y = pTank.y - 8 * 16;
+    bm.skillCdMs = 0;
+    bm.skillIndex = 0; // even index normally copies sub-weapon, but iron wall between them forces Prism Laser!
+    MIRROR_ACE.control({ engine, run }, bm, bossTank);
+    expect(run.lasers.some((l) => l.ownerId === bossTank.id && l.pierceWalls)).toBe(true);
+    // Queueing a laser via queueLaser helper also works cleanly
+    queueLaser(run, { ownerId: bossTank.id, team: 0, x: bossTank.x + 16, y: bossTank.y + 16, dir: Direction.Down, timerMs: 100 });
+    expect(run.lasers.length).toBeGreaterThanOrEqual(2);
   });
 });

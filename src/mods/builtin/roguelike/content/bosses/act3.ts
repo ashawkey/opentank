@@ -4,6 +4,7 @@ import type { GameEngine } from '../../../../../engine/gameEngine';
 import { getMainGunProfile, subCarrierWeapon } from '../weapons';
 import { getPlayerBuild } from '../../state';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { hasWallBetween, queueLaser } from '../../systems/laserSystem';
 import { chunkyRing, label } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
@@ -33,6 +34,8 @@ const MIRROR_DECOY_HP = 4;
 /** Main-cannon volley cadence (ms) in phase 1-2 and phase 3 */
 const MIRROR_VOLLEY_MS = 1300;
 const MIRROR_VOLLEY_FAST_MS = 650;
+const MIRROR_LASER_WARN_MS = 1050;
+const MIRROR_DECOY_LASER_WARN_MS = 1100;
 
 /** Volley copying a player's main gun: one Normal shell per ShellSpec (offset + spread), range scaled */
 export function mirrorMainVolley(engine: GameEngine, tank: TankEntity, gun: Parameters<typeof getMainGunProfile>[0], level: number): number {
@@ -92,8 +95,8 @@ export const MIRROR_ACE: BossBehavior = {
     name: { en: 'MIRROR ACE', zh: '镜像王牌' },
     subtitle: { en: 'Act III Adaptive Duelist', zh: '终局战区 · 自适应决斗者' },
     tip: {
-      en: 'It copies your guns and splits into decoys: only the bracketed tank is real, and it fires faster below 1/3 HP.',
-      zh: '它会复制你的武器并分出诱饵：只有带锁定框的才是本体，生命低于 1/3 时射速加快。',
+      en: 'It copies your guns, splits into decoys, and fires wall-piercing prism lasers with its decoys — clear decoys and sidestep beams.',
+      zh: '它会复制你的武器、分出诱饵，并与分身同步发射穿墙棱镜激光——优先清理分身并横向躲避光束。',
     },
     baseHp: 150,
     accentColor: '#e879f9',
@@ -132,9 +135,10 @@ export const MIRROR_ACE: BossBehavior = {
     }
 
     const target = getNearestPlayer(engine, tank.x, tank.y);
+    const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
     const aligned = !!target && (Math.abs(target.x - tank.x) <= 12 || Math.abs(target.y - tank.y) <= 12);
-    // Duelist footwork: hold still briefly when lined up to take the shot
-    steerBoss(engine, bm, tank, target, aligned && v.volleyMs <= 120, 70);
+    // Duelist footwork: hold still while telegraphing a prism laser or lined up for a volley
+    steerBoss(engine, bm, tank, target, telegraphing || (aligned && v.volleyMs <= 120), 70);
     if (!target) return;
     const build = getPlayerBuild(run, target.playerNum === 2 ? 2 : 1);
     v.copyWeapon = build.subWeapon;
@@ -142,17 +146,63 @@ export const MIRROR_ACE: BossBehavior = {
 
     // Main cannon: copies the target's gun pattern (shell count / spread / range)
     v.volleyMs -= 40;
-    if (v.volleyMs <= 0 && aligned) {
+    if (v.volleyMs <= 0 && aligned && !telegraphing) {
       tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
       mirrorMainVolley(engine, tank, build.mainGun, build.mainLevel);
       v.volleyMs = Math.round((bm.phase >= 3 ? MIRROR_VOLLEY_FAST_MS : MIRROR_VOLLEY_MS) * (run.protocol >= 9 ? 0.8 : 1));
     }
 
-    // Special: copies the target's sub-weapon at its level
+    // Special: alternates copied sub-weapon with wall-piercing Prism Laser (prioritized when target hides behind walls)
     bm.skillCdMs -= 40;
-    if (bm.skillCdMs <= 0) {
-      tank.dir = dirToward(tank.x, tank.y, target.x, target.y);
-      mirrorSpecial(engine, tank, subCarrierWeapon(build.subWeapon), build.subLevel);
+    if (bm.skillCdMs <= 0 && !telegraphing) {
+      const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
+      tank.dir = fireDir;
+      const blocked = hasWallBetween(engine, tank.x + 16, tank.y + 16, target.x + 16, target.y + 16);
+      if (bm.skillIndex % 2 === 1 || blocked) {
+        const dirs = bm.phase >= 3 ? [fireDir, (fireDir + 1) & 3] : [fireDir];
+        for (const d of dirs) {
+          queueLaser(run, {
+            ownerId: tank.id,
+            team: 0,
+            x: tank.x + 16,
+            y: tank.y + 16,
+            dir: d,
+            timerMs: MIRROR_LASER_WARN_MS,
+            damage: 2,
+            pierceWalls: true,
+            color: '#e879f9',
+          });
+        }
+        // Living decoys fire synchronized weaker wall-piercing lasers
+        for (const decoy of engine.tanks) {
+          if (
+            decoy.isPlayer ||
+            decoy.dead ||
+            decoy.spawnAnimMs > 0 ||
+            decoy.id === tank.id ||
+            decoy.archetypeId !== MIRROR_ARCH ||
+            run.bosses.some((b) => b.tankId === decoy.id) ||
+            run.lasers.some((l) => l.ownerId === decoy.id)
+          ) {
+            continue;
+          }
+          const dDir = dirToward(decoy.x, decoy.y, target.x, target.y);
+          decoy.dir = dDir;
+          queueLaser(run, {
+            ownerId: decoy.id,
+            team: 0,
+            x: decoy.x + 16,
+            y: decoy.y + 16,
+            dir: dDir,
+            timerMs: MIRROR_DECOY_LASER_WARN_MS,
+            damage: 1,
+            pierceWalls: true,
+            color: '#f0abfc',
+          });
+        }
+      } else {
+        mirrorSpecial(engine, tank, subCarrierWeapon(build.subWeapon), build.subLevel);
+      }
       bm.skillIndex++;
       bm.skillCdMs = Math.round((bm.phase >= 3 ? 2000 : 3000) * bossCdFactor(run, bm));
     }
@@ -249,13 +299,16 @@ export const ORBITAL_ARBITER: BossBehavior = {
         const dirs = bm.phase >= 3 ? [0, 1, 2, 3] : [fireDir, (fireDir + 1) & 3];
         tank.dir = fireDir;
         for (const d of dirs) {
-          run.lasers.push({
+          queueLaser(run, {
             ownerId: tank.id,
+            team: 0,
             x: tank.x + 16,
             y: tank.y + 16,
             dir: d,
             timerMs: ARBITER_LASER_WARN_MS,
-            maxTimerMs: ARBITER_LASER_WARN_MS,
+            damage: 2,
+            pierceWalls: true,
+            color: '#a78bfa',
           });
         }
       } else if (cycle === 1) {

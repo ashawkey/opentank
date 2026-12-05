@@ -92,8 +92,8 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     name: { en: 'Scatter Cannon', zh: '霰弹主炮' },
     levels: [
       { en: '3-shell fan, 5-round magazine, range -55%.', zh: '扇形发射 3 发炮弹，5 发弹匣，射程 -55%。' },
-      { en: 'Wider 3-shell fan, faster reload, range -45%.', zh: '更宽的 3 发扇形，换弹加快，射程 -45%。' },
-      { en: '5-shell wide fan, 6-round magazine, range -45%.', zh: '宽角扇形 5 发炮弹，6 发弹匣，射程 -45%。' },
+      { en: 'Wider 3-shell fan, faster reload, range -45%.', zh: '略宽的 3 发扇形，换弹加快，射程 -45%。' },
+      { en: '5-shell tight fan, 6-round magazine, range -45%.', zh: '紧凑 5 发扇形炮弹，6 发弹匣，射程 -45%。' },
     ],
   },
   {
@@ -170,9 +170,9 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
     P({ mag: 7, intervalMs: 400, reloadMs: 2050, bulletLife: 1, rangePct: 15, shells: pair(7) }),
   ],
   scatter: [
-    P({ mag: 5, intervalMs: 500, reloadMs: 2000, rangePct: -55, shells: fan([0, -7, 7]) }),
-    P({ mag: 5, intervalMs: 460, reloadMs: 1700, rangePct: -45, shells: fan([0, -11, 11]) }),
-    P({ mag: 6, intervalMs: 460, reloadMs: 2100, rangePct: -45, shells: fan([0, -6, 6, -12, 12]) }),
+    P({ mag: 5, intervalMs: 500, reloadMs: 2000, rangePct: -55, shells: fan([0, -5, 5]) }),
+    P({ mag: 5, intervalMs: 460, reloadMs: 1700, rangePct: -45, shells: fan([0, -7, 7]) }),
+    P({ mag: 6, intervalMs: 460, reloadMs: 2100, rangePct: -45, shells: fan([0, -4, 4, -8, 8]) }),
   ],
   gatling: [
     P({ mag: 20, intervalMs: 160, reloadMs: 2800, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
@@ -352,11 +352,11 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
   ],
   [SUB_ARC]: [
     {
-      en: 'Instant arc to the nearest enemy within 7 tiles (any direction if none ahead); 2 damage, chains to 2 targets at 1 damage each.',
-      zh: '向 7 格内最近的敌军瞬发电弧（前方没有则锁任意方向）；首目标 2 点伤害，连锁 2 个目标各 1 点伤害。',
+      en: 'Instant arc to 1 random enemy within 7 tiles (2 damage), chaining to 1 nearby target (1 damage, max 2 targets).',
+      zh: '向 7 格内随机 1 名敌军瞬发电弧（2 点伤害），并向附近连锁 1 个目标（1 点伤害，最多 2 个目标）。',
     },
-    { en: 'Chains to 3 targets.', zh: '连锁 3 个目标。' },
-    { en: 'Chains to 4 targets and stuns each for 0.5s.', zh: '连锁 4 个目标，被击中的敌军眩晕 0.5 秒。' },
+    { en: 'Chains to 2 nearby targets (up to 3 targets total).', zh: '连锁增至 2 个附近目标（总计最多 3 个目标）。' },
+    { en: 'First target takes 3 damage; all hit targets are stunned for 0.5s (max 3 targets).', zh: '首目标伤害提升至 3 点，被击中的敌军眩晕 0.5 秒（总计最多 3 个目标）。' },
   ],
   [SUB_FROST]: [
     {

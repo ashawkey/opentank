@@ -4,6 +4,7 @@ import type { TankEntity } from '../../../../../engine/entities';
 import type { GameEngine } from '../../../../../engine/gameEngine';
 import { isWater } from '../../../../../engine/tileMap';
 import { getNearestPlayer, dirToward } from '../../systems/aiUtil';
+import { fireLaserBeam } from '../../systems/laserSystem';
 import { pushDanger } from '../../systems/specialWeapons';
 import { box, chevron, chunkyRing, dither, hazardStripes, line, rect, ringPoint } from '../../render/pixelDraw';
 import type { BossRuntimeMeta } from '../../types';
@@ -677,12 +678,25 @@ export const PHANTOM_STALKER: BossBehavior = {
       tank.dir = v.aimDir as Direction;
       v.burstCdMs -= 40;
       if (v.burstCdMs <= 0) {
-        if (bm.phase >= 2) {
+        if (v.burstLeft === 1) {
+          // Final shot of the locked-on burst fires a true wall-piercing sniper laser along the sightline
+          fireLaserBeam(engine, run, {
+            ownerId: tank.id,
+            team: 0,
+            x: tank.x + 16,
+            y: tank.y + 16,
+            dir: v.aimDir as Direction,
+            damage: bm.phase >= 2 ? 2 : 1,
+            pierceWalls: true,
+            color: '#4ade80',
+          });
+        } else if (bm.phase >= 2) {
           for (const sp of [-1, 1]) bossShell(engine, tank, WeaponType.Armor, v.aimDir as Direction, { life: 3, speed: 10500, perpSpread: sp });
+          engine.playSfx('S_Armor');
         } else {
           bossShell(engine, tank, WeaponType.Armor, v.aimDir as Direction, { life: 3, speed: 10500 });
+          engine.playSfx('S_Armor');
         }
-        engine.playSfx('S_Armor');
         v.burstLeft -= 1;
         v.burstCdMs = STALKER_BURST_GAP_MS;
         if (v.burstLeft === 0) {

@@ -8,6 +8,7 @@ import type { EliteAffixId, EliteRuntimeMeta, RunState, VeteranTraitId } from '.
 import { blockBehind, bossShell, canPlaceMineAt, freezeGround, placeMine, spawnFireBlock } from '../content/bosses/common';
 import { dirToward, getNearestPlayer } from './aiUtil';
 import { chillPlayer, ensureFoe, getFoe, isFoeStunned, pushDanger, stunFoe, updateDangers, updateFoeTimers, updateFoeVariant } from './specialWeapons';
+import { queueLaser } from './laserSystem';
 
 /**
  * Enemy escalation (balance v2): every Act brings new rules instead of only more HP.
@@ -33,6 +34,9 @@ const COMMANDER_DEATH_STUN_MS = 2000;
 /** Overclock elites: charge 0.9s every 7s then fire a 3-shot AP fan */
 export const OVERCLOCK_CD_MS = 7000;
 const OVERCLOCK_WARN_MS = 900;
+/** Prism (laser) elites: charge 1s every 6.5s then fire a wall-piercing laser */
+export const LASER_AFFIX_CD_MS = 6500;
+const LASER_AFFIX_WARN_MS = 1000;
 /** Vanguard Link elites: damage reduction range */
 export const VANGUARD_LINK_RANGE_PX = 5 * TILE_SIZE;
 /** Cryo Aura elites: slow range */
@@ -46,8 +50,8 @@ const PHASE_MAX_TILES = 6;
 export const REFLECT_DEFLECT_PCT = 50;
 /** Sniper veterans */
 const SNIPER_CD_MS = 5200;
-const SNIPER_WARN_MS = 650;
-const SNIPER_LIFE = 3;
+const SNIPER_WARN_MS = 900;
+const SNIPER_DAMAGE = 1;
 /** Medic veterans */
 const MEDIC_CD_MS = 3000;
 const MEDIC_RANGE_PX = 3 * TILE_SIZE;
@@ -186,7 +190,8 @@ export function decorateEnemyShell(run: RunState, tank: TankEntity, bullet: { we
 
 /** beforeEnemyAiControl: stun, Phase blink, Flank hunters. Returns 'cancel' | 'hunter' | null */
 export function enemyAiOverride(engine: GameEngine, run: RunState, tank: TankEntity): 'cancel' | 'hunter' | null {
-  if (isFoeStunned(run, tank.id) || (eliteOf(run, tank.id)?.overclockWarnMs ?? 0) > 0) {
+  const chargingLaser = run.lasers.some((l) => l.ownerId === tank.id);
+  if (isFoeStunned(run, tank.id) || (eliteOf(run, tank.id)?.overclockWarnMs ?? 0) > 0 || chargingLaser) {
     tank.moving = false;
     engine.commandTank(tank, 4);
     return 'cancel';
@@ -336,7 +341,17 @@ function updateSniper(engine: GameEngine, run: RunState, tank: TankEntity, f: { 
   }
   const dir = Math.abs(dx) <= 12 ? (dy >= 0 ? Direction.Down : Direction.Up) : dx >= 0 ? Direction.Right : Direction.Left;
   tank.dir = dir;
-  run.lasers.push({ ownerId: tank.id, x: tank.x + 16, y: tank.y + 16, dir, timerMs: SNIPER_WARN_MS, maxTimerMs: SNIPER_WARN_MS, life: SNIPER_LIFE });
+  queueLaser(run, {
+    ownerId: tank.id,
+    team: 0,
+    x: tank.x + 16,
+    y: tank.y + 16,
+    dir,
+    timerMs: SNIPER_WARN_MS,
+    damage: SNIPER_DAMAGE,
+    pierceWalls: true,
+    color: '#f87171',
+  });
   const baseCd = SNIPER_CD_MS + engine.rng.random(1500);
   f.abilityCdMs = hasActLaw(run, 'sniper_lockdown') ? Math.round(baseCd * 0.75) : baseCd;
 }
@@ -385,6 +400,31 @@ function updateEliteAbilities(engine: GameEngine, run: RunState, tank: TankEntit
       if (em.auraCdMs <= 0) {
         em.auraCdMs = OVERCLOCK_CD_MS;
         em.overclockWarnMs = OVERCLOCK_WARN_MS;
+      }
+    }
+  }
+  // Prism (laser): charge 1s every 6.5s then fire a wall-piercing laser toward the nearest player
+  if (em.affixes.includes('laser') && !run.lasers.some((l) => l.ownerId === tank.id)) {
+    em.laserCdMs = (em.laserCdMs ?? LASER_AFFIX_CD_MS / 2) - dt;
+    if (em.laserCdMs <= 0) {
+      const target = getNearestPlayer(engine, tank.x, tank.y);
+      if (target) {
+        const dir = dirToward(tank.x, tank.y, target.x, target.y);
+        tank.dir = dir;
+        queueLaser(run, {
+          ownerId: tank.id,
+          team: 0,
+          x: tank.x + 16,
+          y: tank.y + 16,
+          dir,
+          timerMs: LASER_AFFIX_WARN_MS,
+          damage: 2,
+          pierceWalls: true,
+          color: '#f43f5e',
+        });
+        em.laserCdMs = LASER_AFFIX_CD_MS;
+      } else {
+        em.laserCdMs = 400;
       }
     }
   }

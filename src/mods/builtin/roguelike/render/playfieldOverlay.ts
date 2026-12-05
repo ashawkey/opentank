@@ -1,4 +1,4 @@
-import { DIR_DX, DIR_DY, TILE_SIZE } from '../../../../data/constants';
+import { DIR_DX, DIR_DY, Direction, TILE_SIZE } from '../../../../data/constants';
 import type { GameEngine } from '../../../../engine/gameEngine';
 import type { Lang } from '../../../../i18n';
 import { resolveLocalizedText } from '../../../modHost';
@@ -10,7 +10,9 @@ import { getActiveVault } from '../content/vaults';
 import { VETERAN_TRAITS } from '../content/veterans';
 import { WeaponType } from '../../../../data/constants';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
-import { anyPlayerHasRelic, getPlayerBuild, hasRelic } from '../state';
+import { anyPlayerHasRelic, getPlayerBuild, getRelicStacks, hasRelic } from '../state';
+import { SHIELD_REGEN_DELAY_MS, SHIELD_REGEN_STACK_MS } from '../systems/combatSystem';
+import { computeLaserRay, ENEMY_LASER_COLOR, PLAYER_LASER_COLOR } from '../systems/laserSystem';
 import { WARDEN_TAUNT_PX } from '../systems/playerPassives';
 import { ARC_FX_MS, PLAYER_CHILL_MS } from '../systems/specialWeapons';
 import type { RunState } from '../types';
@@ -231,21 +233,36 @@ export function renderRoguelikePlayfield(
     }
   }
 
-  // 3. Sniper lasers (boss railgun & veteran snipers): a dashed block lane marching out of the barrel,
-  //    snapping to a solid outlined beam with a flashing white core just before firing
+  // 3. Telegraphed lasers (snipers, Prism elites, bosses, future player lasers) + fired beam FX
   for (const ls of run.lasers) {
-    const sx = ls.x + OX + DIR_DX[ls.dir] * 18;
-    const sy = ls.y + OY + DIR_DY[ls.dir] * 18;
+    const dir = ls.dir as Direction;
+    const ray = computeLaserRay(engine, ls.x, ls.y, dir, ls.pierceWalls ?? true, ls.maxLengthPx);
+    const sx = ray.x1 + OX + DIR_DX[dir] * 18;
+    const sy = ray.y1 + OY + DIR_DY[dir] * 18;
+    const beamLen = Math.max(0, ray.lengthPx - 18);
+    const col = ls.color ?? ((ls.team ?? 0) > 0 ? PLAYER_LASER_COLOR : ENEMY_LASER_COLOR);
     const urgent = ls.timerMs < 350;
     if (urgent) {
-      axisBeam(ctx, sx, sy, ls.dir, 640, 6, BLAST_RED.hot);
-      axisBeam(ctx, sx, sy, ls.dir, 640, 2, blink ? '#ffffff' : BLAST_RED.pale, { outline: null });
+      axisBeam(ctx, sx, sy, dir, beamLen, 6, col);
+      axisBeam(ctx, sx, sy, dir, beamLen, 2, blink ? '#ffffff' : BLAST_RED.pale, { outline: null });
     } else {
-      axisBeam(ctx, sx, sy, ls.dir, 640, 2, BLAST_RED.hot, { dash: 8, gap: 6, phase: tick >> 1 });
+      axisBeam(ctx, sx, sy, dir, beamLen, 2, col, { dash: 8, gap: 6, phase: tick >> 1 });
       // Muzzle chevron points down the lane
-      chevron(ctx, sx + DIR_DX[ls.dir] * 2, sy + DIR_DY[ls.dir] * 2, ls.dir, blink ? BLAST_RED.pale : BLAST_RED.hot);
+      chevron(ctx, sx + DIR_DX[dir] * 2, sy + DIR_DY[dir] * 2, dir, blink ? '#ffffff' : col);
     }
-    dangerMark(ctx, ls.x + OX + 24, ls.y + OY - 10, urgent, ((tick >> 1) & 1) === 1);
+    if ((ls.team ?? 0) === 0) dangerMark(ctx, ls.x + OX + 24, ls.y + OY - 10, urgent, ((tick >> 1) & 1) === 1);
+  }
+
+  // 3b. Fired hitscan laser beams (bright white core + colored outer beam, tapering as TTL decays)
+  if (run.beamFx) {
+    for (const fx of run.beamFx) {
+      const ratio = Math.max(0, fx.ttlMs / Math.max(1, fx.maxTtlMs));
+      const len = Math.hypot(fx.x2 - fx.x1, fx.y2 - fx.y1);
+      const outerW = Math.max(2, Math.round(fx.widthPx * (0.5 + 0.7 * ratio)));
+      const innerW = Math.max(2, Math.round(outerW * 0.45));
+      axisBeam(ctx, fx.x1 + OX, fx.y1 + OY, fx.dir as Direction, len, outerW, fx.color);
+      axisBeam(ctx, fx.x1 + OX, fx.y1 + OY, fx.dir as Direction, len, innerW, '#ffffff', { outline: null });
+    }
   }
 
   // 4. Players: shield bubble (native Tank_T style arcs), sniper lock
@@ -296,6 +313,17 @@ export function renderRoguelikePlayfield(
     }
 
     shieldRings(ctx, cx, cy, b.shield, tick);
+
+    // Aegis Dynamo stationary charge progress bar (shown while holding still to recharge a shield layer)
+    const dynamo = getRelicStacks(b, 'shield_regenerator');
+    if (dynamo > 0 && b.shield < b.maxShield && b.shieldRegenTimerMs > 0 && pt.speed === 0) {
+      const needMs = SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS;
+      const sy = cy - 20 < 2 ? cy + 22 : cy - 20;
+      gauge(ctx, cx - 12, sy, 24, 2, Math.min(1, b.shieldRegenTimerMs / Math.max(1, needMs)), '#38bdf8', {
+        frame: false,
+        back: 'rgba(0,0,0,0.65)',
+      });
+    }
 
     if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {
       brackets(ctx, cx - 20, cy - 20, 41, 41, blink ? '#ffffff' : GOLD.pale);

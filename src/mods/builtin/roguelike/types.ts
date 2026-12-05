@@ -118,7 +118,8 @@ export type EliteAffixId =
   | 'nullify'
   | 'cryo_aura'
   | 'vanguard_link'
-  | 'overclock';
+  | 'overclock'
+  | 'laser';
 
 /** Veteran traits rolled on ordinary enemies from Act 2 on (content/veterans.ts) */
 export type VeteranTraitId = 'heavy' | 'reactive' | 'jammer' | 'sniper' | 'medic' | 'hunter';
@@ -335,13 +336,46 @@ export interface PendingVolley {
 
 export interface BossLaserTelegraph {
   ownerId: number;
+  /** 0 = enemy, 1 | 2 = player (defaults to 0 for older saves) */
+  team?: number;
   x: number;
   y: number;
   dir: number;
   timerMs: number;
   maxTimerMs: number;
-  /** Bolt shell life (default 12 = boss railgun); veteran snipers fire weaker bolts */
+  /** Damage dealt on beam hit (defaults to 2) */
+  damage?: number;
+  /** True = passes through all walls without destroying terrain (defaults to true); false = stops at solid walls */
+  pierceWalls?: boolean;
+  /** Beam corridor half-width in px (defaults to 4 -> 20px center-to-center hit distance vs 32px hulls) */
+  halfWidthPx?: number;
+  /** Optional max beam length in px (defaults to map boundary) */
+  maxLengthPx?: number;
+  /** Beam color override (defaults to red for enemy, cyan for player) */
+  color?: string;
+  /** Spawns a 2x2 fire patch at each hit target (Inferno Juggernaut thermal beam) */
+  igniteHits?: boolean;
+  /** Keeps origin anchored to the living owner tank while charging (defaults to true) */
+  followOwner?: boolean;
+  /** Legacy bolt life from older saves */
   life?: number;
+}
+
+/** Alias for the unified telegraph laser type (shared by enemies, bosses, and future player laser weapons) */
+export type TelegraphLaser = BossLaserTelegraph;
+
+/** Render-only fired laser beam afterimage (world px) */
+export interface LaserBeamFx {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dir: number;
+  widthPx: number;
+  color: string;
+  ttlMs: number;
+  maxTtlMs: number;
+  team: number;
 }
 
 /** Enemy shield layers: each absorbs one whole hit; one layer regrows after a few seconds without damage */
@@ -360,6 +394,8 @@ export interface EliteRuntimeMeta {
   shield?: EnemyShield;
   /** Overclock elite affix: remaining telegraph ms before firing a 3-shot AP fan */
   overclockWarnMs?: number;
+  /** Laser elite affix: cooldown ms until next wall-piercing laser lock */
+  laserCdMs?: number;
 }
 
 export interface BossRuntimeMeta {
@@ -473,6 +509,8 @@ export interface RunState extends Record<string, unknown> {
   dangers?: DangerTelegraph[];
   /** Render-only arc-lightning FX (points in world px) */
   arcFx?: { pts: number[]; ttlMs: number; team: number }[];
+  /** Render-only fired laser beam FX (world px) */
+  beamFx?: LaserBeamFx[];
   /** Act Laws active in the current Act (drawn when the Act starts) */
   actLaws?: ActLawId[];
   /** Artillery Cover law: ms until the next barrage */

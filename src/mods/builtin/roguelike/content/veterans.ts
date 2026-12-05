@@ -20,7 +20,7 @@ export const VETERAN_TRAITS: Readonly<Record<VeteranTraitId, VeteranSpec>> = {
   hunter: { id: 'hunter', name: { en: 'Flanker', zh: '侧翼' }, shortTag: { en: 'FLK', zh: '侧翼' }, color: '#4ade80', minAct: 2 },
   reactive: { id: 'reactive', name: { en: 'Reactive Armor', zh: '反应装甲' }, shortTag: { en: 'ERA', zh: '反应甲' }, color: '#facc15', minAct: 2 },
   jammer: { id: 'jammer', name: { en: 'Jammer', zh: '干扰' }, shortTag: { en: 'JAM', zh: '干扰' }, color: '#c084fc', minAct: 2 },
-  sniper: { id: 'sniper', name: { en: 'Sniper', zh: '狙击' }, shortTag: { en: 'SNP', zh: '狙击' }, color: '#f87171', minAct: 3 },
+  sniper: { id: 'sniper', name: { en: 'Sniper', zh: '狙击' }, shortTag: { en: 'SNP', zh: '狙击' }, color: '#f87171', minAct: 2 },
   medic: { id: 'medic', name: { en: 'Field Medic', zh: '维修' }, shortTag: { en: 'MED', zh: '维修' }, color: '#86efac', minAct: 3 },
 };
 

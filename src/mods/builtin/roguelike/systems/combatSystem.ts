@@ -38,6 +38,7 @@ import { applyBattleStartLaws, onEnemyKilled, rollEliteAffixes, spawnScout, upda
 import { grantSubAmmoOnKill, refillMagazine, resetBattlePassives, returnOneRound, updatePlayerPassives } from './playerPassives';
 import { chillFoe, frostShellLevel, getFoe, handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
 import { isStrike, pushStrike, resolveStrike, trackStrike } from './strikes';
+import { updateLasers } from './laserSystem';
 
 /** Gold economy (scrap coins dropped on kill) */
 export const GOLD_PER_KILL = { normal: 4, red: 12, elite: 30, boss: 60 } as const;
@@ -212,6 +213,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   run.foes = {};
   run.dangers = [];
   run.arcFx = [];
+  run.beamFx = [];
   run.lawTimerMs = undefined;
   run.flagAutoGuardUsed = false;
   run.battleSurvivalElapsedMs = 0;
@@ -425,25 +427,32 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     updateExpansionPassives(engine, run, pt, b, dt);
     updatePlayerPassives(engine, run, pt, b, dt);
 
-    // Aegis Dynamo / Paper-Thin Hull: recharge 1 shield after delay without taking damage
-    // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely
+    // Aegis Dynamo: recharge 1 shield after standing still without taking damage (8s / 6s).
+    // Paper-Thin Hull: recharge 1 shield every 6s without taking damage (movement allowed since max Hull = 1).
+    // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely.
     const dynamo = getRelicStacks(b, 'shield_regenerator');
     const paperHull = hasRelic(b, 'cursed_paper_hull');
     if ((dynamo > 0 || paperHull) && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0) {
-      const delayMs = Math.min(
-        dynamo > 0 ? SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS : Infinity,
-        paperHull ? 6000 : Infinity
-      );
-      b.shieldRegenTimerMs += dt;
-      if (b.shieldRegenTimerMs >= delayMs) {
+      const moving = pt.speed > 0;
+      if (!paperHull && moving) {
         b.shieldRegenTimerMs = 0;
-        b.shield = Math.min(b.maxShield, b.shield + 1);
-        engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', {
-          kind: 'localized',
-          en: '+1 SHIELD',
-          zh: '+1 护盾',
-        });
+      } else {
+        const dynamoDelay =
+          dynamo > 0 && !moving ? SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS : Infinity;
+        const delayMs = Math.min(dynamoDelay, paperHull ? 6000 : Infinity);
+        b.shieldRegenTimerMs += dt;
+        if (b.shieldRegenTimerMs >= delayMs) {
+          b.shieldRegenTimerMs = 0;
+          b.shield = Math.min(b.maxShield, b.shield + 1);
+          engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', {
+            kind: 'localized',
+            en: '+1 SHIELD',
+            zh: '+1 护盾',
+          });
+        }
       }
+    } else if (b.shield >= b.maxShield) {
+      b.shieldRegenTimerMs = 0;
     }
 
   }
@@ -544,36 +553,8 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
   // 8b. Delayed main-cannon follow-up shells
   updatePendingVolleys(engine, run, dt);
 
-  // 9. Update Boss Sniper Laser Telegraphs
-  for (let i = run.lasers.length - 1; i >= 0; i--) {
-    const ls = run.lasers[i];
-    ls.timerMs -= dt;
-    const owner = engine.tanks.find((t) => t.id === ls.ownerId && !t.dead);
-    if (!owner) {
-      run.lasers.splice(i, 1);
-      continue;
-    }
-    ls.x = owner.x + 16;
-    ls.y = owner.y + 16;
-    if (ls.timerMs <= 0) {
-      run.lasers.splice(i, 1);
-      // Fire hyper-velocity piercing AP railgun bolt!
-      engine.spawnBullet({
-        weapon: WeaponType.Armor,
-        dir: ls.dir as Direction,
-        team: 0,
-        ownerId: owner.id,
-        x: owner.x + 8,
-        y: owner.y + 8,
-        life: ls.life ?? 12,
-        noIntercept: true,
-        speed: 13500,
-        maxSpeed: 13500,
-        lifetimeMs: 2500,
-      });
-      engine.playSfx('S_Armor');
-    }
-  }
+  // 9. Update Telegraphed Lasers & Fired Beam FX (snipers, Prism elites, bosses, future player lasers)
+  updateLasers(engine, run, dt);
 }
 
 /** Px tolerance for "same row / column" when a hunter lines up a shot (tanks are 32px wide) */
