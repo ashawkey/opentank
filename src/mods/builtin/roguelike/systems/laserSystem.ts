@@ -49,6 +49,8 @@ export interface LaserFireSpec {
   maxLengthPx?: number;
   color?: string;
   igniteHits?: boolean;
+  /** Extra enemy shield layers stripped on hit before damage is applied */
+  extraShieldStrip?: number;
 }
 
 /**
@@ -172,6 +174,13 @@ export function fireLaserBeam(engine: GameEngine, run: RunState, spec: LaserFire
   let damaged = 0;
   for (const { tank } of hits) {
     if (tank.isPlayer && tank.invulnMs > 0) continue;
+    if (spec.extraShieldStrip && spec.extraShieldStrip > 0 && spec.team > 0) {
+      const sh = run.elites.find((e) => e.tankId === tank.id)?.shield ?? run.bosses.find((b) => b.tankId === tank.id)?.shield;
+      if (sh && sh.layers > 0) {
+        sh.layers = Math.max(0, sh.layers - spec.extraShieldStrip);
+        sh.regenMs = 0;
+      }
+    }
     engine.damageTank(tank, spec.damage, spec.team, spec.ownerId, true);
     damaged++;
     if (spec.igniteHits) {

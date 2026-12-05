@@ -23,7 +23,13 @@ import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '.
 import { getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, runPlayerNums, totalGold } from '../state';
 import { DEPOT_BASE_REPAIR, DEPOT_SUPPLY_GOLD, describeDepotChoice, getDepotChoices } from '../systems/depotSystem';
 import { canRerollShopStock, getEventChoiceBlock } from '../systems/lootSystem';
-import { formatUnlockLabel, isChassisUnlocked, loadMetaProfile, recordRunCompletion } from '../systems/metaProgression';
+import {
+  formatChassisUnlockProgress,
+  formatUnlockLabel,
+  isChassisUnlocked,
+  loadMetaProfile,
+  recordRunCompletion,
+} from '../systems/metaProgression';
 import type { ChassisId, DepotChoiceId, RelicDef, RunState } from '../types';
 import {
   MAP_PAD_BOT,
@@ -279,16 +285,24 @@ export class RunScreens {
           .join('');
       const list = CHASSIS_LIST.map((c) => {
         const unlocked = isChassisUnlocked(meta, c.id);
+        const hidden = Boolean(c.secret && !unlocked);
         const isSel = selId === c.id;
+        const progress = !unlocked && !hidden ? formatChassisUnlockProgress(meta, c.id, lang) : null;
+        const titleText = hidden ? '???' : `${resolveLocalizedText(c.name, lang)} ${takenBy(c.id)}`;
+        const descText = unlocked
+          ? resolveLocalizedText(c.title, lang)
+          : hidden
+            ? '???'
+            : `${resolveLocalizedText(c.unlockRequirement, lang)}${progress ? ` (${progress})` : ''}`;
         return `<div class="rl-card ${isSel ? 'selected' : 't-silver'}${unlocked && canAct ? '' : unlocked ? ' static-card' : ' locked-readable'}" data-chassis="${c.id}">
           ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[c.id] ?? 0, 1, unlocked ? '' : 'rl-sprite-mystery')}
           <div class="rl-card-head">
-            <span class="rl-card-title" style="color:${unlocked ? c.accentColor : '#8a8270'}">${resolveLocalizedText(c.name, lang)} ${takenBy(c.id)}</span>
-            <span class="rl-row-desc">${unlocked ? resolveLocalizedText(c.title, lang) : resolveLocalizedText(c.unlockRequirement, lang)}</span>
+            <span class="rl-card-title" style="color:${unlocked ? c.accentColor : '#8a8270'}">${titleText}</span>
+            <span class="rl-row-desc">${descText}</span>
           </div>
           <span class="rl-stat" style="flex-direction:column;align-items:flex-end;gap:1px;">
-            ${pips(c.baseHull, c.baseHull, 'hull')}
-            ${c.baseShield > 0 ? pips(c.baseShield, c.baseShield, 'shield') : ''}
+            ${hidden ? '' : pips(c.baseHull, c.baseHull, 'hull')}
+            ${!hidden && c.baseShield > 0 ? pips(c.baseShield, c.baseShield, 'shield') : ''}
           </span>
         </div>`;
       }).join('');
@@ -730,8 +744,9 @@ export class RunScreens {
         ${m.done ? this.waitBanner(run) || `<div class="rl-wait-banner done">${zh ? `P${pn} 已离开黑市` : `P${pn} left the market`}</div>` : this.waitBanner(run)}
       </div>`;
     const canReroll = b.gold >= m.shopRerollCost && canRerollShopStock(m.shop);
+    const rerollPrice = m.shopRerollCost === 0 ? (zh ? '免费' : 'FREE') : `${coin()}${m.shopRerollCost}`;
     const right = interactive
-      ? `<button class="rl-btn" id="rl-shop-reroll" ${canReroll ? '' : 'disabled'}>${zh ? '刷新' : 'REROLL'} ${coin()}${m.shopRerollCost}</button>
+      ? `<button class="rl-btn" id="rl-shop-reroll" ${canReroll ? '' : 'disabled'}>${zh ? '刷新' : 'REROLL'} ${rerollPrice}</button>
          <button class="rl-btn rl-btn-gold" id="rl-shop-leave">${zh ? '完成' : 'DONE'} ▶</button>`
       : '';
     root.innerHTML = this.screen(

@@ -1123,6 +1123,19 @@ SUBS = {
         "...B..W..B...",
         "......B......",
     ],
+    'sub_laser': [
+        ".............P..",
+        "............PP..",
+        ".DDD.......PPP..",
+        "DDDDD....BBWWB..",
+        "D+BBDBBBBBWWWWWW",
+        "DBBBDBBBBWWWW+++",
+        "D+BBDBBBBBWWWWWW",
+        "DDDDD....BBWWB..",
+        ".DDD.......PPP..",
+        "............PP..",
+        ".............P..",
+    ],
     'repair_hull': [
         ".........SS.SS",
         "........SSS.SSS",
@@ -1434,8 +1447,8 @@ def main():
         for k, v in glyph_index.items():
             f.write(f"  {k}: {v},\n")
         f.write('};\n\n')
-        f.write('/** Glyph key per sub-weapon id (1 Rapid .. 5 Mine, 6 Mortar, 7 Arc, 8 Frost) */\n')
-        f.write("export const SUB_WEAPON_GLYPH: Readonly<Record<number, string>> = { 1: 'sub_rapid', 2: 'sub_fire', 3: 'sub_armor', 4: 'sub_explose', 5: 'sub_mine', 6: 'sub_mortar', 7: 'sub_arc', 8: 'sub_frost' };\n\n")
+        f.write('/** Glyph key per sub-weapon id (1 Rapid .. 5 Mine, 6 Mortar, 7 Arc, 8 Frost, 9 Laser) */\n')
+        f.write("export const SUB_WEAPON_GLYPH: Readonly<Record<number, string>> = { 1: 'sub_rapid', 2: 'sub_fire', 3: 'sub_armor', 4: 'sub_explose', 5: 'sub_mine', 6: 'sub_mortar', 7: 'sub_arc', 8: 'sub_frost', 9: 'sub_laser' };\n\n")
         f.write('/** RlNodes.png cell index by sector NodeType */\n')
         f.write('export const RL_NODE_ICON: Readonly<Record<string, number>> = {\n')
         for k, v in node_index.items():

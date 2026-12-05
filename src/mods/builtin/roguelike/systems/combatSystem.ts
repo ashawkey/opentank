@@ -70,6 +70,8 @@ function findEnemyShield(run: RunState, tankId: number): EnemyShield | undefined
 
 /** True while a mine blast is being applied: a ground hazard, so enemy shield layers only stop shots */
 let mineBlastActive = false;
+/** Tick when a player mine triggered on an enemy (for mine-kill unlock tracking) */
+let lastPlayerMineTick = -1;
 
 /** Enemy shield layers left on a tank (0 when it has none) */
 export function enemyShieldLayers(run: RunState, tankId: number): number {
@@ -178,6 +180,9 @@ export function getMineSlowDurationMs(mineLevel: number): number {
 /** Converts vanilla permanent mine-slow on players into a timed debuff (L1=10s, L2=15s, L3=20s),
  *  and lets player mines blast bosses even when the engine explosion would skip them. */
 export function handleRoguelikeMineTrigger(engine: GameEngine, run: RunState, mine: MineEntity, tank: TankEntity): void {
+  if (mine.team > 0 && !tank.isPlayer) {
+    lastPlayerMineTick = engine.tickCount;
+  }
   if (mine.team > 0 && !tank.isPlayer && run.bosses.some((bm) => bm.tankId === tank.id)) {
     // A blast is a ground hazard, not a shot: a phase-invulnerable boss takes it, and enemy shield
     // layers (which only stop shots) do not absorb it. When neither applies the engine blast lands.
@@ -1111,6 +1116,9 @@ export function handleRoguelikeTankKilled(
   if (eliteMeta) {
     run.elites.splice(eliteIdx, 1);
     run.stats.elitesKilled += 1;
+    if (eliteMeta.affixes.includes('reflect')) {
+      run.stats.reflectElitesKilled = (run.stats.reflectElitesKilled ?? 0) + 1;
+    }
     if (eliteMeta.affixes.includes('volatile')) {
       spawnedVolatile = true;
       run.blasts.push({
@@ -1217,8 +1225,14 @@ export function handleRoguelikeTankKilled(
   // Ammo Scavenger: kills bank toward one sub-weapon round (per-weapon cost, no per-kill regen)
   if (attackerTank) grantSubAmmoOnKill(b, attackerTank);
 
-  if (eliteMeta && hasRelic(b, 'salvage_plating') && attackerTank) {
-    const healed = repairHull(b, getRelicStacks(b, 'salvage_plating'));
+  // Track player mine kills (unlocks Sapper Mole)
+  if ((mineBlastActive || lastPlayerMineTick === engine.tickCount) && !tank.isPlayer) {
+    run.stats.mineKills = (run.stats.mineKills ?? 0) + 1;
+  }
+
+  if (eliteMeta && (hasRelic(b, 'salvage_plating') || b.chassisId === 'revenant') && attackerTank) {
+    const healAmt = getRelicStacks(b, 'salvage_plating') + (b.chassisId === 'revenant' ? 1 : 0);
+    const healed = repairHull(b, healAmt);
     if (healed > 0) {
       attackerTank.armor = b.hull;
       engine.spawnFloatingText(`+${healed} HULL`, attackerTank.x, attackerTank.y - 14, 'Text2', {

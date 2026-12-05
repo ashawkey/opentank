@@ -14,7 +14,7 @@ import { anyPlayerHasRelic, getPlayerBuild, getRelicStacks, hasRelic } from '../
 import { SHIELD_REGEN_DELAY_MS, SHIELD_REGEN_STACK_MS } from '../systems/combatSystem';
 import { computeLaserRay, ENEMY_LASER_COLOR, PLAYER_LASER_COLOR } from '../systems/laserSystem';
 import { WARDEN_TAUNT_PX } from '../systems/playerPassives';
-import { ARC_FX_MS, PLAYER_CHILL_MS } from '../systems/specialWeapons';
+import { ARC_FX_MS, LASER_CHARGE_STEP_MS, PLAYER_CHILL_MS, getLaserMaxChargeMs } from '../systems/specialWeapons';
 import type { RunState } from '../types';
 import {
   BOMB_PALETTE,
@@ -323,6 +323,29 @@ export function renderRoguelikePlayfield(
         frame: false,
         back: 'rgba(0,0,0,0.65)',
       });
+    }
+
+    // Charge Laser (SUB_LASER) gauge + muzzle energy orb while holding fireSpecial
+    if ((b.laserChargeMs ?? 0) > 0) {
+      const chargeMs = b.laserChargeMs ?? 0;
+      const maxMs = getLaserMaxChargeMs(b);
+      const tiers = Math.floor(chargeMs / LASER_CHARGE_STEP_MS);
+      const maxTiers = Math.max(1, Math.floor(maxMs / LASER_CHARGE_STEP_MS));
+      const barCol = tiers >= maxTiers ? (blink ? '#ffffff' : '#c084fc') : tiers >= 1 ? '#38bdf8' : '#7dd3fc';
+      const ly = cy - 20 < 2 ? cy + 22 : cy - 20;
+      gauge(ctx, cx - 12, ly, 24, 3, Math.min(1, chargeMs / maxMs), barCol, {
+        frame: true,
+        back: 'rgba(0,0,0,0.75)',
+      });
+      for (let t = 1; t < maxTiers; t++) {
+        const tx = Math.round(cx - 12 + (24 * t) / maxTiers);
+        rect(ctx, tx, ly, 1, 3, '#0b0c10');
+      }
+      const mx = cx + DIR_DX[pt.dir] * 16;
+      const my = cy + DIR_DY[pt.dir] * 16;
+      const r = 2 + Math.min(3, tiers);
+      rect(ctx, Math.round(mx - r), Math.round(my - r), r * 2, r * 2, barCol);
+      rect(ctx, Math.round(mx - 1), Math.round(my - 1), 2, 2, '#ffffff');
     }
 
     if (hasRelic(b, 'static_sniper') && b.stillTimerMs >= 1000) {

@@ -232,6 +232,7 @@ export function getMainGunProfile(id: MainGunId, level: number): MainGunProfile 
 export const SUB_MORTAR = 6 as const;
 export const SUB_ARC = 7 as const;
 export const SUB_FROST = 8 as const;
+export const SUB_LASER = 9 as const;
 
 /**
  * Frost chill, shared by the player's Frost gun and the enemy Frost tank: one hit slows immediately,
@@ -251,10 +252,11 @@ export const SUB_WEAPONS: readonly SubWeaponId[] = [
   SUB_MORTAR,
   SUB_ARC,
   SUB_FROST,
+  SUB_LASER,
 ];
 
-export function isVirtualSub(w: SubWeaponId | number): w is 6 | 7 | 8 {
-  return w === SUB_MORTAR || w === SUB_ARC || w === SUB_FROST;
+export function isVirtualSub(w: SubWeaponId | number): w is 6 | 7 | 8 | 9 {
+  return w === SUB_MORTAR || w === SUB_ARC || w === SUB_FROST || w === SUB_LASER;
 }
 
 /**
@@ -266,10 +268,11 @@ export function subCarrierWeapon(w: SubWeaponId): WeaponType {
 }
 
 /** Ammo base / fire cooldown (vanilla cooldown units, x (6 - speedLvl)) of the virtual subs */
-export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8, { ammoBase: number; cooldownBase: number }>> = {
+export const VIRTUAL_SUB_SPECS: Readonly<Record<6 | 7 | 8 | 9, { ammoBase: number; cooldownBase: number }>> = {
   [SUB_MORTAR]: { ammoBase: 12, cooldownBase: 360 },
   [SUB_ARC]: { ammoBase: 24, cooldownBase: 220 },
   [SUB_FROST]: { ammoBase: 50, cooldownBase: 75 },
+  [SUB_LASER]: { ammoBase: 16, cooldownBase: 260 },
 };
 
 /**
@@ -289,6 +292,7 @@ export const AMMO_SCAVENGER_KILLS: Readonly<Record<SubWeaponId, readonly [number
   [SUB_MORTAR]: [12, 10, 8],
   [SUB_ARC]: [12, 10, 8],
   [SUB_FROST]: [5, 4, 3],
+  [SUB_LASER]: [10, 8, 6],
 };
 
 /** Kills needed for one restored round of this sub-weapon (stacks clamp to 1..3) */
@@ -312,6 +316,7 @@ export const SHELL_RECYCLER_SHOTS: Readonly<Record<SubWeaponId, number>> = {
   [SUB_MORTAR]: 12,
   [SUB_ARC]: 12,
   [SUB_FROST]: 6,
+  [SUB_LASER]: 10,
 };
 
 /** Main-cannon shots needed for one Shell Recycler round */
@@ -333,6 +338,7 @@ export const AMMO_PRINTER_TICKS_BY_SUB: Readonly<Record<SubWeaponId, number>> = 
   [SUB_MORTAR]: 200,
   [SUB_ARC]: 200,
   [SUB_FROST]: 100,
+  [SUB_LASER]: 175,
 };
 
 /** Ticks between Ammo Printer rounds */
@@ -365,6 +371,14 @@ export const SUB_WEAPON_LEVELS: Readonly<Record<number, readonly [LocalizedText,
     },
     { en: 'Staggered double stream, every 3rd shot is free; slow rises to 80% (bosses cap at 50%).', zh: '交错双列连射，每 3 发返还 1 发弹药；减速提升至 80%（首领封顶 50%）。' },
     { en: '+2 angled frost bolts per shot; impacts freeze a 4x4 patch of ground into ice.', zh: '每次额外射出 2 发斜向冰霜弹；命中点生成 4×4 冰面。' },
+  ],
+  [SUB_LASER]: [
+    {
+      en: 'Hold to charge up to 2s, release to fire a wall-piercing beam (2 damage, +1 per full second charged).',
+      zh: '按住最多蓄力 2 秒，松开后发射全图穿墙直线激光（基础 2 伤害，每蓄满 1 秒伤害 +1）。',
+    },
+    { en: 'Base damage rises to 3 with a wider beam.', zh: '基础伤害提升至 3 点，光束更宽。' },
+    { en: 'Base damage rises to 4 with a wide beam; strips 1 extra enemy shield layer per hit.', zh: '基础伤害提升至 4 点，光束进一步加宽；命中敌方护盾额外击破 1 层。' },
   ],
   [WeaponType.Rapid]: [
     { en: 'Fast tracer stream.', zh: '高速曳光弹连射。' },

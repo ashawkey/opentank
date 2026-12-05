@@ -2,7 +2,7 @@ import { AuxItem, WEAPONS, WeaponType } from '../../../data/constants';
 import type { ModApi, ModPlugin } from '../../modHost';
 import { hasActLaw } from './content/actLaws';
 import { FOE_VARIANTS } from './content/veterans';
-import { SUB_FROST, VIRTUAL_SUB_SPECS, isVirtualSub } from './content/weapons';
+import { SUB_FROST, SUB_LASER, VIRTUAL_SUB_SPECS, isVirtualSub } from './content/weapons';
 import { CoopFlow, isHeldPhase } from './core/coopFlow';
 import { findSectorNode, generateSectorMap } from './core/runDirector';
 import { computeEffectiveBuildStats } from './core/statPipeline';
@@ -58,8 +58,17 @@ import {
   onEnemyHitsPlayer,
   onEnemySpawn,
 } from './systems/foeSystem';
-import { applyShotFlags, computeMainCannonShot, getWardenTaunter } from './systems/playerPassives';
-import { chillPlayer, consumeFrostHitDamage, foeSpeedPct, frostShellLevel, getFoe, onFrostShellHit, tagFrostShell } from './systems/specialWeapons';
+import { PRISM_REFRACT_PCT, applyShotFlags, computeMainCannonShot, getWardenTaunter } from './systems/playerPassives';
+import {
+  chillPlayer,
+  consumeFrostHitDamage,
+  foeSpeedPct,
+  frostShellLevel,
+  getFoe,
+  onFrostShellHit,
+  tagFrostShell,
+  updatePlayerChargeLasers,
+} from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureHit, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
 import { ROGUELIKE_MOD_ID } from './types';
@@ -261,6 +270,11 @@ export const ironProtocolMod: ModPlugin = {
         ctx.slotCost = 0;
         ctx.maxSlots = Number.MAX_SAFE_INTEGER;
       } else {
+        // Charge Laser handles hold-to-charge & release-to-fire in beforeTick; suppress the Explose carrier
+        if (ctx.weapon === WeaponType.Explose && b.subWeapon === SUB_LASER) {
+          ctx.cancel = true;
+          return;
+        }
         // Virtual subs (Mortar / Arc / Frost) use their own cadence on the Explose carrier slot
         const virt = isVirtualSub(b.subWeapon) && ctx.weapon === WeaponType.Explose ? VIRTUAL_SUB_SPECS[b.subWeapon] : null;
         const base = virt ? virt.cooldownBase * (6 - ctx.tank.speedLvl) : ctx.cooldownDelta;
@@ -396,6 +410,28 @@ export const ironProtocolMod: ModPlugin = {
         }
 
         if (ctx.attackerTeam === 0) onEnemyHitsPlayer(run, ctx.attackerId, ctx.tank);
+
+        // Prism Striker Refraction: 50% chance for normal enemy shells to deflect for 0 damage
+        if (b.chassisId === 'prism' && ctx.attackerTeam === 0) {
+          const shell = engine.bullets.find(
+            (bl) =>
+              !bl.dead &&
+              bl.ownerId === ctx.attackerId &&
+              bl.weapon === WeaponType.Normal &&
+              Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 &&
+              Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24
+          );
+          if (shell && engine.rng.random(100) < PRISM_REFRACT_PCT) {
+            ctx.cancel = true;
+            engine.playSfx('HitWall2');
+            engine.spawnFloatingText('REFRACT', ctx.tank.x, ctx.tank.y - 10, 'Text2', {
+              kind: 'localized',
+              en: 'REFRACT',
+              zh: '折射',
+            });
+            return;
+          }
+        }
 
         ctx.damage = Math.min(PLAYER_MAX_DAMAGE_PER_HIT, ctx.damage);
         b.shieldRegenTimerMs = 0;
@@ -650,6 +686,7 @@ export const ironProtocolMod: ModPlugin = {
       if (!run.active) return;
       if ((run.tacticalLockMs ?? 0) > 0) run.tacticalLockMs = Math.max(0, (run.tacticalLockMs ?? 0) - ctx.dt);
       updateRoguelikeTick(engine, run, ctx.dt);
+      updatePlayerChargeLasers(engine, run, ctx.dt, ctx.p1Input, ctx.p2Input);
       updateSignatureRelics(engine, run);
     });
 

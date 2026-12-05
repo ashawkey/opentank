@@ -10,7 +10,7 @@ import { ModHost } from '../modHost';
 import { ironProtocolMod, ironProtocolTestOptions } from '../builtin/roguelike';
 import { ACT_LAWS, actLawCount, drawActLaws } from '../builtin/roguelike/content/actLaws';
 import { RELICS } from '../builtin/roguelike/content/relics';
-import { SUB_ARC, SUB_FROST, SUB_MORTAR, SUB_WEAPONS, FROST_SLOW_MS, FROST_SLOW_PCT } from '../builtin/roguelike/content/weapons';
+import { SUB_ARC, SUB_FROST, SUB_LASER, SUB_MORTAR, SUB_WEAPONS, FROST_SLOW_MS, FROST_SLOW_PCT } from '../builtin/roguelike/content/weapons';
 import { generateSectorMap } from '../builtin/roguelike/core/runDirector';
 import { computeEffectiveBuildStats } from '../builtin/roguelike/core/statPipeline';
 import { getEligibleRelics, getShopPriceMult } from '../builtin/roguelike/systems/lootSystem';
@@ -254,8 +254,10 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
 
   it('virtual sub-weapons: Mortar auto-locks guided strikes, Arc chains, Frost slows on the first hit; none leak bullet slots', () => {
     const { engine, run, b, pTank, spawnEnemy } = boot(304);
-    expect(SUB_WEAPONS).toHaveLength(8);
-    for (const w of [SUB_MORTAR, SUB_ARC, SUB_FROST]) expect(RL_GLYPH[['', '', '', '', '', '', 'sub_mortar', 'sub_arc', 'sub_frost'][w]]).toBeTypeOf('number');
+    expect(SUB_WEAPONS).toHaveLength(9);
+    for (const w of [SUB_MORTAR, SUB_ARC, SUB_FROST, SUB_LASER]) {
+      expect(RL_GLYPH[['', '', '', '', '', '', 'sub_mortar', 'sub_arc', 'sub_frost', 'sub_laser'][w]]).toBeTypeOf('number');
+    }
     pTank.dir = Direction.Up;
 
     // Mortar: locks the nearest enemy in ANY direction (here: behind), the guided shell follows it and lands
@@ -997,5 +999,67 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     // Queueing a laser via queueLaser helper also works cleanly
     queueLaser(run, { ownerId: bossTank.id, team: 0, x: bossTank.x + 16, y: bossTank.y + 16, dir: Direction.Down, timerMs: 100 });
     expect(run.lasers.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('Charge Laser (SUB_LASER): holds up to 2s, fires on release with +1 dmg/s, pierces walls, and scales with its 4 relics', () => {
+    const { engine, run, b, pTank, spawnEnemy } = boot(912);
+    engine.holdEnemyMs = 1e9;
+    const holdSpecial = { ...emptyInput(), fireSpecial: true };
+    const release = emptyInput();
+
+    // Laser relics are gated out until SUB_LASER is mounted
+    const laserRelicIds = ['laser_overcharge_cap', 'laser_quick_charge', 'laser_focus_lens', 'laser_prism_split'];
+    const beforePool = getEligibleRelics(b, ['common', 'rare'], run).map((r) => r.id);
+    for (const id of laserRelicIds) expect(beforePool).not.toContain(id);
+
+    switchSubWeapon(b, SUB_LASER);
+    pTank.specialWeapon = WeaponType.Explose;
+    pTank.specialAmmo = 10;
+    pTank.dir = Direction.Up;
+    const afterPool = getEligibleRelics(b, ['common', 'rare'], run).map((r) => r.id);
+    for (const id of laserRelicIds) expect(afterPool).toContain(id);
+
+    // Place a solid iron wall between player and enemy
+    const wallTx = Math.floor((pTank.x + 16) / 16);
+    const wallTy = Math.floor((pTank.y + 16) / 16) - 3;
+    engine.map.set1(wallTx, wallTy, 32);
+    const foe = spawnEnemy(pTank.x, pTank.y - 6 * 16, 30);
+
+    // Hold for 2.5s (125 ticks * 20ms): clamps at 2000ms, does not fire or spend ammo yet
+    for (let i = 0; i < 125; i++) engine.stepFixedTick(FIXED_TICK_MS, holdSpecial, emptyInput());
+    expect(b.laserChargeMs).toBe(2000);
+    expect(pTank.specialAmmo).toBe(10);
+    expect(foe.armor).toBe(30);
+
+    // Release: fires Lv1 (2 base) + 2s charge (+2) = 4 damage through the iron wall, spends 1 ammo
+    engine.stepFixedTick(FIXED_TICK_MS, release, emptyInput());
+    expect(b.laserChargeMs).toBe(0);
+    expect(pTank.specialAmmo).toBe(9);
+    expect(foe.armor).toBe(26);
+
+    // Overcharge Capacitor (+2s max -> 4s) + Rapid Condenser (2 stacks = 2x charge speed):
+    // 2.0s real hold (100 ticks) reaches full 4000ms charge (+4 damage)
+    grantRelicToBuild(b, 'laser_overcharge_cap');
+    grantRelicToBuild(b, 'laser_quick_charge');
+    grantRelicToBuild(b, 'laser_quick_charge');
+    b.laserCdMs = 0;
+    for (let i = 0; i < 100; i++) engine.stepFixedTick(FIXED_TICK_MS, holdSpecial, emptyInput());
+    expect(b.laserChargeMs).toBe(4000);
+    engine.stepFixedTick(FIXED_TICK_MS, release, emptyInput());
+    expect(foe.armor).toBe(20); // 2 base + 4 charge = 6 damage
+
+    // Focusing Lens (+1 dmg & strips 1 extra shield) + Prism Splitter (2 side beams, 1 dmg each)
+    grantRelicToBuild(b, 'laser_focus_lens');
+    grantRelicToBuild(b, 'laser_prism_split');
+    promoteTankToElite(engine, run, foe, ['aegis']);
+    const foeElite = run.elites.find((e) => e.tankId === foe.id)!;
+    foeElite.shield = { layers: 2, max: 2, regenMs: 0 };
+    const sideFoe = spawnEnemy(pTank.x + 28, pTank.y - 6 * 16, 10);
+    b.laserCdMs = 0;
+    // Quick tap (1 tick hold -> release): strips 1 layer via Focusing Lens + 1 layer absorbed by damageTank = 0 layers left
+    engine.stepFixedTick(FIXED_TICK_MS, holdSpecial, emptyInput());
+    engine.stepFixedTick(FIXED_TICK_MS, release, emptyInput());
+    expect(foeElite.shield.layers).toBe(0);
+    expect(sideFoe.armor).toBe(9); // side beam hit for 1 damage
   });
 });

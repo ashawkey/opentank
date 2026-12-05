@@ -8,6 +8,7 @@ import { RELICS, getRelicDef, getRelicMaxStacks } from '../content/relics';
 import {
   MAIN_GUNS,
   SUB_ARC,
+  SUB_LASER,
   SUB_MORTAR,
   SUB_WEAPONS,
   getMainGunDef,
@@ -110,7 +111,14 @@ const MINE_PREREQ_RELICS: ReadonlySet<string> = new Set(['mine_satchel', 'minefi
 const RICOCHET_PREREQ_RELICS: ReadonlySet<string> = new Set(['rubber_shells', 'ricochet_seeker', 'splinter_ricochet']);
 const FIRE_PREREQ_RELICS: ReadonlySet<string> = new Set(['ember_tracks', 'scorch_marker', 'pyro_detonator']);
 /** Relics that only work with one sub-weapon mounted */
-const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = { mortar_battery: SUB_MORTAR, arc_superconductor: SUB_ARC };
+const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = {
+  mortar_battery: SUB_MORTAR,
+  arc_superconductor: SUB_ARC,
+  laser_overcharge_cap: SUB_LASER,
+  laser_quick_charge: SUB_LASER,
+  laser_focus_lens: SUB_LASER,
+  laser_prism_split: SUB_LASER,
+};
 
 function hasMineSource(b: PlayerBuildState): boolean {
   return (
@@ -170,6 +178,7 @@ export function getEligibleRelics(build: PlayerBuildState, rarities: readonly Ra
 /** Archetype tags of a build: owned relics + chassis + `gun:<mainGun>` */
 export function getBuildTags(build: PlayerBuildState): Set<string> {
   const tags = new Set<string>([`gun:${build.mainGun}`, ...(getChassisDef(build.chassisId).tags ?? [])]);
+  if (build.subWeapon === SUB_LASER) tags.add('sub:laser');
   for (const id of Object.keys(build.relics)) for (const t of getRelicDef(id)?.tags ?? []) tags.add(t);
   return tags;
 }
@@ -353,7 +362,9 @@ export function generateShopStock(run: RunState, rng: DelphiRng, playerNum: 1 | 
     return true;
   };
   const pushServices = () => {
-    stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
+    if (build.chassisId !== 'revenant') {
+      stock.push({ uid: uid(), kind: 'repair_hull', refId: 'repair_hull', price: price(SHOP_PRICES.repairHull), sold: false });
+    }
     stock.push({ uid: uid(), kind: 'repair_base', refId: 'repair_base', price: price(SHOP_PRICES.repairBase), sold: false });
   };
 
@@ -539,6 +550,7 @@ export function applyOffer(
     case 'sub_swap':
       return switchSubWeapon(build, Number(refId) as WeaponType);
     case 'repair_hull':
+      if (build.chassisId === 'revenant') return false;
       return repairHull(build, SHOP_REPAIR_HULL_AMOUNT) > 0;
     case 'repair_base':
       if (run.flagHp >= run.flagMaxHp) return false;

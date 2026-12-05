@@ -48,9 +48,11 @@ import {
 import {
   applyRunToMeta,
   createDefaultMetaProfile,
+  formatChassisUnlockProgress,
   formatUnlockLabel,
   loadMetaProfile,
 } from '../builtin/roguelike/systems/metaProgression';
+import { getDepotChoices, getDepotRepairAmount } from '../builtin/roguelike/systems/depotSystem';
 import { resetBattlePassives } from '../builtin/roguelike/systems/playerPassives';
 import { STORAGE_ROGUELIKE_META, type ChassisId, type RunState } from '../builtin/roguelike/types';
 
@@ -225,7 +227,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
   // ------------------------------------------------------------------ chassis
 
   it('builds the expansion chassis with unique starting guns, sprites and unlock text', () => {
-    expect(CHASSIS_LIST.length).toBe(8);
+    expect(CHASSIS_LIST.length).toBe(11);
     const startGuns = CHASSIS_LIST.map((c) => c.startingMain);
     const cols = Object.values(CHASSIS_TANK_SPRITE_COL);
     expect(new Set(cols).size).toBe(cols.length);
@@ -966,25 +968,132 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       return run;
     };
 
-    it('unlocks the expansion chassis at their thresholds (lifetime counters accumulate)', () => {
+    it('unlocks progression, active-feat and secret-quest chassis at their exact conditions', () => {
+      // Natural progression: Amphibian (Act 1 boss) & Warden (Act 2 boss / win)
       const meta = createDefaultMetaProfile();
-      let res = applyRunToMeta(meta, finishedRun({ elitesKilled: 14, goldEarned: 1999, bossesKilled: 0 }), false);
+      let res = applyRunToMeta(meta, finishedRun({ bossesKilled: 0, goldEarned: 1999 }), false);
       expect(res.newUnlocks).toEqual([]);
-      res = applyRunToMeta(meta, finishedRun({ elitesKilled: 1, goldEarned: 1, bossesKilled: 1, act: 2 }), false);
-      expect(res.newUnlocks).toEqual(expect.arrayContaining(['chassis:falcon', 'chassis:scavenger', 'chassis:amphibian']));
-      expect(res.newUnlocks).not.toContain('chassis:warden');
-      expect(meta.totalElitesKilled).toBe(15);
-      expect(meta.totalGoldEarned).toBe(2000);
+      res = applyRunToMeta(meta, finishedRun({ bossesKilled: 1, act: 2 }), false);
+      expect(res.newUnlocks).toEqual(['chassis:amphibian']);
       res = applyRunToMeta(meta, finishedRun({ bossesKilled: 2, act: 3 }), false);
       expect(res.newUnlocks).toEqual(['chassis:warden']);
-      // A win unlocks Warden on its own; unlocks never repeat
+      // A win unlocks Warden & Amphibian; unlocks never repeat
       const m2 = createDefaultMetaProfile();
       expect(applyRunToMeta(m2, finishedRun({}), true).newUnlocks).toContain('chassis:warden');
       expect(applyRunToMeta(m2, finishedRun({}), true).newUnlocks.filter((u) => u.startsWith('chassis:'))).toEqual([]);
-      // Existing unlocks unchanged: Sapper at 40 lifetime kills
+
+      // Active feat: Sapper at 15 lifetime mine kills (with progress display)
       const m3 = createDefaultMetaProfile();
-      expect(applyRunToMeta(m3, finishedRun({ kills: 39 }), false).newUnlocks).toEqual([]);
-      expect(applyRunToMeta(m3, finishedRun({ kills: 1 }), false).newUnlocks).toEqual(['chassis:sapper']);
+      expect(applyRunToMeta(m3, finishedRun({ mineKills: 14 }), false).newUnlocks).toEqual([]);
+      expect(formatChassisUnlockProgress(m3, 'sapper', 'en')).toBe('Progress 14/15');
+      expect(applyRunToMeta(m3, finishedRun({ mineKills: 1 }), false).newUnlocks).toEqual(['chassis:sapper']);
+
+      // Active feat: Falcon on perfect Elite/Boss win; Scavenger on clearing a Black Market
+      const mFeat = createDefaultMetaProfile();
+      expect(applyRunToMeta(mFeat, finishedRun({ perfectEliteOrBoss: true }), false).newUnlocks).toContain('chassis:falcon');
+      expect(applyRunToMeta(mFeat, finishedRun({ clearedShop: true }), false).newUnlocks).toContain('chassis:scavenger');
+
+      // Active feat: Prism Striker at 10 lifetime Reflect elite kills
+      const m4 = createDefaultMetaProfile();
+      expect(applyRunToMeta(m4, finishedRun({ reflectElitesKilled: 9 }), false).newUnlocks).not.toContain('chassis:prism');
+      expect(formatChassisUnlockProgress(m4, 'prism', 'zh')).toBe('进度 9/10');
+      expect(applyRunToMeta(m4, finishedRun({ reflectElitesKilled: 1 }), false).newUnlocks).toContain('chassis:prism');
+      expect(formatUnlockLabel('chassis:prism', 'zh')).toBe('棱镜号');
+      expect(formatUnlockLabel('chassis:prism', 'en')).toBe('Prism Striker');
+
+      // Secret quest A: Blackbox-00 unlocks on Act 3 win while carrying awakened_blackbox
+      const mSec = createDefaultMetaProfile();
+      const bbLose = finishedRun({});
+      grantRelicToBuild(bbLose.players['1'], 'awakened_blackbox');
+      expect(applyRunToMeta(mSec, bbLose, false).newUnlocks).not.toContain('chassis:blackbox');
+      const bbWin = finishedRun({});
+      grantRelicToBuild(bbWin.players['1'], 'awakened_blackbox');
+      expect(applyRunToMeta(mSec, bbWin, true).newUnlocks).toContain('chassis:blackbox');
+
+      // Secret quest B: Bloodpact Husk unlocks on Act 3 win while carrying bloodpact_sigil + a cursed relic
+      const revRun = finishedRun({});
+      grantRelicToBuild(revRun.players['1'], 'bloodpact_sigil');
+      expect(applyRunToMeta(mSec, revRun, true).newUnlocks).not.toContain('chassis:revenant');
+      grantRelicToBuild(revRun.players['1'], 'cursed_glass_cannon');
+      expect(applyRunToMeta(mSec, revRun, true).newUnlocks).toContain('chassis:revenant');
+
+      // Secret chassis have secret: true and ??? unlock text
+      const bbDef = CHASSIS_LIST.find((c) => c.id === 'blackbox')!;
+      const revDef = CHASSIS_LIST.find((c) => c.id === 'revenant')!;
+      expect(bbDef.secret).toBe(true);
+      expect(revDef.secret).toBe(true);
+    });
+
+    it('Bloodpact Husk passive: +1 main & sub damage per cursed relic and blocks Depot hull repair', () => {
+      const run = createFreshRunState('revenant', 0);
+      const b = run.players['1'];
+      b.hull = 3;
+      expect(getDepotRepairAmount(run, 1)).toBe(0);
+      expect(getDepotChoices(run, 1)).not.toContain('heal');
+
+      const baseMain = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus;
+      const baseSub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Fire).bulletLifeBonus;
+      grantRelicToBuild(b, 'cursed_blood_gold');
+      grantRelicToBuild(b, 'cursed_lead_tracks');
+      expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus).toBe(baseMain + 2);
+      expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Fire).bulletLifeBonus).toBe(baseSub + 2);
+    });
+
+    it('Prism Striker: starts with 4 Hull and refracts ~50% of enemy normal shells while special hits still land', () => {
+      const { engine, b, pTank, spawnEnemy } = bootRoguelike(777);
+      const shooter = spawnEnemy(pTank.x, pTank.y - 4 * 16, 99);
+      engine.holdEnemyMs = 1e9;
+      const freshPrism = createFreshRunState('prism', 0);
+      expect(freshPrism.players['1'].maxHull).toBe(4);
+      expect(freshPrism.players['1'].maxShield).toBe(0);
+
+      b.chassisId = 'prism';
+      b.maxHull = 4;
+      b.hull = 4;
+      pTank.armor = 4;
+
+      let deflected = 0;
+      const trials = 40;
+      for (let i = 0; i < trials; i++) {
+        b.hull = 4;
+        pTank.armor = 4;
+        pTank.invulnMs = 0;
+        const bullet = engine.spawnBullet({
+          weapon: WeaponType.Normal,
+          dir: Direction.Down,
+          team: 0,
+          ownerId: shooter.id,
+          x: pTank.x + 8,
+          y: pTank.y + 8,
+          life: 1,
+          speed: 0,
+          lifetimeMs: 500,
+        });
+        engine.damageTank(pTank, 1, 0, shooter.id);
+        if (pTank.armor === 4) deflected++;
+        bullet.dead = true;
+      }
+      expect(deflected).toBeGreaterThan(8);
+      expect(deflected).toBeLessThan(trials - 8);
+
+      // Special weapons (e.g. Armor) are never refracted
+      b.hull = 4;
+      pTank.armor = 4;
+      pTank.invulnMs = 0;
+      const ap = engine.spawnBullet({
+        weapon: WeaponType.Armor,
+        dir: Direction.Down,
+        team: 0,
+        ownerId: shooter.id,
+        x: pTank.x + 8,
+        y: pTank.y + 8,
+        life: 3,
+        speed: 0,
+        lifetimeMs: 500,
+      });
+      engine.damageTank(pTank, 2, 0, shooter.id);
+      expect(pTank.armor).toBe(2);
+      ap.dead = true;
     });
 
     it('renders unlock codes as localized chassis and protocol names', () => {

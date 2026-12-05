@@ -24,6 +24,8 @@ const RELOAD_SHOCK_PX = 2 * TILE_SIZE + 16;
 
 /** Warden Taunt: enemies within this range hunt the Warden instead of the base */
 export const WARDEN_TAUNT_PX = 7 * TILE_SIZE;
+/** Prism Striker passive: chance (%) for normal enemy shells to deflect for 0 damage */
+export const PRISM_REFRACT_PCT = 50;
 /** Bombard Beacon (Boss relic, ex Sentry Turret) */
 export const BEACON_MS = 3000;
 const BEACON_RANGE_PX = 12 * TILE_SIZE;
@@ -54,6 +56,8 @@ export function resetBattlePassives(engine: GameEngine, run: RunState, b: Player
   b.turretCdMs = BEACON_MS;
   b.subKillCredit = 0;
   b.relayBeaconUsed = false;
+  b.laserChargeMs = 0;
+  b.laserCdMs = 0;
 }
 
 /** Fire-stats hook for the player main cannon. Returns the engine cooldownDelta, or null to cancel the shot. */

@@ -474,9 +474,9 @@ describe('Iron Protocol field events', () => {
     },
   ];
 
-  it('grows the pool to 61 unique events with bilingual text and ~3 choices each', () => {
-    expect(FIELD_EVENTS.length).toBe(61);
-    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(61);
+  it('grows the pool to 67 unique events with bilingual text and ~3 choices each', () => {
+    expect(FIELD_EVENTS.length).toBe(67);
+    expect(new Set(FIELD_EVENTS.map((e) => e.id)).size).toBe(67);
     for (const e of FIELD_EVENTS) {
       for (const t of [e.title, e.body]) {
         expect(typeof t === 'string' ? t : t.en, e.id).not.toBe('');
@@ -655,7 +655,7 @@ describe('Iron Protocol field events', () => {
     const run = createFreshRunState('vanguard', 0);
     const build = run.players['1'];
     const exclusive = RELICS.filter((r) => r.eventOnly);
-    expect(exclusive.length).toBe(8);
+    expect(exclusive.length).toBe(11);
     for (const r of exclusive) {
       expect(getEligibleRelics(build, [r.rarity], run).some((x) => x.id === r.id), r.id).toBe(false);
     }
@@ -670,5 +670,33 @@ describe('Iron Protocol field events', () => {
     const before = build.gold;
     resolveFieldEventChoice(run, 'courier_wreck', 'take_dispatch', new DelphiRng(4));
     expect(build.gold).toBe(before + 35 + 15);
+  });
+
+  it('gates secret-chassis exclusive events to runs deploying those chassis', () => {
+    const bbEv = FIELD_EVENTS.find((e) => e.id === 'blackbox_archive')!;
+    const revEv = FIELD_EVENTS.find((e) => e.id === 'revenant_forge')!;
+    const vanRun = createFreshRunState('vanguard', 0);
+    const bbRun = createFreshRunState('blackbox', 0);
+    const revRun = createFreshRunState('revenant', 0);
+
+    expect(bbEv.available?.(vanRun, 1)).toBe(false);
+    expect(revEv.available?.(vanRun, 1)).toBe(false);
+    expect(bbEv.available?.(bbRun, 1)).toBe(true);
+    expect(revEv.available?.(revRun, 1)).toBe(true);
+
+    // Blackbox-00: download Tactical Blueprint + 40G
+    const bbGold0 = bbRun.players['1'].gold;
+    resolveFieldEventChoice(bbRun, 'blackbox_archive', 'bb_blueprint', new DelphiRng(7));
+    expect(bbRun.players['1'].relics['tactical_blueprint']).toBe(1);
+    expect(bbRun.players['1'].gold).toBe(bbGold0 + 40);
+
+    // Bloodpact Husk: drink from Curseforge gains a Cursed relic and heals 2 Hull
+    revRun.players['1'].hull = 3;
+    resolveFieldEventChoice(revRun, 'revenant_forge', 'rev_embrace_curse', new DelphiRng(8));
+    expect(revRun.players['1'].hull).toBeGreaterThanOrEqual(5);
+    const cursedOwned = Object.keys(revRun.players['1'].relics).some(
+      (id) => RELICS.find((r) => r.id === id)?.rarity === 'cursed'
+    );
+    expect(cursedOwned).toBe(true);
   });
 });

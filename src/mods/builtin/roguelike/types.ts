@@ -17,14 +17,17 @@ export type ChassisId =
   | 'amphibian'
   | 'falcon'
   | 'scavenger'
-  | 'warden';
+  | 'warden'
+  | 'prism'
+  | 'blackbox'
+  | 'revenant';
 
 /**
  * Sub-weapon id: vanilla WeaponType 1..5 (Rapid, Fire, AP, Explose, Mine) plus Iron Protocol virtual
- * sub-weapons 6 Mortar, 7 Arc, 8 Frost. Virtual subs ride on the Explose engine slot (SUB_CARRIER_WEAPON)
+ * sub-weapons 6 Mortar, 7 Arc, 8 Frost, 9 Laser. Virtual subs ride on the Explose engine slot (SUB_CARRIER_WEAPON)
  * and are resolved by the mod (see systems/specialWeapons.ts).
  */
-export type SubWeaponId = WeaponType | 6 | 7 | 8;
+export type SubWeaponId = WeaponType | 6 | 7 | 8 | 9;
 
 /** Main cannon attack type (always fires WeaponType.Normal shells, with different firing patterns) */
 export type MainGunId = 'standard' | 'twin' | 'scatter' | 'gatling' | 'ricochet' | 'tungsten' | 'railgun';
@@ -42,6 +45,8 @@ export interface ChassisDef {
   accentColor: string;
   visualKey: string;
   unlockRequirement?: LocalizedText;
+  /** Secret chassis: shown only as ??? while locked */
+  secret?: boolean;
   baseHull: number;
   baseShield: number;
   speedBonusPct: number;
@@ -263,6 +268,10 @@ export interface PlayerBuildState {
   relayBeaconUsed?: boolean;
   /** Siege Sight (sig_howitzer_sight): last engine tick when the bonus mortar blast triggered */
   howitzerLastTick?: number;
+  /** Charge Laser (SUB_LASER): current charge duration (ms) while holding fireSpecial (0 = idle) */
+  laserChargeMs?: number;
+  /** Charge Laser (SUB_LASER): post-shot cooldown remaining (ms) */
+  laserCdMs?: number;
 }
 
 export type OfferKind = 'relic' | 'upgrade' | 'main_swap' | 'sub_swap';
@@ -461,6 +470,14 @@ export interface RunStats {
   floorsCleared: number;
   goldEarned: number;
   damageDealt: number;
+  /** Reflect-affix elites defeated this run (unlocks Prism Striker) */
+  reflectElitesKilled?: number;
+  /** Enemies killed by player mines this run (unlocks Sapper Mole) */
+  mineKills?: number;
+  /** Won an Elite or Boss battle with no hull/base damage (unlocks Falcon Lancer) */
+  perfectEliteOrBoss?: boolean;
+  /** Bought out every item in a Black Market in one visit (unlocks Scavenger Rig) */
+  clearedShop?: boolean;
 }
 
 export interface RunState extends Record<string, unknown> {
@@ -639,6 +656,8 @@ export interface RoguelikeMetaProfile {
   totalElitesKilled?: number;
   totalGoldEarned?: number;
   totalBossesKilled?: number;
+  totalReflectElitesKilled?: number;
+  totalMineKills?: number;
   /** Most recent Act 1 boss drawn for a new run (avoided on the next run so Act 1 doesn't repeat back-to-back) */
   lastAct1BossId?: BossId;
 }

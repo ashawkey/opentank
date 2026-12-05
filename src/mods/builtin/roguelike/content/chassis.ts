@@ -1,5 +1,5 @@
 import { WeaponType } from '../../../../data/constants';
-import { SUB_ARC, SUB_FROST, SUB_MORTAR } from './weapons';
+import { SUB_ARC, SUB_FROST, SUB_LASER, SUB_MORTAR } from './weapons';
 import type { ChassisDef, ChassisId } from '../types';
 
 /**
@@ -86,7 +86,10 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     },
     accentColor: '#a855f7',
     visualKey: 'chassis_sapper',
-    unlockRequirement: { en: 'Unlock: Defeat 40 total enemies across runs', zh: '解锁条件：累计击毁 40 台敌军坦克' },
+    unlockRequirement: {
+      en: 'Unlock: Defeat 15 enemies with mines across runs',
+      zh: '解锁条件：累计使用地雷击毁 15 名敌军',
+    },
     baseHull: 5,
     baseShield: 0,
     speedBonusPct: 35,
@@ -133,7 +136,10 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     },
     accentColor: '#e2e8f0',
     visualKey: 'chassis_falcon',
-    unlockRequirement: { en: 'Unlock: Reach Act 2', zh: '解锁条件：抵达第 2 战区' },
+    unlockRequirement: {
+      en: 'Unlock: Win an Elite or Boss battle without taking damage',
+      zh: '解锁条件：在精英战或首领战中达成一次无伤胜利',
+    },
     baseHull: 4,
     baseShield: 0,
     speedBonusPct: 20,
@@ -158,7 +164,10 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     },
     accentColor: '#f59e0b',
     visualKey: 'chassis_scavenger',
-    unlockRequirement: { en: 'Unlock: Earn 2000 Gold across runs', zh: '解锁条件：累计获得 2000 金币' },
+    unlockRequirement: {
+      en: 'Unlock: Buy out every item in a Black Market',
+      zh: '解锁条件：在战地黑市单次买空所有在售商品',
+    },
     baseHull: 4,
     baseShield: 0,
     speedBonusPct: 15,
@@ -192,6 +201,83 @@ export const CHASSIS_LIST: readonly ChassisDef[] = [
     excludeRelics: ['sandbag_wall'],
     startingRelics: [],
     tags: ['base'],
+  },
+  {
+    id: 'prism',
+    name: { en: 'Prism Striker', zh: '棱镜号' },
+    title: { en: 'Refractive Glass Hull', zh: '折射光学底盘' },
+    description: {
+      en: 'Fragile optical hull that refracts incoming cannon fire and carries a charge laser.',
+      zh: '脆弱的光学折射车体，能偏折敌方普通炮火并搭载蓄力激光炮。',
+    },
+    passiveName: { en: 'Refraction', zh: '折射' },
+    passiveDesc: {
+      en: '50% chance for normal enemy shells to deflect for 0 damage.',
+      zh: '受到敌方普通炮弹攻击时有 50% 概率使其无效。',
+    },
+    accentColor: '#c084fc',
+    visualKey: 'chassis_prism',
+    unlockRequirement: {
+      en: 'Unlock: Defeat 10 Reflect elites across runs',
+      zh: '解锁条件：累计击败 10 名具有「反射」词条的精英敌军',
+    },
+    baseHull: 4,
+    baseShield: 0,
+    speedBonusPct: 15,
+    startingMain: 'standard',
+    startingSub: SUB_LASER,
+    startingRelics: [],
+    tags: ['laser', 'sub:laser'],
+  },
+  {
+    id: 'blackbox',
+    name: { en: 'Blackbox-00', zh: '黑匣子零号' },
+    title: { en: 'Protocol Prototype', zh: '协议原型底盘' },
+    description: {
+      en: 'Decoded prototype chassis engineered to bend reward and market drafts in your favor.',
+      zh: '解码唤醒的实验原型底盘，擅长改写战后奖励与黑市补给。',
+    },
+    passiveName: { en: 'Protocol Override', zh: '协议覆写' },
+    passiveDesc: {
+      en: 'Gain +1 free reroll on every reward draft and 1 free reroll in every Black Market.',
+      zh: '每次战后奖励获得 +1 次免费刷新，且每次战地黑市首次刷新免费。',
+    },
+    accentColor: '#34d399',
+    visualKey: 'chassis_blackbox',
+    unlockRequirement: { en: '???', zh: '???' },
+    secret: true,
+    baseHull: 5,
+    baseShield: 0,
+    speedBonusPct: 10,
+    startingMain: 'twin',
+    startingSub: SUB_MORTAR,
+    startingRelics: [],
+    tags: ['economy'],
+  },
+  {
+    id: 'revenant',
+    name: { en: 'Bloodpact Husk', zh: '血誓骸骨' },
+    title: { en: 'Cursed Berserker', zh: '诅咒狂战底盘' },
+    description: {
+      en: 'Cursed war machine that rejects repairs and converts curses into raw firepower.',
+      zh: '拒绝修补的诅咒战车，将背负的诅咒化为毁灭火力并以战养战。',
+    },
+    passiveName: { en: 'Blood Fuel', zh: '血燃料' },
+    passiveDesc: {
+      en: 'Main and sub weapons gain +1 damage per cursed relic; elite kills repair 1 Hull, but Depots and Shops cannot repair Hull.',
+      zh: '每持有 1 件诅咒遗物，主炮与副武器伤害 +1；击杀精英恢复 1 点车体，但修理厂与黑市无法修复车体。',
+    },
+    accentColor: '#f43f5e',
+    visualKey: 'chassis_revenant',
+    unlockRequirement: { en: '???', zh: '???' },
+    secret: true,
+    baseHull: 6,
+    baseShield: 0,
+    speedBonusPct: 20,
+    startingMain: 'gatling',
+    startingSub: WeaponType.Fire,
+    startingRelics: [],
+    tags: ['damage', 'elite'],
   },
 ];
 

@@ -1,5 +1,6 @@
 import type { Lang } from '../../../../i18n';
 import { CHASSIS_LIST } from '../content/chassis';
+import { getRelicDef } from '../content/relics';
 import {
   ChassisId,
   RoguelikeMetaProfile,
@@ -22,6 +23,8 @@ export function createDefaultMetaProfile(): RoguelikeMetaProfile {
     totalElitesKilled: 0,
     totalGoldEarned: 0,
     totalBossesKilled: 0,
+    totalReflectElitesKilled: 0,
+    totalMineKills: 0,
   };
 }
 
@@ -96,8 +99,35 @@ export function recordRunCompletion(
 }
 
 /** Lifetime thresholds for the expansion chassis */
-export const UNLOCK_SCAVENGER_GOLD = 2000;
-export const UNLOCK_SAPPER_KILLS = 40;
+export const UNLOCK_SAPPER_MINE_KILLS = 15;
+export const UNLOCK_PRISM_REFLECT_ELITES = 10;
+
+/** Live progress label for locked non-secret chassis that use lifetime counters (null for single-run feats / secrets) */
+export function formatChassisUnlockProgress(meta: RoguelikeMetaProfile, id: ChassisId, lang: Lang): string | null {
+  const zh = lang === 'zh';
+  if (id === 'sapper') {
+    const cur = Math.min(UNLOCK_SAPPER_MINE_KILLS, meta.totalMineKills ?? 0);
+    return zh ? `进度 ${cur}/${UNLOCK_SAPPER_MINE_KILLS}` : `Progress ${cur}/${UNLOCK_SAPPER_MINE_KILLS}`;
+  }
+  if (id === 'prism') {
+    const cur = Math.min(UNLOCK_PRISM_REFLECT_ELITES, meta.totalReflectElitesKilled ?? 0);
+    return zh ? `进度 ${cur}/${UNLOCK_PRISM_REFLECT_ELITES}` : `Progress ${cur}/${UNLOCK_PRISM_REFLECT_ELITES}`;
+  }
+  return null;
+}
+
+function anyPlayerHasRelicId(run: RunState, relicId: string): boolean {
+  return (run.players['1'].relics[relicId] ?? 0) > 0 || (run.players['2'].relics[relicId] ?? 0) > 0;
+}
+
+function anyPlayerHasCursedRelic(run: RunState): boolean {
+  for (const pKey of ['1', '2'] as const) {
+    for (const [id, stacks] of Object.entries(run.players[pKey].relics)) {
+      if (stacks > 0 && getRelicDef(id)?.rarity === 'cursed') return true;
+    }
+  }
+  return false;
+}
 
 /** Pure meta update for one finished run (mutates `meta`); returns the new unlocks and earned points */
 export function applyRunToMeta(
@@ -113,6 +143,8 @@ export function applyRunToMeta(
   meta.totalElitesKilled = (meta.totalElitesKilled ?? 0) + run.stats.elitesKilled;
   meta.totalGoldEarned = (meta.totalGoldEarned ?? 0) + run.stats.goldEarned;
   meta.totalBossesKilled = (meta.totalBossesKilled ?? 0) + run.stats.bossesKilled;
+  meta.totalReflectElitesKilled = (meta.totalReflectElitesKilled ?? 0) + (run.stats.reflectElitesKilled ?? 0);
+  meta.totalMineKills = (meta.totalMineKills ?? 0) + (run.stats.mineKills ?? 0);
   if (run.act > meta.bestAct) meta.bestAct = run.act;
   if (run.stats.floorsCleared > meta.bestFloors) meta.bestFloors = run.stats.floorsCleared;
 
@@ -124,19 +156,21 @@ export function applyRunToMeta(
     }
   }
 
-  // Horizontal chassis unlocks
+  // Horizontal chassis unlocks: 2 natural progression + 4 active feats + 2 secret quests
   const unlock = (id: ChassisId, cond: boolean) => {
     if (!cond || meta.unlockedChassis.includes(id)) return;
     meta.unlockedChassis.push(id);
     newUnlocks.push(`chassis:${id}`);
   };
-  unlock('sapper', meta.totalKills >= UNLOCK_SAPPER_KILLS);
+  unlock('sapper', (meta.totalMineKills ?? 0) >= UNLOCK_SAPPER_MINE_KILLS);
   unlock('amphibian', run.stats.bossesKilled >= 1 || won);
-  // Reaching Act 2 = the Act 1 boss fell (run.act advances after the boss reward)
-  unlock('falcon', meta.bestAct >= 2);
-  unlock('scavenger', meta.totalGoldEarned >= UNLOCK_SCAVENGER_GOLD);
+  unlock('falcon', Boolean(run.stats.perfectEliteOrBoss));
+  unlock('scavenger', Boolean(run.stats.clearedShop));
   // Act 2 boss down: 2 bosses this run (Act 1 + Act 2), or standing in Act 3+
   unlock('warden', won || run.stats.bossesKilled >= 2 || run.act >= 3);
+  unlock('prism', (meta.totalReflectElitesKilled ?? 0) >= UNLOCK_PRISM_REFLECT_ELITES);
+  unlock('blackbox', won && anyPlayerHasRelicId(run, 'awakened_blackbox'));
+  unlock('revenant', won && anyPlayerHasRelicId(run, 'bloodpact_sigil') && anyPlayerHasCursedRelic(run));
 
   // Protocol (Ascension) unlock when winning at current max protocol
   if (won && run.protocol >= meta.maxProtocolUnlocked && meta.maxProtocolUnlocked < 10) {

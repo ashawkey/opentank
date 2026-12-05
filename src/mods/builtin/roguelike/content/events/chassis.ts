@@ -1,7 +1,17 @@
 import { WeaponType } from '../../../../../data/constants';
-import { MAX_SHIELD_LAYERS, canUpgradeWeapon, switchSubWeapon } from '../../state';
-import type { FieldEventDef } from '../../types';
+import { getRelicDef } from '../relics';
+import { SUB_LASER } from '../weapons';
+import { MAX_SHIELD_LAYERS, canUpgradeWeapon, getPlayerBuild, hasRelic, removeRelicFromBuild, runPlayerNums, switchSubWeapon } from '../../state';
+import type { FieldEventDef, PlayerBuildState } from '../../types';
 import { joinOutcome, needGold, needHull, onlyChassis, canSwapSub } from './helpers';
+
+function cursedRelicCount(b: PlayerBuildState): number {
+  let n = 0;
+  for (const [id, stacks] of Object.entries(b.relics)) {
+    if (stacks > 0 && getRelicDef(id)?.rarity === 'cursed') n += stacks;
+  }
+  return n;
+}
 
 /** Events with a special option for one chassis (ids compared as strings: later chassis work too) */
 export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
@@ -213,6 +223,282 @@ export const CHASSIS_EVENTS: readonly FieldEventDef[] = [
           c.gainGold(40);
           c.refillAmmo();
           return { en: 'Drones down: +40G, ammo refilled.', zh: '击落靶机：+40G，弹药补满。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'optics_lab',
+    title: { en: 'Abandoned Optics Lab', zh: '废弃光学实验室' },
+    body: {
+      en: 'Dusty prism arrays and a half-charged laser emitter hum behind shattered glass. The emitter still holds a lethal charge.',
+      zh: '碎裂的玻璃后，蒙尘的棱镜阵列与一台半充能的激光发射器仍在嗡鸣。',
+    },
+    accentColor: '#c084fc',
+    weight: 7,
+    choices: [
+      {
+        id: 'prism_calibrate',
+        label: { en: 'Calibrate the prism array', zh: '校准棱镜阵列' },
+        hint: { en: 'Prism Striker: sub-weapon +1 level, full ammo and +40 Gold.', zh: '棱镜号专属：副武器 +1 级、补满弹药并获得 +40 金币。' },
+        requires: onlyChassis(['prism'], { en: 'Prism Striker', zh: '棱镜号' }),
+        resolve: (c) => {
+          const out = c.upgradeOutcome(canUpgradeWeapon(c.build, 'sub') ? 'sub' : null);
+          c.refillAmmo();
+          c.gainGold(40);
+          return joinOutcome(out, '+40G, ammo refilled.', '+40G，弹药补满。');
+        },
+      },
+      {
+        id: 'take_laser',
+        label: { en: 'Strip the laser emitter', zh: '拆下原型激光发射器' },
+        hint: { en: 'Lose 1 Hull, switch sub-weapon to Laser Cannon and refill ammo.', zh: '损失 1 点车体，副武器换为激光炮并补满弹药。' },
+        requires: (b, run) => needHull(2)(b, run) ?? canSwapSub(b, run),
+        resolve: (c) => {
+          if (!switchSubWeapon(c.build, SUB_LASER)) {
+            return { en: 'Your sub-weapon mount is locked.', zh: '副武器已锁定。' };
+          }
+          c.loseHull(1);
+          c.refillAmmo();
+          return { en: 'Mounted Laser Cannon, ammo full (-1 Hull).', zh: '已换装激光炮并补满弹药（-1 车体）。' };
+        },
+      },
+      {
+        id: 'salvage_lenses',
+        label: { en: 'Salvage the crystal lenses', zh: '回收光学晶镜' },
+        hint: { en: 'Gain +40 Gold.', zh: '获得 +40 金币。' },
+        resolve: (c) => {
+          c.gainGold(40);
+          return { en: 'Sold the lenses: +40G.', zh: '售出光学晶镜：+40G。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'blackbox_wreck',
+    title: { en: 'Encrypted Wreckage', zh: '加密残骸' },
+    body: {
+      en: 'An unmarked experimental hull lies half-buried in concrete. Its cockpit is gone, leaving only a sealed blackbox pulsing with emerald code.',
+      zh: '一台无编号的实验车体半埋在混凝土里。驾驶舱早已损毁，只剩一只闪烁着翠绿代码的封存黑匣子。',
+    },
+    accentColor: '#34d399',
+    acts: [1],
+    weight: 8,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => {
+        const b = getPlayerBuild(run, p);
+        return !hasRelic(b, 'sealed_blackbox') && !hasRelic(b, 'awakened_blackbox');
+      });
+    },
+    choices: [
+      {
+        id: 'take_blackbox',
+        label: { en: 'Carry the Sealed Blackbox', zh: '带走封存黑匣子' },
+        hint: { en: 'Gain Sealed Blackbox. Perhaps a terminal in Act 2 can decode it.', zh: '获得「封存黑匣子」，也许第 2 战区的终端能解开它。' },
+        resolve: (c) => c.relicOutcome('sealed_blackbox'),
+      },
+      {
+        id: 'scrap_wreck',
+        label: { en: 'Strip the hull for scrap', zh: '拆解残骸换钱' },
+        hint: { en: 'Gain +45 Gold.', zh: '获得 +45 金币。' },
+        resolve: (c) => {
+          c.gainGold(45);
+          return { en: 'Stripped the unmarked hull: +45G.', zh: '拆解了残骸：+45G。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'blackbox_decoder',
+    title: { en: 'Old-World Decoder Terminal', zh: '旧时代解码终端' },
+    body: {
+      en: 'A dusty bunker terminal lights up as your Sealed Blackbox approaches. Decoding the core requires either a power siphon from your hull or heavy bribed cells.',
+      zh: '蒙尘的掩体终端在封存黑匣子靠近时骤然亮起。启动解码需要抽取你的车体能源，或投入大量高价电池。',
+    },
+    accentColor: '#34d399',
+    acts: [2],
+    weight: 50,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => hasRelic(getPlayerBuild(run, p), 'sealed_blackbox'));
+    },
+    choices: [
+      {
+        id: 'decode_hull',
+        label: { en: 'Feed hull power into the decoder', zh: '抽取车体能源解码' },
+        hint: { en: 'Max Hull -1; decode Sealed Blackbox into Awakened Blackbox.', zh: '车体上限 -1；将封存黑匣子解码为「觉醒黑匣子」。' },
+        maxHullCost: 1,
+        requires: (b) =>
+          hasRelic(b, 'sealed_blackbox') ? null : { en: 'Requires Sealed Blackbox.', zh: '需要持有「封存黑匣子」。' },
+        resolve: (c) => {
+          c.loseMaxHull(1);
+          removeRelicFromBuild(c.build, 'sealed_blackbox');
+          return c.relicOutcome('awakened_blackbox', ' (-1 Max Hull)', '（-1 车体上限）');
+        },
+      },
+      {
+        id: 'decode_gold',
+        label: { en: 'Buy high-grade cells (120G)', zh: '购买高能电池解码 (120G)' },
+        hint: { en: 'Pay 120G; decode Sealed Blackbox into Awakened Blackbox.', zh: '支付 120G；将封存黑匣子解码为「觉醒黑匣子」。' },
+        requires: (b, run) =>
+          (hasRelic(b, 'sealed_blackbox') ? null : { en: 'Requires Sealed Blackbox.', zh: '需要持有「封存黑匣子」。' }) ??
+          needGold(120)(b, run),
+        resolve: (c) => {
+          if (!c.pay(120)) return c.noGold(120);
+          removeRelicFromBuild(c.build, 'sealed_blackbox');
+          return c.relicOutcome('awakened_blackbox', ' (-120G)', '（-120G）');
+        },
+      },
+      {
+        id: 'sell_blackbox',
+        label: { en: 'Sell the encrypted core', zh: '出售加密核心' },
+        hint: { en: 'Discard Sealed Blackbox and gain +80 Gold.', zh: '交出封存黑匣子，获得 +80 金币。' },
+        requires: (b) =>
+          hasRelic(b, 'sealed_blackbox') ? null : { en: 'Requires Sealed Blackbox.', zh: '需要持有「封存黑匣子」。' },
+        resolve: (c) => {
+          removeRelicFromBuild(c.build, 'sealed_blackbox');
+          c.gainGold(80);
+          return { en: 'Sold the sealed core: +80G.', zh: '出售封存核心：+80G。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'bloodpact_altar',
+    title: { en: 'Altar of the Bloodpact', zh: '血誓祭坛' },
+    body: {
+      en: 'The curses you carry resonate with a cracked crimson altar. An ancient chassis frame hums beneath the stone, demanding one more curse and a vow of blood.',
+      zh: '你背负的诅咒与裂开的猩红祭坛产生共鸣。石台下沉睡的古老车架低鸣着，索要又一份诅咒与血誓。',
+    },
+    accentColor: '#f43f5e',
+    acts: [1, 2, 3],
+    weight: 50,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => {
+        const b = getPlayerBuild(run, p);
+        return cursedRelicCount(b) >= 2 && !hasRelic(b, 'bloodpact_sigil');
+      });
+    },
+    choices: [
+      {
+        id: 'sign_bloodpact',
+        label: { en: 'Seal the Bloodpact', zh: '签下血誓契约' },
+        hint: { en: 'Max Hull -1; gain a Cursed relic and Bloodpact Sigil.', zh: '车体上限 -1；获得 1 件诅咒遗物与「血誓印记」。' },
+        maxHullCost: 1,
+        requires: (b) =>
+          cursedRelicCount(b) >= 2 && !hasRelic(b, 'bloodpact_sigil')
+            ? null
+            : { en: 'Requires at least 2 Cursed relics.', zh: '需要至少持有 2 件诅咒遗物。' },
+        resolve: (c) => {
+          c.loseMaxHull(1);
+          const cur = c.randomRelic(['cursed']);
+          const sig = c.relicOutcome('bloodpact_sigil', ' (-1 Max Hull)', '（-1 车体上限）');
+          return joinOutcome(cur, sig.en, sig.zh);
+        },
+      },
+      {
+        id: 'walk_away_altar',
+        label: { en: 'Leave the altar untouched', zh: '远离祭坛' },
+        hint: { en: 'Nothing happens.', zh: '什么都不做，直接离开。' },
+        resolve: () => ({ en: 'You backed away from the crimson altar.', zh: '你退离了猩红祭坛。' }),
+      },
+    ],
+  },
+  {
+    id: 'blackbox_archive',
+    title: { en: 'Iron Protocol Archive', zh: '铁血协议核心库' },
+    body: {
+      en: 'An underground vault recognizes your prototype signature "00" and unlocks a sealed terminal full of tactical overrides.',
+      zh: '一座地下核心库识别出了你的「00」号原型机签名，为你敞开了封存的战术覆写终端。',
+    },
+    accentColor: '#34d399',
+    weight: 12,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => getPlayerBuild(run, p).chassisId === 'blackbox');
+    },
+    choices: [
+      {
+        id: 'bb_blueprint',
+        label: { en: 'Download Tactical Blueprint', zh: '下载战术蓝图' },
+        hint: { en: 'Blackbox-00: gain Tactical Blueprint and +40 Gold.', zh: '黑匣子零号专属：获得「战术蓝图」与 +40 金币。' },
+        requires: onlyChassis(['blackbox'], { en: 'Blackbox-00', zh: '黑匣子零号' }),
+        resolve: (c) => {
+          c.gainGold(40);
+          return c.relicOutcome('tactical_blueprint', ' (+40G)', '（+40G）');
+        },
+      },
+      {
+        id: 'bb_overclock',
+        label: { en: 'Override weapon protocol', zh: '覆写武器协议' },
+        hint: { en: 'Blackbox-00: lose 1 Hull, upgrade lowest weapon +1 and gain a Rare relic.', zh: '黑匣子零号专属：损失 1 点车体，最低级武器 +1 级并获得 1 件随机稀有遗物。' },
+        requires: (b, run) => onlyChassis(['blackbox'], { en: 'Blackbox-00', zh: '黑匣子零号' })(b, run) ?? needHull(2)(b, run),
+        resolve: (c) => {
+          c.loseHull(1);
+          const up = c.upgradeOutcome(c.lowestUpgradeSlot());
+          const rel = c.randomRelic(['rare'], ' (-1 Hull)', '（-1 车体）');
+          return joinOutcome(up, rel.en, rel.zh);
+        },
+      },
+      {
+        id: 'bb_gold',
+        label: { en: 'Export supply coordinates', zh: '导出加密补给坐标' },
+        hint: { en: 'Gain +90 Gold.', zh: '获得 +90 金币。' },
+        resolve: (c) => {
+          c.gainGold(90);
+          return { en: 'Exported archive coordinates: +90G.', zh: '导出核心库坐标：+90G。' };
+        },
+      },
+    ],
+  },
+  {
+    id: 'revenant_forge',
+    title: { en: 'Crimson Curseforge', zh: '猩红咒炉' },
+    body: {
+      en: 'A furnace burning with cursed embers reveals itself only to a Bloodpact hull. The runes on your armor hunger for another curse.',
+      zh: '一座只对血誓车体显现的猩红熔炉在废墟中燃起，你装甲上的咒纹渴望吞噬更多诅咒。',
+    },
+    accentColor: '#f43f5e',
+    weight: 12,
+    available: (run, pn) => {
+      const pns = pn ? [pn] : runPlayerNums(run);
+      return pns.some((p) => getPlayerBuild(run, p).chassisId === 'revenant');
+    },
+    choices: [
+      {
+        id: 'rev_embrace_curse',
+        label: { en: 'Drink from the Curseforge', zh: '饮下咒炉余火' },
+        hint: { en: 'Bloodpact Husk: gain a random Cursed relic, repair 2 Hull and refill ammo.', zh: '血誓骸骨专属：获得 1 件随机诅咒遗物，恢复 2 点车体并补满弹药。' },
+        requires: onlyChassis(['revenant'], { en: 'Bloodpact Husk', zh: '血誓骸骨' }),
+        resolve: (c) => {
+          const healed = c.repair(2);
+          c.refillAmmo();
+          const extraEn = healed > 0 ? ` (+${healed} Hull, ammo full)` : ' (ammo full)';
+          const extraZh = healed > 0 ? `（+${healed} 车体，弹药补满）` : '（弹药补满）';
+          return c.randomRelic(['cursed'], extraEn, extraZh);
+        },
+      },
+      {
+        id: 'rev_blood_forge',
+        label: { en: 'Temper hull in bloodfire', zh: '血火淬炼武装' },
+        hint: { en: 'Bloodpact Husk: lose 2 Hull, upgrade lowest weapon +1 and gain a Rare relic.', zh: '血誓骸骨专属：损失 2 点车体，最低级武器 +1 级并获得 1 件随机稀有遗物。' },
+        requires: (b, run) => onlyChassis(['revenant'], { en: 'Bloodpact Husk', zh: '血誓骸骨' })(b, run) ?? needHull(3)(b, run),
+        resolve: (c) => {
+          c.loseHull(2);
+          const up = c.upgradeOutcome(c.lowestUpgradeSlot());
+          const rel = c.randomRelic(['rare'], ' (-2 Hull)', '（-2 车体）');
+          return joinOutcome(up, rel.en, rel.zh);
+        },
+      },
+      {
+        id: 'rev_drain',
+        label: { en: 'Collect furnace slag', zh: '收集炉火残渣' },
+        hint: { en: 'Gain +60 Gold.', zh: '获得 +60 金币。' },
+        resolve: (c) => {
+          c.gainGold(60);
+          return { en: 'Gathered cursed slag: +60G.', zh: '收集了咒炉残渣：+60G。' };
         },
       },
     ],

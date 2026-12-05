@@ -230,6 +230,9 @@ export class CoopFlow {
       run.lastCompletedNodeId = node.id;
     }
     run.stats.floorsCleared += 1;
+    if (run.battlePerfect && (node?.type === 'elite' || node?.type === 'boss')) {
+      run.stats.perfectEliteOrBoss = true;
+    }
     applyPostBattleRecovery(this.engine, run);
 
     const wasBoss = node?.type === 'boss';
@@ -264,7 +267,8 @@ export class CoopFlow {
       const m = getMenu(run, pn);
       m.draft = generateDraftOptions(run, isBoss, isElite, this.engine.rng, pn, isCrate, excluded);
       excluded.push(...m.draft);
-      m.draftRerolls = isBoss ? 0 : getRelicStacks(getPlayerBuild(run, pn), 'tactical_blueprint');
+      const pb = getPlayerBuild(run, pn);
+      m.draftRerolls = isBoss ? 0 : getRelicStacks(pb, 'tactical_blueprint') + (pb.chassisId === 'blackbox' ? 1 : 0);
     }
   }
 
@@ -290,7 +294,7 @@ export class CoopFlow {
       for (const pn of runPlayerNums(run)) {
         const m = getMenu(run, pn);
         m.shop = generateShopStock(run, this.engine.rng, pn);
-        m.shopRerollCost = SHOP_PRICES.rerollBase;
+        m.shopRerollCost = getPlayerBuild(run, pn).chassisId === 'blackbox' ? 0 : SHOP_PRICES.rerollBase;
       }
       return;
     }
@@ -393,13 +397,16 @@ export class CoopFlow {
         if (!applyOffer(run, b, item.kind, item.refId, 0, this.engine.rng)) return;
         b.gold -= item.price;
         item.sold = true;
+        if (m.shop && m.shop.length > 0 && m.shop.every((s) => s.sold)) {
+          run.stats.clearedShop = true;
+        }
         this.engine.playSfx('GetCookie');
         break;
       }
       case 'shop_reroll':
         if (run.phase !== 'shop' || m.done || b.gold < m.shopRerollCost || !canRerollShopStock(m.shop)) return;
         b.gold -= m.shopRerollCost;
-        m.shopRerollCost += SHOP_PRICES.rerollStep;
+        m.shopRerollCost = m.shopRerollCost === 0 ? SHOP_PRICES.rerollBase : m.shopRerollCost + SHOP_PRICES.rerollStep;
         m.shop = rerollShopStock(run, m.shop!, this.engine.rng, p);
         break;
       case 'shop_leave':

@@ -1,10 +1,12 @@
 import { DIR_DX, DIR_DY, Direction, MAP_COLS, MAP_ROWS, TILE_SIZE, WeaponType } from '../../../../data/constants';
 import type { BulletEntity, TankEntity } from '../../../../engine/entities';
-import type { GameEngine } from '../../../../engine/gameEngine';
+import type { GameEngine, PlayerInputState } from '../../../../engine/gameEngine';
 import { isIce } from '../../../../engine/tileMap';
-import { FROST_SLOW_MS, FROST_SLOW_PCT, SUB_ARC, SUB_FROST, SUB_MORTAR, isVirtualSub } from '../content/weapons';
-import { getPlayerBuild, hasRelic, maxAmmoFor } from '../state';
+import { FROST_SLOW_MS, FROST_SLOW_PCT, SUB_ARC, SUB_FROST, SUB_LASER, SUB_MORTAR, VIRTUAL_SUB_SPECS, isVirtualSub } from '../content/weapons';
+import { computeEffectiveBuildStats, countCursedRelics } from '../core/statPipeline';
+import { getPlayerBuild, getRelicStacks, hasRelic, maxAmmoFor } from '../state';
 import type { DangerTelegraph, FoeMeta, PlayerBuildState, RunState } from '../types';
+import { fireLaserBeam } from './laserSystem';
 import { pushStrike } from './strikes';
 
 /**
@@ -30,6 +32,124 @@ const MORTAR_BLIND_TILES = 6;
 /** Frost shell slow percent of a sub-weapon level (Lv1 50%, Lv2+ 80%), shared with the enemy Frost tank */
 export function frostSlowPct(level: number): number {
   return FROST_SLOW_PCT[Math.max(1, Math.min(3, level)) - 1];
+}
+
+/** Charge Laser (SUB_LASER) tuning */
+export const LASER_BASE_MAX_CHARGE_MS = 2000;
+export const LASER_OVERCHARGE_BONUS_MS = 2000;
+export const LASER_CHARGE_STEP_MS = 1000;
+export const LASER_QUICK_CHARGE_PCT = 50;
+export const LASER_SPLIT_OFFSET_PX = 20;
+
+export function getLaserMaxChargeMs(b: PlayerBuildState): number {
+  return LASER_BASE_MAX_CHARGE_MS + (hasRelic(b, 'laser_overcharge_cap') ? LASER_OVERCHARGE_BONUS_MS : 0);
+}
+
+export function getLaserChargeSpeedMult(b: PlayerBuildState): number {
+  return 1 + (getRelicStacks(b, 'laser_quick_charge') * LASER_QUICK_CHARGE_PCT) / 100;
+}
+
+/** Fires the player's Charge Laser on release of fireSpecial. Returns total enemies hit by the primary beam. */
+export function firePlayerChargeLaser(
+  engine: GameEngine,
+  run: RunState,
+  tank: TankEntity,
+  b: PlayerBuildState,
+  chargeMs: number
+): number {
+  const level = Math.max(1, Math.min(3, b.subLevel));
+  const chargeBonus = Math.floor(Math.max(0, chargeMs) / LASER_CHARGE_STEP_MS);
+  const revenantBonus = b.chassisId === 'revenant' ? countCursedRelics(b) : 0;
+  const relicBonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0) + revenantBonus;
+  const damage = level + 1 + chargeBonus + relicBonus;
+  const halfWidthPx = level >= 3 ? 8 : level >= 2 ? 6 : 4;
+  const extraShieldStrip = (level >= 3 ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0);
+  const cx = tank.x + 16;
+  const cy = tank.y + 16;
+
+  const hits = fireLaserBeam(engine, run, {
+    ownerId: tank.id,
+    team: tank.team,
+    x: cx,
+    y: cy,
+    dir: tank.dir,
+    damage,
+    pierceWalls: true,
+    halfWidthPx,
+    extraShieldStrip,
+  });
+
+  if (hasRelic(b, 'sig_twin_coil')) {
+    fireLaserBeam(engine, run, {
+      ownerId: tank.id,
+      team: tank.team,
+      x: cx + DIR_DY[tank.dir] * 10,
+      y: cy + DIR_DX[tank.dir] * 10,
+      dir: tank.dir,
+      damage,
+      pierceWalls: true,
+      halfWidthPx,
+      extraShieldStrip,
+    });
+  }
+
+  if (hasRelic(b, 'laser_prism_split')) {
+    for (const sign of [-1, 1]) {
+      fireLaserBeam(engine, run, {
+        ownerId: tank.id,
+        team: tank.team,
+        x: cx + DIR_DY[tank.dir] * sign * LASER_SPLIT_OFFSET_PX,
+        y: cy + DIR_DX[tank.dir] * sign * LASER_SPLIT_OFFSET_PX,
+        dir: tank.dir,
+        damage: 1,
+        pierceWalls: true,
+        halfWidthPx: 3,
+        color: '#c084fc',
+      });
+    }
+  }
+
+  tank.specialAmmo = Math.max(0, tank.specialAmmo - 1);
+  b.specialAmmo = tank.specialAmmo;
+  const stats = computeEffectiveBuildStats(run, b, engine, tank, WeaponType.Explose);
+  const cdUnits = VIRTUAL_SUB_SPECS[SUB_LASER].cooldownBase * (6 - tank.speedLvl) * stats.fireCooldownMult;
+  b.laserCdMs = Math.max(80, Math.round(cdUnits / 1.5));
+  return hits;
+}
+
+/** 50Hz update for player Charge Laser: hold fireSpecial to charge, release to fire. */
+export function updatePlayerChargeLasers(
+  engine: GameEngine,
+  run: RunState,
+  dt: number,
+  p1Input: PlayerInputState,
+  p2Input: PlayerInputState
+): void {
+  if (engine.state !== 'playing') return;
+  for (const pt of engine.tanks) {
+    if (!pt.isPlayer || pt.dead || pt.spawnAnimMs > 0) continue;
+    const b = getPlayerBuild(run, pt.playerNum as 1 | 2);
+    if ((b.laserCdMs ?? 0) > 0) b.laserCdMs = Math.max(0, (b.laserCdMs ?? 0) - dt);
+    if (b.subWeapon !== SUB_LASER) {
+      b.laserChargeMs = 0;
+      continue;
+    }
+    if (engine.holdPlayerMs > 0) continue;
+    const input = pt.playerNum === 1 ? p1Input : p2Input;
+    if (input.fireSpecial) {
+      const maxMs = getLaserMaxChargeMs(b);
+      const step = dt * getLaserChargeSpeedMult(b);
+      if ((b.laserChargeMs ?? 0) > 0) {
+        b.laserChargeMs = Math.min(maxMs, (b.laserChargeMs ?? 0) + step);
+      } else if (pt.specialAmmo > 0 && (b.laserCdMs ?? 0) <= 0) {
+        b.laserChargeMs = Math.min(maxMs, step);
+      }
+    } else if ((b.laserChargeMs ?? 0) > 0) {
+      const charged = b.laserChargeMs ?? 0;
+      b.laserChargeMs = 0;
+      if (pt.specialAmmo > 0) firePlayerChargeLaser(engine, run, pt, b, charged);
+    }
+  }
 }
 
 /** Enemy variant attack tuning (telegraph ms, range, damage) */
@@ -221,7 +341,7 @@ function discardCarrier(engine: GameEngine, carrier: BulletEntity): void {
 export function handlePlayerVirtualSub(engine: GameEngine, run: RunState, tank: TankEntity, b: PlayerBuildState, carrier: BulletEntity): boolean {
   if (!isVirtualSub(b.subWeapon)) return false;
   const level = Math.max(1, Math.min(3, b.subLevel));
-  const bonus = hasRelic(b, 'hot_loaded_rounds') ? 1 : 0;
+  const bonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (b.chassisId === 'revenant' ? countCursedRelics(b) : 0);
   if (b.subWeapon === SUB_MORTAR) {
     discardCarrier(engine, carrier);
     // One guided shell on the nearest enemy at every level; Lv2 widens the blast instead of splitting it

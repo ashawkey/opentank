@@ -75,6 +75,15 @@ export const JAMMER_RELOAD_PCT = 40;
 export const CRYO_AURA_SPEED_PCT = -35;
 const CRYO_AURA_RANGE_PX = 4 * TILE_SIZE;
 
+/** Count of owned Cursed relic stacks (drives Bloodpact Husk passive) */
+export function countCursedRelics(build: PlayerBuildState): number {
+  let n = 0;
+  for (const [id, stacks] of Object.entries(build.relics)) {
+    if (stacks > 0 && getRelicDef(id)?.rarity === 'cursed') n += stacks;
+  }
+  return n;
+}
+
 /** True if a living Cryo Aura elite is within 4 tiles of this tank */
 export function isInCryoAura(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
   for (const em of run.elites) {
@@ -152,6 +161,9 @@ export function computeEffectiveBuildStats(
     acc.rangePct += p.rangePct;
   } else if (weaponForFire !== undefined && build.relics['hot_loaded_rounds']) {
     acc.bulletLifeFlat += 1;
+  }
+  if (build.chassisId === 'revenant' && weaponForFire !== undefined) {
+    acc.bulletLifeFlat += countCursedRelics(build);
   }
   if (weaponForFire === WeaponType.Armor && build.subWeapon === WeaponType.Armor && build.subLevel >= 2) {
     // (+2 damage per level comes from vanilla AP life = 8 + powerLvl * 2)

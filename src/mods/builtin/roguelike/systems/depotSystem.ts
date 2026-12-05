@@ -34,7 +34,7 @@ export const DEPOT_SUPPLY_GOLD = 80;
 
 export function getDepotRepairAmount(run: RunState, playerNum: 1 | 2): number {
   const b = getPlayerBuild(run, playerNum);
-  if (hasRelic(b, 'boss_hyper_overclock')) return 0;
+  if (hasRelic(b, 'boss_hyper_overclock') || b.chassisId === 'revenant') return 0;
   const base = run.protocol >= 8 ? DEPOT_HEAL_PROTOCOL8 : DEPOT_HEAL_BASE;
   return base + getRelicStacks(b, 'field_toolkit');
 }

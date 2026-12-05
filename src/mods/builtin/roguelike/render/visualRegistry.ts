@@ -11,11 +11,12 @@ const WEAPON_NAMES_ZH: Readonly<Record<WeaponType, string>> = {
   [WeaponType.Mine]: '战术地雷',
 };
 
-/** Iron Protocol virtual sub-weapons (6 Mortar, 7 Arc, 8 Frost) */
+/** Iron Protocol virtual sub-weapons (6 Mortar, 7 Arc, 8 Frost, 9 Laser) */
 const VIRTUAL_SUB_NAMES: Readonly<Record<number, { en: string; zh: string }>> = {
   6: { en: 'Mortar', zh: '迫击炮' },
   7: { en: 'Arc Gun', zh: '电弧炮' },
   8: { en: 'Frost Gun', zh: '冰霜炮' },
+  9: { en: 'Laser Cannon', zh: '激光炮' },
 };
 
 export function getLocalizedWeaponName(weapon: SubWeaponId | WeaponType, lang: Lang): string {
@@ -35,6 +36,9 @@ export const CHASSIS_TANK_SPRITE_COL: Readonly<Record<ChassisId, number>> = {
   falcon: 23,    // Sleek silver long-barrel hull
   scavenger: 7,  // Rusty brown salvage hull
   warden: 13,    // Grey double-tracked fortress hull
+  prism: 25,     // Sleek high-tech prism hull
+  blackbox: 11,  // Experimental emerald-trimmed prototype hull
+  revenant: 21,  // Crimson cursed assault hull
 };
 
 /** Sector map node labels / frame tone (glyphs come from RlNodes.png) */
