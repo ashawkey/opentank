@@ -8,6 +8,8 @@ import { createInMemoryTransportPair } from '../../net/transport';
 import { ModHost } from '../modHost';
 import { ironProtocolMod, ROGUELIKE_MOD_ID } from '../builtin/roguelike';
 import { CoopFlow, getDepotRepairAmount } from '../builtin/roguelike/core/coopFlow';
+import { RunScreens } from '../builtin/roguelike/ui/runScreens';
+import type { ModApi } from '../modHost';
 import { getSelectableNodeIds } from '../builtin/roguelike/core/runDirector';
 import { getMenu, getRunState, grantRelicToBuild } from '../builtin/roguelike/state';
 import { DEPOT_SUPPLY_GOLD } from '../builtin/roguelike/systems/depotSystem';
@@ -665,5 +667,63 @@ describe('Iron Protocol co-op flow', () => {
     expect(guestEngine.state).toBe('stage_intro');
     expect(hostEngine.computeSyncHash()).toBe(guestEngine.computeSyncHash());
     expect(desyncs).toBe(0);
+  });
+
+  it('leaving sector_map via summary_title closes the overlay instead of reopening it over Title', () => {
+    const engine = setupEngine(777);
+    engine.startNewGame(false);
+    const flow = flowFor(engine);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
+    expect(getRunState(engine).phase).toBe('sector_map');
+    expect(engine.simulationHeld).toBe(true);
+
+    let openCalls = 0;
+    let closeCalls = 0;
+    const fakeApi = {
+      engine,
+      getLang: () => 'zh' as const,
+      ui: {
+        openOverlay: () => {
+          openCalls++;
+          return { id: 'run', root: {} as HTMLElement, close: () => {} };
+        },
+        closeOverlay: () => {
+          closeCalls++;
+        },
+        closeAllOverlays: () => {},
+      },
+    } as unknown as ModApi;
+
+    const screens = new RunScreens(fakeApi, flow);
+    flow.onChange = () => screens.sync();
+
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    (globalThis as Record<string, unknown>).document = {};
+    try {
+      // Simulate an already-open overlay before clicking "MENU" on sector_map
+      (screens as unknown as { root: unknown }).root = { isConnected: true };
+      flow.dispatch({ t: 'summary_title' });
+
+      expect(engine.state).toBe('title');
+      expect(engine.simulationHeld).toBe(false);
+      expect(getRunState(engine).active).toBe(true);
+      expect(getRunState(engine).phase).toBe('sector_map');
+      expect(openCalls).toBe(0);
+      expect(closeCalls).toBe(1);
+    } finally {
+      if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document;
+      else (globalThis as Record<string, unknown>).document = prevDoc;
+    }
+
+    // Local 2P: backing out of chassis_pick still works after P1 confirmed and P2 is acting
+    engine.startNewGame(true);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    expect(flow.actingPlayer()).toBe(2);
+    flow.dispatch({ t: 'summary_title' });
+    expect(engine.state).toBe('title');
+    expect(engine.simulationHeld).toBe(false);
+    expect(engine.canContinueFromTitle()).toBe(false);
   });
 });

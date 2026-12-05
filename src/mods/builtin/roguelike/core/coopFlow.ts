@@ -468,8 +468,8 @@ export class CoopFlow {
         this.enterDraft(run, true, false);
         return this.commit();
       case 'summary_title':
-        // P1 (host online) leaves the run: from a summary, the map menu or the chassis picker
-        if (p !== 1 || run.phase === 'in_battle') return;
+        // Online: only host (P1) may leave the run; local: either seat shares the same screen
+        if ((this.online && p !== 1) || run.phase === 'in_battle') return;
         run.pendingEffect = 'return_title';
         return this.commit();
     }

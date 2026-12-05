@@ -109,8 +109,9 @@ export class RunScreens {
   sync(): void {
     if (typeof document === 'undefined') return;
     const run = this.flow.run;
-    const menu = run.active && isHeldPhase(run.phase);
-    const waitingForHost = !this.flow.isHost && this.api.engine.simulationHeld && !menu;
+    const held = this.api.engine.simulationHeld;
+    const menu = held && run.active && isHeldPhase(run.phase);
+    const waitingForHost = !this.flow.isHost && held && !menu;
     if (!menu && !waitingForHost) {
       this.close();
       return;
