@@ -81,7 +81,10 @@ export class KeyNav {
   private pads = new Map<number, PadState>();
   private raf = 0;
 
-  constructor(private readonly onMove: () => void) {}
+  constructor(
+    private readonly onMove: () => void,
+    private readonly onFocus?: (el: HTMLElement) => void
+  ) {}
 
   attach(root: HTMLElement): void {
     if (this.root === root) return;
@@ -236,6 +239,7 @@ export class KeyNav {
     if (!next) return;
     this.onMove();
     this.setFocus(next, true);
+    this.onFocus?.(next);
   }
 
   // ---------------------------------------------------------------- focus helpers

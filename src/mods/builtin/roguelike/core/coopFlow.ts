@@ -351,7 +351,7 @@ export class CoopFlow {
 
     switch (a.t) {
       case 'pick_chassis':
-        if (run.phase !== 'chassis_pick' || m.done) return;
+        if (run.phase !== 'chassis_pick') return;
         m.chassis = a.chassis;
         m.done = true;
         break;

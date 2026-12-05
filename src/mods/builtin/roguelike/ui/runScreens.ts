@@ -70,7 +70,6 @@ interface LocalView {
   summaryRecorded: { key: string; unlocks: string[]; points: number } | null;
   lineTimer: ReturnType<typeof setInterval> | null;
   lastKey: string;
-  debugNotice: { en: string; zh: string } | null;
 }
 
 /** Retro cheat codes on the chassis screen (only letters outside WASD / U / J / digits to avoid KeyNav conflicts) */
@@ -88,7 +87,6 @@ export class RunScreens {
     summaryRecorded: null,
     lineTimer: null,
     lastKey: '',
-    debugNotice: null,
   };
 
   /** Retro cheat-code key buffer (active only on chassis_pick) */
@@ -96,7 +94,10 @@ export class RunScreens {
   private cheatListening = false;
 
   /** Keyboard / gamepad focus navigation over the current screen */
-  private readonly nav = new KeyNav(() => this.sfx('Select'));
+  private readonly nav = new KeyNav(
+    () => this.sfx('Select'),
+    (el) => this.onNavFocus(el)
+  );
 
   constructor(private readonly api: ModApi, private readonly flow: CoopFlow) {}
 
@@ -130,7 +131,6 @@ export class RunScreens {
       this.view.lastKey = key;
       this.view.peek = null;
       this.view.mapTab = 'map';
-      this.view.debugNotice = null;
     }
     this.nav.attach(this.root!);
     this.attachCheatListener();
@@ -172,10 +172,6 @@ export class RunScreens {
     if (this.cheatBuf.endsWith(DEBUG_CODE_UNLOCK)) {
       this.cheatBuf = '';
       unlockAllMetaForDebug();
-      this.view.debugNotice = {
-        en: 'DEBUG UNLOCKED: All chassis, Codex, Protocol P10 & 9999 pts!',
-        zh: '调试模式已激活：全底盘、全图鉴、协议 P10 与 9999 黑匣子点数已解锁！',
-      };
       this.sfx('Reware');
       this.sync();
     } else if (this.cheatBuf.endsWith(DEBUG_CODE_RESET)) {
@@ -183,14 +179,24 @@ export class RunScreens {
       resetMetaForDebug();
       this.view.chassisSel = { '1': 'vanguard', '2': 'bastion' };
       this.view.protocol = 0;
-      this.view.debugNotice = {
-        en: 'DEBUG RESET: Meta progression restored to default.',
-        zh: '调试重置：铁血轮回局外进度已恢复初始状态。',
-      };
       this.sfx('Select');
       this.sync();
     }
   };
+
+  /** Arrow-key / D-pad focus on a chassis card updates the right-hand dossier live */
+  private onNavFocus(el: HTMLElement): void {
+    const run = this.flow.run;
+    if (run.phase !== 'chassis_pick' || this.view.chassisTab !== 'deploy') return;
+    const id = el.dataset.chassis as ChassisId | undefined;
+    if (!id) return;
+    const meta = loadMetaProfile();
+    if (!isChassisUnlocked(meta, id)) return;
+    const myKey = this.flow.actingPlayer() === 2 ? '2' : '1';
+    if (this.view.chassisSel[myKey] === id) return;
+    this.view.chassisSel[myKey] = id;
+    this.sync();
+  }
 
   private stopLineTimer(): void {
     if (this.view.lineTimer) clearInterval(this.view.lineTimer);
@@ -323,6 +329,8 @@ export class RunScreens {
   // ---------------------------------------------------------------- chassis pick
 
   private renderChassis(root: HTMLElement, run: RunState): void {
+    const prevListScroll = root.querySelector<HTMLElement>('.rl-chassis-list')?.scrollTop ?? 0;
+    const prevCodexScroll = root.querySelector<HTMLElement>('.rl-scroll')?.scrollTop ?? 0;
     const zh = this.lang === 'zh';
     const lang = this.lang;
     const meta = loadMetaProfile();
@@ -330,11 +338,12 @@ export class RunScreens {
     const myKey = acting === 2 ? '2' : '1';
     const myMenu = getMenu(run, acting);
     const canAct = this.flow.canAct();
-    const selId = myMenu.chassis ?? this.view.chassisSel[myKey];
+    const selId = this.view.chassisSel[myKey];
     const sel = getChassisDef(selId);
     const allPicked = this.flow.waitingOn().length === 0;
+    const viewingDifferent = myMenu.done && myMenu.chassis !== selId;
     // Protocol & deploy are P1's call (P1 is the host online)
-    const canDeploy = acting === 1 && allPicked && (this.flow.isHost || !this.flow.online);
+    const canDeploy = acting === 1 && allPicked && !viewingDifferent && (this.flow.isHost || !this.flow.online);
     const protoInfo = PROTOCOL_LEVELS[this.view.protocol] ?? PROTOCOL_LEVELS[0];
 
     const clearBadge = (id: ChassisId): string => {
@@ -366,7 +375,7 @@ export class RunScreens {
           : hidden
             ? '???'
             : `${resolveLocalizedText(c.unlockRequirement, lang)}${progress ? ` (${progress})` : ''}`;
-        return `<div class="rl-card ${isSel ? 'selected' : 't-silver'}${unlocked && canAct ? '' : unlocked ? ' static-card' : ' locked-readable'}" data-chassis="${c.id}">
+        return `<div class="rl-card ${isSel ? 'selected' : 't-silver'}${unlocked ? '' : ' locked-readable'}" data-chassis="${c.id}">
           ${sprite('Tank', CHASSIS_TANK_SPRITE_COL[c.id] ?? 0, 1, unlocked ? '' : 'rl-sprite-mystery')}
           <div class="rl-card-head">
             <span class="rl-card-title" style="color:${unlocked ? c.accentColor : '#8a8270'}">${titleText}</span>
@@ -406,7 +415,6 @@ export class RunScreens {
               <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(sel.startingSub), 1)}${getLocalizedWeaponName(sel.startingSub, lang)}<span class="sub">${zh ? '副武器' : 'SUB'}</span></div>
               ${startRelics.map((r) => relicRowHtml(r, lang)).join('')}
             </div>
-            ${this.view.debugNotice ? `<div class="rl-outcome" style="margin-top:4px;margin-bottom:0;color:#fde047;border-left-color:#fde047;">★ ${zh ? this.view.debugNotice.zh : this.view.debugNotice.en}</div>` : ''}
             ${this.waitBanner(run)}
           </div>
         </div>`;
@@ -426,8 +434,8 @@ export class RunScreens {
          <span style="overflow:hidden;text-overflow:ellipsis;">${resolveLocalizedText(protoInfo.desc, lang)}</span>`
       : `<span class="rl-row-desc">${zh ? '由 P1 设定协议并出击' : 'P1 sets the protocol and deploys'}</span>`;
 
-    const right = canAct
-      ? `<button class="rl-btn rl-btn-gold" id="rl-chassis-confirm">${zh ? '确认战车 ✓' : 'CONFIRM ✓'}</button>`
+    const right = canAct || viewingDifferent
+      ? `<button class="rl-btn rl-btn-gold" id="rl-chassis-confirm">${viewingDifferent ? (zh ? '更换战车 ✓' : 'SWITCH ✓') : zh ? '确认战车 ✓' : 'CONFIRM ✓'}</button>`
       : canDeploy
         ? `<button class="rl-btn rl-btn-gold" id="rl-chassis-go">${zh ? '出击 ▶' : 'DEPLOY ▶'}</button>`
         : '';
@@ -462,6 +470,11 @@ export class RunScreens {
         </div>
       </div>`;
 
+    const newList = root.querySelector<HTMLElement>('.rl-chassis-list');
+    if (newList && prevListScroll > 0) newList.scrollTop = prevListScroll;
+    const newCodex = root.querySelector<HTMLElement>('.rl-scroll');
+    if (newCodex && prevCodexScroll > 0) newCodex.scrollTop = prevCodexScroll;
+
     this.bind(root, '#rl-cp-deploy', () => {
       this.view.chassisTab = 'deploy';
       this.sync();
@@ -470,18 +483,22 @@ export class RunScreens {
       this.view.chassisTab = 'codex';
       this.sync();
     });
-    if (canAct) {
-      root.querySelectorAll<HTMLElement>('[data-chassis]').forEach((el) => {
-        const id = el.dataset.chassis as ChassisId;
-        if (!isChassisUnlocked(meta, id)) return;
-        el.addEventListener('click', () => {
-          this.sfx('Select');
+    root.querySelectorAll<HTMLElement>('[data-chassis]').forEach((el) => {
+      const id = el.dataset.chassis as ChassisId;
+      if (!isChassisUnlocked(meta, id)) return;
+      el.addEventListener('click', () => {
+        this.sfx('Select');
+        if (this.view.chassisSel[myKey] !== id) {
+          // First click selects & previews without locking or jumping focus
           this.view.chassisSel[myKey] = id;
-          this.nav.prefer('rl-chassis-confirm');
           this.sync();
-        });
+        } else if (myMenu.chassis !== id) {
+          // Second click (or Enter on focused card) confirms / switches chassis
+          this.nav.prefer('rl-chassis-go');
+          this.flow.dispatch({ t: 'pick_chassis', chassis: id });
+        }
       });
-    }
+    });
     this.bind(root, '#rl-proto-dec', () => {
       this.view.protocol = Math.max(0, this.view.protocol - 1);
       this.sync();
