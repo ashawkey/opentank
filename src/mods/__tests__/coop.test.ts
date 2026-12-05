@@ -539,4 +539,131 @@ describe('Iron Protocol co-op flow', () => {
     a.flow.dispatch({ t: 'briefing_take', optionId: optId });
     expect(getRunState(a.engine).phase).toBe('sector_map');
   });
+
+  it('Continue Game and Load Save resume at the Sector Map without entering stage_intro', () => {
+    const engine = setupEngine(31415);
+    engine.startNewGame(false);
+    const flow = flowFor(engine);
+
+    // Backing out of chassis_pick clears hasActiveRun so Continue is not offered
+    flow.dispatch({ t: 'summary_title' });
+    expect(engine.state).toBe('title');
+    expect(engine.canContinueFromTitle()).toBe(false);
+
+    // Start a real run and reach sector_map
+    engine.startNewGame(false);
+    flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    flow.dispatch({ t: 'start_run', protocol: 0 });
+    flow.dispatch({ t: 'briefing_skip' });
+    expect(getRunState(engine).phase).toBe('sector_map');
+    const preBattleHull = getRunState(engine).players['1'].hull;
+
+    // 1. Leave to Title from sector_map -> Continue resumes directly at sector_map (not stage_intro)
+    flow.dispatch({ t: 'summary_title' });
+    expect(engine.state).toBe('title');
+    expect(engine.canContinueFromTitle()).toBe(true);
+    engine.startOrContinueFromTitle(1);
+    expect(engine.state).toBe('title');
+    expect(engine.simulationHeld).toBe(true);
+    expect(getRunState(engine).phase).toBe('sector_map');
+    expect(getRunState(engine).currentNodeId).toBeNull();
+
+    // 2. Enter a Floor 0 combat node, take damage mid-battle, leave to Title -> Continue returns to sector_map with pre-battle hull
+    const firstNode = getRunState(engine).sectorMap!.nodes.find((n) => n.floor === 0)!;
+    flow.dispatch({ t: 'vote_node', nodeId: firstNode.id });
+    expect(getRunState(engine).phase).toBe('in_battle');
+    expect(engine.state).toBe('stage_intro');
+
+    getRunState(engine).players['1'].hull = Math.max(1, preBattleHull - 3);
+    // Exporting a save mid-battle checkpoints at sector_map with pre-battle state
+    const midBattleSave = engine.exportSaveSlot('Iron Protocol');
+    const savedRun = midBattleSave.modData?.[ROGUELIKE_MOD_ID] as ReturnType<typeof getRunState>;
+    expect(savedRun.phase).toBe('sector_map');
+    expect(savedRun.players['1'].hull).toBe(preBattleHull);
+
+    // Returning to Title mid-battle & continuing restores pre-battle sector_map without starting stage_intro
+    engine.returnToTitle();
+    expect(engine.state).toBe('title');
+    engine.startOrContinueFromTitle(1);
+    expect(engine.state).toBe('title');
+    expect(engine.simulationHeld).toBe(true);
+    expect(getRunState(engine).phase).toBe('sector_map');
+    expect(getRunState(engine).players['1'].hull).toBe(preBattleHull);
+
+    // 3. Loading a save (even a legacy save stuck in in_battle) resumes at sector_map without entering stage_intro
+    const freshEngine = setupEngine(99999);
+    const legacySlot = JSON.parse(JSON.stringify(midBattleSave));
+    legacySlot.modData[ROGUELIKE_MOD_ID].phase = 'in_battle';
+    freshEngine.loadSaveSlot(legacySlot);
+    expect(freshEngine.state).toBe('title');
+    expect(freshEngine.simulationHeld).toBe(true);
+    expect(getRunState(freshEngine).phase).toBe('sector_map');
+    expect(getRunState(freshEngine).players['1'].hull).toBe(preBattleHull);
+  });
+
+  it('Online 2P resume loads a saved run (including 1P saves) onto sector_map in sync and lets both peers vote', () => {
+    // Create a 1P save at sector_map
+    const solo = setupEngine(4242);
+    solo.startNewGame(false);
+    const soloFlow = flowFor(solo);
+    soloFlow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+    soloFlow.dispatch({ t: 'start_run', protocol: 0 });
+    soloFlow.dispatch({ t: 'briefing_skip' });
+    const soloSave = solo.exportSaveSlot('Iron Protocol');
+
+    // Resume that save in a 2P online match (host + guest over LockstepSession)
+    const { a, b, advanceClock } = createInMemoryTransportPair({ latencyMs: 10 });
+    const hostEngine = setupEngine(1);
+    const guestEngine = setupEngine(2);
+    let desyncs = 0;
+    const hostS = new LockstepSession('host', a, hostEngine, 'Host', { onDesync: () => desyncs++ });
+    const guestS = new LockstepSession('guest', b, guestEngine, 'Guest', { onDesync: () => desyncs++ });
+    hostS.sendHello();
+    guestS.sendHello();
+    advanceClock(20);
+
+    const cfg: OnlineMatchConfig = {
+      seed: 7777,
+      battleId: ROGUELIKE_BATTLE_ID,
+      difficulty: 2,
+      credits: 3,
+      gameSpeed: 3,
+      startStage: 0,
+      friendlyFire: false,
+      friendlyFlagDamage: false,
+      randomStages: true,
+      p1Name: 'Host',
+      p2Name: 'Guest',
+    };
+    hostS.hostStartMatch(cfg, 3, soloSave);
+    advanceClock(20);
+
+    // Both peers land on sector_map (not stage_intro), upgraded to 2P co-op
+    expect(hostEngine.state).toBe('title');
+    expect(guestEngine.state).toBe('title');
+    expect(hostEngine.simulationHeld).toBe(true);
+    expect(guestEngine.simulationHeld).toBe(true);
+    expect(getRunState(hostEngine).phase).toBe('sector_map');
+    expect(getRunState(guestEngine).phase).toBe('sector_map');
+    expect(getRunState(hostEngine).playerCount).toBe(2);
+    expect(getRunState(guestEngine).playerCount).toBe(2);
+    expect(getMenu(getRunState(hostEngine), 2).done).toBe(false);
+
+    // Both peers vote for the same Floor 0 node -> battle starts in lockstep with identical sync hash
+    const hostFlow = flowFor(hostEngine);
+    const guestFlow = flowFor(guestEngine);
+    const firstNode = getRunState(hostEngine).sectorMap!.nodes.find((n) => n.floor === 0)!;
+    guestFlow.dispatch({ t: 'vote_node', nodeId: firstNode.id });
+    advanceClock(20);
+    expect(getRunState(hostEngine).phase).toBe('sector_map'); // still waiting for Host
+    hostFlow.dispatch({ t: 'vote_node', nodeId: firstNode.id });
+    advanceClock(20);
+
+    expect(hostEngine.simulationHeld).toBe(false);
+    expect(guestEngine.simulationHeld).toBe(false);
+    expect(hostEngine.state).toBe('stage_intro');
+    expect(guestEngine.state).toBe('stage_intro');
+    expect(hostEngine.computeSyncHash()).toBe(guestEngine.computeSyncHash());
+    expect(desyncs).toBe(0);
+  });
 });

@@ -10,6 +10,7 @@ import { renderRoguelikeHud } from './render/hudOverlay';
 import { renderRoguelikePlayfield } from './render/playfieldOverlay';
 import {
   createFreshRunState,
+  createPlayerMenuState,
   getDisplayAuxCore,
   getPlayerBuild,
   anyPlayerHasRelic,
@@ -71,7 +72,7 @@ import {
 } from './systems/specialWeapons';
 import { generateRoguelikeStageForNode } from './systems/stageSystem';
 import { handleSignatureBulletSpawn, handleSignatureHit, handleSignatureKill, updateSignatureRelics } from './systems/signatureRelics';
-import { ROGUELIKE_MOD_ID } from './types';
+import { ROGUELIKE_MOD_ID, type RunState } from './types';
 import { RunScreens } from './ui/runScreens';
 
 export { ROGUELIKE_MOD_ID };
@@ -132,13 +133,51 @@ export const ironProtocolMod: ModPlugin = {
       ui.sync();
     });
 
+    const resumeInRunScreen = (preferStageStartSnapshot: boolean): boolean => {
+      let run = getRunState(engine);
+      if (!run.active || ironProtocolTestOptions.quickStart) return false;
+      const upgradedToCoop = engine.twoPlayerMode && run.playerCount !== 2;
+      if (upgradedToCoop) {
+        run.playerCount = 2;
+      }
+      if (run.phase === 'in_battle') {
+        if (preferStageStartSnapshot) {
+          const snap = engine.getStageStartModData<RunState>(ROGUELIKE_MOD_ID);
+          if (snap && snap.active) {
+            api.setData(snap);
+            run = getRunState(engine);
+            if (upgradedToCoop) run.playerCount = 2;
+          }
+        }
+        run.currentNodeId = run.lastCompletedNodeId;
+        run.pendingEffect = null;
+        flow.enterMap(run);
+      } else if (upgradedToCoop && run.phase === 'sector_map') {
+        flow.enterMap(run);
+      } else if (!run.sectorMap && run.phase !== 'chassis_pick') {
+        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng, run.bossHistory ?? []);
+      }
+      engine.simulationHeld = true;
+      rearmNet();
+      ui.sync();
+      return true;
+    };
+
     // 2. Overlays follow the engine: close on Title, show the defeat summary on Game Over
     api.on('onStateChange', (ctx) => {
       if (ctx.nextState === 'title') {
+        ui.close();
         api.ui.closeAllOverlays();
       } else if (ctx.nextState === 'game_over') {
         const run = getRunState(engine);
         if (run.active) flow.enterDefeat();
+      }
+    });
+
+    // 2b. Continue from Title -> return to the Sector Map (or active intermission overlay) instead of starting a stage directly
+    api.on('onContinueGame', (ctx) => {
+      if (resumeInRunScreen(true)) {
+        ctx.cancelBeginStage = true;
       }
     });
 
@@ -192,13 +231,39 @@ export const ironProtocolMod: ModPlugin = {
       ui.sync();
     });
 
-    // 6. On Save Load -> Ensure valid sector map & re-arm the online link
-    api.on('onLoadSave', () => {
+    // 6. On Save Export / Load -> Always checkpoint & resume at the Sector Map (or active intermission screen), never mid-battle
+    api.on('onExportSave', (ctx) => {
       const run = getRunState(engine);
-      if (run.active && !run.sectorMap) {
-        run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng, run.bossHistory ?? []);
+      if (!run.active || ironProtocolTestOptions.quickStart || run.phase !== 'in_battle') return;
+      const snap = engine.getStageStartModData<RunState>(ROGUELIKE_MOD_ID);
+      const checkpoint: RunState = snap && snap.active ? snap : JSON.parse(JSON.stringify(run));
+      checkpoint.currentNodeId = checkpoint.lastCompletedNodeId;
+      checkpoint.pendingEffect = null;
+      checkpoint.phase = 'sector_map';
+      checkpoint.menu = { '1': createPlayerMenuState(), '2': createPlayerMenuState() };
+      if (checkpoint.playerCount === 1) checkpoint.menu['2'].done = true;
+      ctx.slot.modData = { ...(ctx.slot.modData ?? {}), [ROGUELIKE_MOD_ID]: checkpoint };
+      const prevNode = findSectorNode(checkpoint.sectorMap, checkpoint.currentNodeId);
+      if (prevNode) {
+        ctx.slot.stageNumber = (checkpoint.act - 1) * 12 + prevNode.floor + 1;
+      } else if (checkpoint.sectorMap) {
+        ctx.slot.stageNumber = (checkpoint.act - 1) * 12 + 1;
       }
-      rearmNet();
+    });
+
+    api.on('onLoadSave', (ctx) => {
+      const run = getRunState(engine);
+      if (!run.active) return;
+      if (ironProtocolTestOptions.quickStart) {
+        if (!run.sectorMap) {
+          run.sectorMap = generateSectorMap(run.act, run.protocol, engine.rng, run.bossHistory ?? []);
+        }
+        rearmNet();
+        return;
+      }
+      if (resumeInRunScreen(false)) {
+        ctx.cancelBeginStage = true;
+      }
     });
 
     // 7. Stacked Aux Core Support
@@ -733,6 +798,7 @@ export const ironProtocolMod: ModPlugin = {
     return () => {
       engine.net?.onMessage(ROGUELIKE_MOD_ID, null);
       engine.simulationHeld = false;
+      ui.close();
       api.ui.closeAllOverlays();
     };
   },

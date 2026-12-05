@@ -116,7 +116,8 @@ export class RunScreens {
       return;
     }
     ensureRoguelikeStyles();
-    if (!this.root) {
+    if (!this.root || !this.root.isConnected) {
+      this.root = null;
       this.api.ui.openOverlay(
         OVERLAY_ID,
         (root) => {
@@ -138,7 +139,7 @@ export class RunScreens {
     this.nav.refresh(`${key}:${this.flow.actingPlayer()}:${this.view.peek}:${waitingForHost}`);
   }
 
-  private close(): void {
+  close(): void {
     this.stopLineTimer();
     this.detachCheatListener();
     this.nav.detach();

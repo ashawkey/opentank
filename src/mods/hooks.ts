@@ -22,6 +22,13 @@ export interface NewGameHookContext {
   cancelBeginStage: boolean;
 }
 
+export interface ContinueGameHookContext {
+  engine: GameEngine;
+  startingPlayer: 1 | 2;
+  /** Set to true to defer engine.beginStage() (e.g. return to a Roguelike Sector Map / intermission overlay) */
+  cancelBeginStage: boolean;
+}
+
 export interface CheckTankAuxContext {
   engine: GameEngine;
   tank: TankEntity;
@@ -264,6 +271,8 @@ export interface AfterCookiePickupContext {
 export interface SaveSlotHookContext {
   engine: GameEngine;
   slot: SaveSlotData;
+  /** Only used by onLoadSave: set to true to defer engine.beginStage() (e.g. open a Roguelike Sector Map instead) */
+  cancelBeginStage?: boolean;
 }
 
 export interface RenderHookContext {
@@ -281,6 +290,7 @@ export interface BeforeRenderHudContext extends RenderHookContext {
 
 export interface EngineHookMap {
   onNewGame: NewGameHookContext;
+  onContinueGame: ContinueGameHookContext;
   beforeStageGenerate: BeforeStageGenerateContext;
   afterStageLoad: AfterStageLoadContext;
   beforeStageAdvance: BeforeStageAdvanceContext;

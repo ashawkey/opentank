@@ -585,8 +585,12 @@ export class CoopFlow {
           run.active = false;
           this.engine.net.leaveToLobby();
         } else {
-          // Local: keep run.active when leaving mid-run so Continue on Title resumes cleanly
-          if (!resumable) run.active = false;
+          // Local: keep run.active when leaving mid-run so Continue on Title resumes cleanly;
+          // non-resumable screens (chassis pick / victory / defeat) clear the active run completely
+          if (!resumable) {
+            run.active = false;
+            this.engine.hasActiveRun = false;
+          }
           this.engine.returnToTitle();
         }
       }

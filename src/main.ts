@@ -231,7 +231,8 @@ async function bootstrap(): Promise<void> {
       }
       // Iron Protocol is permadeath: once a battle is lost (results screen starts) the run's saves are gone
       if (isRoguelikeRunLost()) purgeLostRoguelikeRunSaves();
-      if (state === 'stage_intro' && engine.hasActiveRun) {
+      // Vanilla/Random campaigns checkpoint at stage_intro; Roguelike checkpoints at the Sector Map / intermission screens
+      if (state === 'stage_intro' && engine.hasActiveRun && engine.battleMode !== 'roguelike') {
         persistAutoSave();
       }
       if (engine.currentStage?.bgBitmap) void assets.ensureMapImage(engine.currentStage.bgBitmap);

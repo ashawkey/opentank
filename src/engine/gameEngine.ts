@@ -823,6 +823,14 @@ export class GameEngine {
 
     this.paused = false;
     this.playSfx('SignIn');
+    if (this.hooks.has('onContinueGame')) {
+      const ctx = this.hooks.emit('onContinueGame', {
+        engine: this,
+        startingPlayer,
+        cancelBeginStage: false,
+      });
+      if (ctx.cancelBeginStage) return;
+    }
     this.beginStage();
   }
 
@@ -3807,6 +3815,12 @@ export class GameEngine {
     this.highScores = this.highScores.slice(0, 10);
   }
 
+  /** Returns a deep-cloned copy of a mod's pre-stage state snapshot, if one was captured before the current stage. */
+  getStageStartModData<T>(modId: string): T | null {
+    const raw = this.stageStartSnapshot?.modData?.[modId];
+    return raw !== undefined ? (JSON.parse(JSON.stringify(raw)) as T) : null;
+  }
+
   /** Requests the host shell to persist an auto-save snapshot (e.g. between Roguelike DAG nodes) */
   requestAutoSave(): void {
     this.callbacks.onAutoSaveRequest?.();
@@ -3861,10 +3875,14 @@ export class GameEngine {
     ];
     this.modData = slot.modData ? JSON.parse(JSON.stringify(slot.modData)) : {};
     this.simulationHeld = false;
-    if (this.hooks.has('onLoadSave')) {
-      this.hooks.emit('onLoadSave', { engine: this, slot });
-    }
     this.paused = false;
-    this.beginStage();
+    let cancelBeginStage = false;
+    if (this.hooks.has('onLoadSave')) {
+      const loadCtx = this.hooks.emit('onLoadSave', { engine: this, slot, cancelBeginStage: false });
+      cancelBeginStage = Boolean(loadCtx.cancelBeginStage);
+    }
+    if (!cancelBeginStage) {
+      this.beginStage();
+    }
   }
 }
