@@ -963,6 +963,43 @@ textarea {
   color: #efe6cc;
 }
 
+.seed-input-row {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+}
+
+.seed-input-row input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  background: rgba(12, 10, 8, 0.85);
+  border: 1px solid #8a723a;
+  outline: none;
+}
+
+.seed-input-row input:focus {
+  border-color: var(--gold-bright);
+}
+
+.seed-input-row input::placeholder {
+  color: #7a7260;
+  font-weight: 600;
+}
+
+.seed-rand-btn {
+  min-width: 28px;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+
 /* =========================================================
    Help (native CookieHelp / ScreenHelp boards)
    ========================================================= */

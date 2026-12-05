@@ -224,6 +224,7 @@ export interface SaveSlotData {
 
 export interface OnlineMatchConfig {
   seed: number;
+  customSeed?: boolean;
   battleId?: string;
   difficulty: number;
   credits: number;
@@ -556,10 +557,13 @@ export class GameEngine {
     return this.unlockedStages.has(recordIndex);
   }
 
-  startNewGame(twoPlayers: boolean, startStageRecord?: number, startingPlayer: 1 | 2 = 1): void {
+  startNewGame(twoPlayers: boolean, startStageRecord?: number, startingPlayer: 1 | 2 = 1, customSeed?: number): void {
     this.twoPlayerMode = twoPlayers;
     this.difficulty = Math.max(0, Math.min(5, this.options.difficulty));
     this.creditsLeft = this.options.credits;
+    if (customSeed !== undefined) {
+      this.rng.setSeed((customSeed >>> 0) || 1);
+    }
     // Stage.dat Record 0 is Splash Stage (demo) when hasSplashRecord is true; otherwise campaign starts at Record 0!
     const minRec = this.getFirstPlayableStageIndex();
     const requested = startStageRecord ?? Math.max(minRec, this.options.startStage);
@@ -597,6 +601,7 @@ export class GameEngine {
         engine: this,
         twoPlayers,
         startingPlayer,
+        customSeed,
         cancelBeginStage: false,
       });
       if (ngCtx.cancelBeginStage) return;
@@ -655,7 +660,7 @@ export class GameEngine {
       return;
     }
 
-    this.startNewGame(true, config.startStage);
+    this.startNewGame(true, config.startStage, 1, config.customSeed ? config.seed : undefined);
   }
 
   /** Fast 32-bit FNV-1a checksum of core simulation state for lockstep desync detection */

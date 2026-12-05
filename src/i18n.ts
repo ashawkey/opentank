@@ -110,6 +110,8 @@ export interface Translations {
   newGamePlayersLabel: string;
   newGame1P: string;
   newGame2P: string;
+  newGameSeedLabel: string;
+  newGameSeedPlaceholder: string;
   btnStartBattle: string;
   stageProgressHint: string;
   stageEndlessHint: string;
@@ -357,6 +359,8 @@ export const I18N: Record<Lang, Translations> = {
     newGamePlayersLabel: 'Players',
     newGame1P: '1P Solo',
     newGame2P: '2P Co-op',
+    newGameSeedLabel: 'Random Seed',
+    newGameSeedPlaceholder: 'Random if empty',
     btnStartBattle: 'Start Battle',
     stageProgressHint: 'Levels unlock one-by-one as you clear them in game.',
     stageEndlessHint: 'Generates an endless sequence of randomized maps.',
@@ -624,6 +628,8 @@ export const I18N: Record<Lang, Translations> = {
     newGamePlayersLabel: '游戏模式',
     newGame1P: '单人模式',
     newGame2P: '双人合作',
+    newGameSeedLabel: '随机种子',
+    newGameSeedPlaceholder: '留空为随机',
     btnStartBattle: '开始战役',
     stageProgressHint: '关卡将在游戏中逐关解锁（已禁用自由选关）。',
     stageEndlessHint: '每次过关都会程序化生成新的随机战场。',

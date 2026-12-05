@@ -209,10 +209,14 @@ export class CoopFlow {
   // ---------------------------------------------------------------- run lifecycle
 
   /** New run: everyone picks a chassis (P1 sets the protocol). */
-  beginChassisPick(playerCount: 1 | 2): void {
+  beginChassisPick(playerCount: 1 | 2, customSeed?: number): void {
     const run = createFreshRunState('vanguard', 0);
     run.playerCount = playerCount;
     run.phase = 'chassis_pick';
+    if (customSeed !== undefined) {
+      run.seed = (customSeed >>> 0) || 1;
+      run.customSeed = true;
+    }
     this.run = run;
     this.engine.simulationHeld = true;
     this.commit();
@@ -485,8 +489,9 @@ export class CoopFlow {
         fresh.flagHp += WARDEN_BASE_HP_BONUS;
       }
     }
-    if (customSeed !== undefined) {
-      const normalized = (customSeed >>> 0) || 1;
+    const effectiveSeed = customSeed !== undefined ? customSeed : run.customSeed ? run.seed : undefined;
+    if (effectiveSeed !== undefined) {
+      const normalized = (effectiveSeed >>> 0) || 1;
       this.engine.rng.setSeed(normalized);
       fresh.seed = normalized;
       fresh.customSeed = true;

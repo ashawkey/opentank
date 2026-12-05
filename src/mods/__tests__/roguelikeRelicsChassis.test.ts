@@ -51,6 +51,7 @@ import {
   formatChassisUnlockProgress,
   formatUnlockLabel,
   loadMetaProfile,
+  unlockAllMetaForDebug,
 } from '../builtin/roguelike/systems/metaProgression';
 import { getDepotChoices, getDepotRepairAmount } from '../builtin/roguelike/systems/depotSystem';
 import { resetBattlePassives } from '../builtin/roguelike/systems/playerPassives';
@@ -1063,6 +1064,16 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       const chamSub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid).bulletLifeBonus;
       expect(chamMain).toBe(vanMain + 1);
       expect(chamSub).toBe(1);
+    });
+
+    it('unlockAllMetaForDebug unlocks every chassis, relic, boss codex entry, P10 and 9999 pts', () => {
+      const m = createDefaultMetaProfile();
+      unlockAllMetaForDebug(m);
+      expect(m.unlockedChassis.length).toBe(CHASSIS_LIST.length);
+      expect(m.discoveredRelics.length).toBe(RELICS.length);
+      expect(m.maxProtocolUnlocked).toBe(10);
+      expect(m.blackBoxPoints).toBeGreaterThanOrEqual(9999);
+      expect(Object.keys(m.bossStats ?? {}).length).toBeGreaterThanOrEqual(13);
     });
 
     it('Bloodpact Husk passive: +1 main & sub damage per cursed relic and blocks Depot hull repair', () => {

@@ -21,7 +21,7 @@ import { getActiveMarket, getMarketVariant } from '../content/markets';
 import { CoopFlow, DRAFT_SKIP_GOLD, getDepotRepairAmount, isHeldPhase } from '../core/coopFlow';
 import { getSelectableNodeIds } from '../core/runDirector';
 import { CHASSIS_TANK_SPRITE_COL, NODE_VISUALS, getLocalizedWeaponName } from '../render/visualRegistry';
-import { formatSeedCode, getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, parseSeedInput, runPlayerNums, totalGold } from '../state';
+import { formatSeedCode, getMenu, getPlayerBuild, getWeaponLevel, maxAmmoFor, runPlayerNums, totalGold } from '../state';
 import { DEPOT_BASE_REPAIR, DEPOT_SUPPLY_GOLD, describeDepotChoice, getDepotChoices } from '../systems/depotSystem';
 import { canRerollShopStock, getEventChoiceBlock } from '../systems/lootSystem';
 import {
@@ -30,7 +30,9 @@ import {
   isChassisUnlocked,
   loadMetaProfile,
   recordRunCompletion,
+  resetMetaForDebug,
   spendBlackBoxPoints,
+  unlockAllMetaForDebug,
 } from '../systems/metaProgression';
 import type { ChassisId, DepotChoiceId, RelicDef, RoguelikeMetaProfile, RunState } from '../types';
 import {
@@ -63,13 +65,17 @@ interface LocalView {
   chassisTab: 'deploy' | 'codex';
   chassisSel: Record<'1' | '2', ChassisId>;
   protocol: number;
-  seedInput: string;
   /** Lets a finished player browse their partner's shop/reward while waiting (read-only) */
   peek: 1 | 2 | null;
   summaryRecorded: { key: string; unlocks: string[]; points: number } | null;
   lineTimer: ReturnType<typeof setInterval> | null;
   lastKey: string;
+  debugNotice: { en: string; zh: string } | null;
 }
+
+/** Retro cheat codes on the chassis screen (only letters outside WASD / U / J / digits to avoid KeyNav conflicts) */
+const DEBUG_CODE_UNLOCK = 'ironbox';
+const DEBUG_CODE_RESET = 'ironzero';
 
 export class RunScreens {
   private root: HTMLElement | null = null;
@@ -78,12 +84,16 @@ export class RunScreens {
     chassisTab: 'deploy',
     chassisSel: { '1': 'vanguard', '2': 'bastion' },
     protocol: 0,
-    seedInput: '',
     peek: null,
     summaryRecorded: null,
     lineTimer: null,
     lastKey: '',
+    debugNotice: null,
   };
+
+  /** Retro cheat-code key buffer (active only on chassis_pick) */
+  private cheatBuf = '';
+  private cheatListening = false;
 
   /** Keyboard / gamepad focus navigation over the current screen */
   private readonly nav = new KeyNav(() => this.sfx('Select'));
@@ -120,20 +130,67 @@ export class RunScreens {
       this.view.lastKey = key;
       this.view.peek = null;
       this.view.mapTab = 'map';
+      this.view.debugNotice = null;
     }
     this.nav.attach(this.root!);
+    this.attachCheatListener();
     this.render(waitingForHost);
     this.nav.refresh(`${key}:${this.flow.actingPlayer()}:${this.view.peek}:${waitingForHost}`);
   }
 
   private close(): void {
     this.stopLineTimer();
+    this.detachCheatListener();
     this.nav.detach();
     if (this.root) {
       this.api.ui.closeOverlay(OVERLAY_ID);
       this.root = null;
     }
   }
+
+  private attachCheatListener(): void {
+    if (this.cheatListening || typeof window === 'undefined') return;
+    this.cheatListening = true;
+    this.cheatBuf = '';
+    window.addEventListener('keydown', this.onCheatKeyDown);
+  }
+
+  private detachCheatListener(): void {
+    if (!this.cheatListening || typeof window === 'undefined') return;
+    this.cheatListening = false;
+    this.cheatBuf = '';
+    window.removeEventListener('keydown', this.onCheatKeyDown);
+  }
+
+  private onCheatKeyDown = (e: KeyboardEvent): void => {
+    if (this.flow.run.phase !== 'chassis_pick') return;
+    if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    if ((e.target as Element | null)?.closest?.('input, textarea, select')) return;
+    const ch = e.key.length === 1 ? e.key.toLowerCase() : '';
+    if (ch < 'a' || ch > 'z') return;
+    this.cheatBuf = (this.cheatBuf + ch).slice(-12);
+    if (this.cheatBuf.endsWith(DEBUG_CODE_UNLOCK)) {
+      this.cheatBuf = '';
+      unlockAllMetaForDebug();
+      this.view.debugNotice = {
+        en: 'DEBUG UNLOCKED: All chassis, Codex, Protocol P10 & 9999 pts!',
+        zh: '调试模式已激活：全底盘、全图鉴、协议 P10 与 9999 黑匣子点数已解锁！',
+      };
+      this.sfx('Reware');
+      this.sync();
+    } else if (this.cheatBuf.endsWith(DEBUG_CODE_RESET)) {
+      this.cheatBuf = '';
+      resetMetaForDebug();
+      this.view.chassisSel = { '1': 'vanguard', '2': 'bastion' };
+      this.view.protocol = 0;
+      this.view.debugNotice = {
+        en: 'DEBUG RESET: Meta progression restored to default.',
+        zh: '调试重置：铁血轮回局外进度已恢复初始状态。',
+      };
+      this.sfx('Select');
+      this.sync();
+    }
+  };
 
   private stopLineTimer(): void {
     if (this.view.lineTimer) clearInterval(this.view.lineTimer);
@@ -323,15 +380,6 @@ export class RunScreens {
       }).join('');
       const startRelics = sel.startingRelics.map((id) => getRelicDef(id)).filter((r): r is RelicDef => Boolean(r));
       const spd = `${sel.speedBonusPct >= 0 ? '+' : ''}${sel.speedBonusPct}%`;
-      const showSeedBox = this.flow.isHost || !this.flow.online;
-      const seedBox = showSeedBox
-        ? `<div class="rl-seed-row">
-             <span class="rl-stat-lbl">${zh ? '种子' : 'SEED'}</span>
-             <input class="rl-seed-input" id="rl-seed-input" type="text" maxlength="24" value="${escapeAttr(this.view.seedInput)}" placeholder="${zh ? '留空为随机' : 'Random if empty'}" />
-             <button class="rl-btn sm" id="rl-seed-rand" title="${zh ? '随机种子' : 'Random seed'}">🎲</button>
-             ${this.view.seedInput ? `<button class="rl-btn sm" id="rl-seed-clear" title="${zh ? '清空' : 'Clear'}">✕</button>` : ''}
-           </div>`
-        : '';
       body = `
         <div class="rl-chassis-layout">
           <div class="rl-chassis-list">${list}</div>
@@ -358,7 +406,7 @@ export class RunScreens {
               <div class="rl-dossier-mod-row">${glyph(weaponGlyphKey(sel.startingSub), 1)}${getLocalizedWeaponName(sel.startingSub, lang)}<span class="sub">${zh ? '副武器' : 'SUB'}</span></div>
               ${startRelics.map((r) => relicRowHtml(r, lang)).join('')}
             </div>
-            ${seedBox}
+            ${this.view.debugNotice ? `<div class="rl-outcome" style="margin-top:4px;margin-bottom:0;color:#fde047;border-left-color:#fde047;">★ ${zh ? this.view.debugNotice.zh : this.view.debugNotice.en}</div>` : ''}
             ${this.waitBanner(run)}
           </div>
         </div>`;
@@ -390,6 +438,7 @@ export class RunScreens {
           <div class="rl-eyebrow">
             <span>${zh ? '三幕 · 十二层分支战役' : '3 ACTS · 12 FLOORS'}</span><span class="sep">◆</span>
             <span style="color:#fde047">${zh ? `黑匣子 ${meta.blackBoxPoints}` : `BLACK-BOX ${meta.blackBoxPoints}`}</span>
+            ${run.customSeed && run.seed !== undefined ? `<span class="sep">◆</span><span>${zh ? `种子 ${formatSeedCode(run.seed)}` : `SEED ${formatSeedCode(run.seed)}`}</span>` : ''}
           </div>
           <h1 class="rl-hero-title">${title}</h1>
         </div>
@@ -448,26 +497,7 @@ export class RunScreens {
     });
     this.bind(root, '#rl-chassis-go', () => {
       this.sfx('SignIn');
-      const parsedSeed = parseSeedInput(this.view.seedInput);
-      this.flow.dispatch({
-        t: 'start_run',
-        protocol: this.view.protocol,
-        ...(parsedSeed !== null ? { seed: parsedSeed } : {}),
-      });
-    });
-    const seedEl = root.querySelector<HTMLInputElement>('#rl-seed-input');
-    seedEl?.addEventListener('input', () => {
-      this.view.seedInput = seedEl.value;
-    });
-    this.bind(root, '#rl-seed-rand', () => {
-      this.sfx('Select');
-      this.view.seedInput = formatSeedCode(((Date.now() ^ (Math.floor(Math.random() * 0xffffffff))) >>> 0) || 1);
-      this.sync();
-    });
-    this.bind(root, '#rl-seed-clear', () => {
-      this.sfx('Select');
-      this.view.seedInput = '';
-      this.sync();
+      this.flow.dispatch({ t: 'start_run', protocol: this.view.protocol });
     });
     this.bind(root, '#rl-chassis-cancel', () => {
       this.sfx('Select');
@@ -539,8 +569,9 @@ export class RunScreens {
     const lang = this.lang;
     const meta = loadMetaProfile();
     const pn = this.shownPlayer();
+    const m = getMenu(run, pn);
     const canAct = this.interactive();
-    const ids = getMenu(run, pn).briefing ?? [];
+    const ids = m.briefing ?? [];
     const cards = ids
       .map((id) => {
         const opt = getBriefingOption(id);
@@ -548,8 +579,10 @@ export class RunScreens {
         const afford = meta.blackBoxPoints >= opt.cost;
         const clickable = canAct && afford;
         const costLabel = zh ? `消耗 ${opt.cost} 黑匣子` : `SPEND ${opt.cost} PTS`;
-        const footer = `<div class="rl-card-foot" style="color:${afford ? '#fde047' : '#f87171'}">${afford ? costLabel : zh ? `黑匣子不足 (${opt.cost})` : `NEED ${opt.cost} PTS`}</div>`;
-        return `<div class="rl-card t-${opt.tone}${clickable ? '' : ' disabled'}" data-brief="${opt.id}">
+        const footer = canAct
+          ? `<div class="rl-card-cta" style="${afford ? '' : 'color:#f87171;opacity:0.85;'}">${afford ? costLabel : zh ? `黑匣子不足 (${opt.cost})` : `NEED ${opt.cost} PTS`}</div>`
+          : '';
+        return `<div class="rl-card showcase-card t-${opt.tone}${clickable ? '' : canAct ? ' disabled' : ' static-card'}" data-brief="${opt.id}">
           <div style="display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;">
             <span class="rl-icon-well lg w-${opt.tone}" style="width:56px;height:56px;">${glyph(opt.glyphKey, 2)}</span>
             <span class="rl-card-title c-${opt.tone}" style="font-size:13px;white-space:normal;">${resolveLocalizedText(opt.title, lang)}</span>
@@ -561,14 +594,16 @@ export class RunScreens {
         </div>`;
       })
       .join('');
+    const doneNote = m.done ? `<div class="rl-wait-banner done">${zh ? '已就绪' : 'READY'}</div>` : '';
     const body = `
       <div class="rl-gold-frame" style="flex:1;">
         <div class="rl-section-head">
-          <span class="rl-lavender-title">${zh ? '消耗黑匣子点数，选择 1 项初始补给（或直接免费出发）' : 'SPEND BLACK-BOX PTS ON 1 STARTING PACKAGE (OR DEPLOY FREE)'}</span>
-          <span class="rl-head-badge" style="color:#fde047">${zh ? `持有 ${meta.blackBoxPoints} 点` : `${meta.blackBoxPoints} PTS`}</span>
+          <span class="rl-lavender-title">${zh ? '初始特批三选一' : 'PICK 1 PACKAGE'}</span>
+          <span class="rl-head-badge" style="color:#fde047">${zh ? `黑匣子 ${meta.blackBoxPoints}` : `${meta.blackBoxPoints} PTS`}</span>
+          ${this.peekTabs(run)}
         </div>
-        <div class="rl-grid-3">${cards}</div>
-        ${this.waitBanner(run)}
+        <div class="rl-scroll rl-center"><div class="rl-grid-3">${cards}</div></div>
+        ${doneNote || this.waitBanner(run)}
       </div>`;
     const seedTag = run.seed !== undefined ? `<span class="sep">◆</span><span>${zh ? `种子 ${formatSeedCode(run.seed)}` : `SEED ${formatSeedCode(run.seed)}`}</span>` : '';
     const eyebrow = `<span>${zh ? `协议 P${run.protocol}` : `PROTOCOL P${run.protocol}`}</span>${seedTag}`;
@@ -578,15 +613,21 @@ export class RunScreens {
     root.innerHTML = this.screen('rl-bg-title', eyebrow, zh ? '军需官简报' : 'QUARTERMASTER BRIEFING', '', body, right, run);
     this.bindPeek(root);
     if (!canAct) return;
+    let submitted = false;
     root.querySelectorAll<HTMLElement>('[data-brief]').forEach((el) => {
       if (el.classList.contains('disabled')) return;
       el.addEventListener('click', () => {
+        if (submitted) return;
         const opt = getBriefingOption(el.dataset.brief!);
         if (!opt || !spendBlackBoxPoints(opt.cost)) return;
+        submitted = true;
+        el.classList.add('disabled');
         this.flow.dispatch({ t: 'briefing_take', optionId: opt.id });
       });
     });
     this.bind(root, '#rl-brief-skip', () => {
+      if (submitted) return;
+      submitted = true;
       this.sfx('Select');
       this.flow.dispatch({ t: 'briefing_skip' });
     });

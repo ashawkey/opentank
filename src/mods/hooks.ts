@@ -16,6 +16,8 @@ export interface NewGameHookContext {
   engine: GameEngine;
   twoPlayers: boolean;
   startingPlayer: 1 | 2;
+  /** Optional player-entered seed from the New Battle dialog */
+  customSeed?: number;
   /** Set to true to defer engine.beginStage() (e.g. open a Roguelike Chassis Picker / Sector Map first) */
   cancelBeginStage: boolean;
 }

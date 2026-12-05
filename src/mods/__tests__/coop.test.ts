@@ -521,10 +521,10 @@ describe('Iron Protocol co-op flow', () => {
   it('custom seed reproduces identical Act 1 map, boss, and Quartermaster Briefing options', () => {
     const runWithSeed = (seed: number) => {
       const engine = setupEngine(999);
-      engine.startNewGame(false);
+      engine.startNewGame(false, undefined, 1, seed);
       const flow = flowFor(engine);
       flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
-      flow.dispatch({ t: 'start_run', protocol: 0, seed });
+      flow.dispatch({ t: 'start_run', protocol: 0 });
       return { engine, flow, run: getRunState(engine) };
     };
     const a = runWithSeed(20261205);

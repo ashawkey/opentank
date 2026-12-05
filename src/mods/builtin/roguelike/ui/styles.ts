@@ -754,29 +754,6 @@ const CSS_TEXT = `
 .rl-clear-badge.bronze { color: #f59e0b; }
 .rl-clear-badge.silver { color: #7dd3fc; }
 .rl-clear-badge.gold { color: #fde047; box-shadow: 0 0 4px rgba(253, 224, 71, 0.45); }
-.rl-seed-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 5px;
-  padding-top: 4px;
-  border-top: 1px solid #4a3f26;
-}
-.rl-seed-input {
-  flex: 1;
-  min-width: 0;
-  height: 20px;
-  padding: 0 5px;
-  font-family: inherit;
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #fde047;
-  background: rgba(0, 0, 0, 0.7);
-  border: 1px solid #8a723a;
-  outline: none;
-}
-.rl-seed-input:focus { border-color: #fde047; }
-.rl-seed-input::placeholder { color: #7a7260; font-weight: 700; }
 .rl-boss-pill {
   display: inline-block;
   padding: 0 4px;

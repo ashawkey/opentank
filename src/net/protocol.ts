@@ -14,6 +14,7 @@ export interface OnlineLobbyConfig {
   friendlyFire: boolean;
   friendlyFlagDamage?: boolean;
   randomStages: boolean;
+  customSeedText?: string;
   inputDelayTicks: number;
   saveSlotSummary: string | null;
 }

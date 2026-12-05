@@ -1,6 +1,7 @@
 import type { Lang } from '../../../../i18n';
+import { BOSS_LIST } from '../content/bosses';
 import { CHASSIS_LIST } from '../content/chassis';
-import { getRelicDef } from '../content/relics';
+import { RELICS, getRelicDef } from '../content/relics';
 import {
   ChassisId,
   RoguelikeMetaProfile,
@@ -85,6 +86,32 @@ export function spendBlackBoxPoints(cost: number): boolean {
   meta.blackBoxPoints -= cost;
   saveMetaProfile(meta);
   return true;
+}
+
+/** Debug cheat: unlocks all chassis, relics, Boss Codex entries, Protocol P10, and grants 9999 Black-Box pts. */
+export function unlockAllMetaForDebug(meta: RoguelikeMetaProfile = loadMetaProfile()): RoguelikeMetaProfile {
+  meta.unlockedChassis = CHASSIS_LIST.map((c) => c.id);
+  meta.discoveredRelics = RELICS.map((r) => r.id);
+  meta.maxProtocolUnlocked = 10;
+  meta.blackBoxPoints = Math.max(meta.blackBoxPoints, 9999);
+  const bossStats = (meta.bossStats ??= {});
+  for (const b of BOSS_LIST) {
+    const cur = bossStats[b.spec.id];
+    bossStats[b.spec.id] = {
+      seen: Math.max(1, cur?.seen ?? 0),
+      kills: Math.max(1, cur?.kills ?? 0),
+      ...(cur?.perfect ? { perfect: true } : {}),
+    };
+  }
+  saveMetaProfile(meta);
+  return meta;
+}
+
+/** Debug cheat: resets Iron Protocol meta progression back to a fresh profile. */
+export function resetMetaForDebug(): RoguelikeMetaProfile {
+  const fresh = createDefaultMetaProfile();
+  saveMetaProfile(fresh);
+  return fresh;
 }
 
 export function isChassisUnlocked(meta: RoguelikeMetaProfile, id: ChassisId): boolean {

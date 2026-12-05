@@ -332,6 +332,24 @@ async function bootstrap(): Promise<void> {
   const newGameSlotSel = document.getElementById('new-game-slot') as HTMLSelectElement;
   const newGamePlayersSel = document.getElementById('new-game-players') as HTMLSelectElement;
   const newGameDiffSel = document.getElementById('new-game-diff') as HTMLSelectElement;
+  const newGameSeedField = document.getElementById('new-game-seed-field') as HTMLElement;
+  const newGameSeedInput = document.getElementById('new-game-seed') as HTMLInputElement;
+  const btnNewGameSeedRand = document.getElementById('btn-new-game-seed-rand') as HTMLButtonElement;
+
+  const parseNewGameSeed = (raw: string): number | undefined => {
+    const s = raw.trim();
+    if (!s) return undefined;
+    if (/^\d+$/.test(s)) {
+      const n = Number(s);
+      if (Number.isFinite(n)) return (n >>> 0) || 1;
+    }
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0) || 1;
+  };
 
   function applyLanguage(): void {
     const t = tr();
@@ -363,6 +381,8 @@ async function bootstrap(): Promise<void> {
     });
     if (newGamePlayersSel.options[0]) newGamePlayersSel.options[0].textContent = t.newGame1P;
     if (newGamePlayersSel.options[1]) newGamePlayersSel.options[1].textContent = t.newGame2P;
+    newGameSeedInput.placeholder = t.newGameSeedPlaceholder;
+    onlineOptSeed.placeholder = t.newGameSeedPlaceholder;
 
     // Update localized labels inside Online Lobby selects & placeholders
     Array.from(onlineOptDiff.options).forEach((o, i) => {
@@ -1175,6 +1195,8 @@ async function bootstrap(): Promise<void> {
   const updateNewGameBattleDesc = () => {
     const battle = battleManager.getBattle(newGameBattleSel.value) ?? battleManager.getDefaultBattle();
     newGameBattleDesc.textContent = getBattleDesc(battle);
+    const usesSeed = battle.mode === 'roguelike' || battle.mode === 'random';
+    newGameSeedField.classList.toggle('hidden', !usesSeed);
   };
 
   const populateNewGameModal = (preferredBattleId?: string, preferredSlot?: number | 'auto') => {
@@ -1234,11 +1256,16 @@ async function bootstrap(): Promise<void> {
   function openNewGameModal(twoPlayers: boolean, targetSlot?: number | 'auto'): void {
     newGamePlayersSel.value = twoPlayers ? '2' : '1';
     newGameDiffSel.value = String(engine.options.difficulty);
+    newGameSeedInput.value = '';
     populateNewGameModal(engine.battleId, targetSlot);
     openModal(modalNewGame);
   }
 
   newGameBattleSel.addEventListener('change', updateNewGameBattleDesc);
+  btnNewGameSeedRand.addEventListener('click', () => {
+    sound.play('Select');
+    newGameSeedInput.value = String(((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1);
+  });
 
   document.getElementById('btn-new-game-start')!.addEventListener('click', () => {
     void sound.unlock();
@@ -1247,6 +1274,8 @@ async function bootstrap(): Promise<void> {
     const twoPlayers = newGamePlayersSel.value === '2';
     const diff = Number(newGameDiffSel.value);
     const slotVal = newGameSlotSel.value;
+    const customSeed =
+      battle.mode === 'roguelike' || battle.mode === 'random' ? parseNewGameSeed(newGameSeedInput.value) : undefined;
 
     engine.options.difficulty = diff;
     engine.options.startStage = battle.hasSplashRecord ? 1 : 0;
@@ -1260,7 +1289,7 @@ async function bootstrap(): Promise<void> {
     pauseMenuOpen = false;
     renderer.hideCanvasPauseBanner = false;
     closeAllModals();
-    engine.startNewGame(twoPlayers, battle.hasSplashRecord ? 1 : 0);
+    engine.startNewGame(twoPlayers, battle.hasSplashRecord ? 1 : 0, 1, customSeed);
     syncOverlaysWithEngineState();
   });
 
@@ -1392,6 +1421,9 @@ async function bootstrap(): Promise<void> {
   const onlineOptCredits = document.getElementById('online-opt-credits') as HTMLSelectElement;
   const onlineOptBattle = document.getElementById('online-opt-battle') as HTMLSelectElement;
   const onlineOptDelay = document.getElementById('online-opt-delay') as HTMLSelectElement;
+  const onlineSeedField = document.getElementById('online-seed-field') as HTMLElement;
+  const onlineOptSeed = document.getElementById('online-opt-seed') as HTMLInputElement;
+  const btnOnlineSeedRand = document.getElementById('btn-online-seed-rand') as HTMLButtonElement;
   const onlineOptFriendly = document.getElementById('online-opt-friendly') as HTMLInputElement;
   const onlineOptFriendlyFlag = document.getElementById('online-opt-friendly-flag') as HTMLInputElement;
   const onlineOptSave = document.getElementById('online-opt-save') as HTMLSelectElement;
@@ -1402,6 +1434,8 @@ async function bootstrap(): Promise<void> {
     onlineOptCredits,
     onlineOptBattle,
     onlineOptDelay,
+    onlineOptSeed,
+    btnOnlineSeedRand,
     onlineOptFriendly,
     onlineOptFriendlyFlag,
   ];
@@ -1409,6 +1443,8 @@ async function bootstrap(): Promise<void> {
     onlineOptDiff,
     onlineOptCredits,
     onlineOptBattle,
+    onlineOptSeed,
+    btnOnlineSeedRand,
   ];
 
   const btnOnlineBack = document.getElementById('btn-online-back') as HTMLButtonElement;
@@ -1572,6 +1608,8 @@ async function bootstrap(): Promise<void> {
     }
     const activeBattle = battleManager.getBattle(onlineOptBattle.value);
     const isRoguelikeBattle = activeBattle?.mode === 'roguelike';
+    const usesSeed = activeBattle?.mode === 'roguelike' || activeBattle?.mode === 'random';
+    onlineSeedField.classList.toggle('hidden', !usesSeed);
     for (const el of onlineSaveLockedInputs) {
       el.disabled = !isHost || Boolean(slot);
     }
@@ -1594,6 +1632,7 @@ async function bootstrap(): Promise<void> {
       friendlyFire: onlineOptFriendly.checked,
       friendlyFlagDamage: onlineOptFriendlyFlag.checked,
       randomStages: battle.mode === 'random' || battle.mode === 'roguelike',
+      customSeedText: onlineOptSeed.value.trim(),
       inputDelayTicks: Number(onlineOptDelay.value) || 3,
       saveSlotSummary: summary,
     };
@@ -1605,6 +1644,14 @@ async function bootstrap(): Promise<void> {
     onlineOptSpeed.value = String(cfg.gameSpeed);
     if (cfg.battleId && Array.from(onlineOptBattle.options).some((o) => o.value === cfg.battleId)) {
       onlineOptBattle.value = cfg.battleId;
+    }
+    const activeBattle = battleManager.getBattle(onlineOptBattle.value);
+    onlineSeedField.classList.toggle(
+      'hidden',
+      !(activeBattle?.mode === 'roguelike' || activeBattle?.mode === 'random')
+    );
+    if (onlineSession?.role === 'guest' || cfg.customSeedText !== undefined) {
+      onlineOptSeed.value = cfg.customSeedText ?? '';
     }
     onlineOptFriendly.checked = cfg.friendlyFire;
     onlineOptFriendlyFlag.checked = cfg.friendlyFlagDamage ?? false;
@@ -1897,6 +1944,7 @@ async function bootstrap(): Promise<void> {
       friendlyFire: engine.options.friendlyFire,
       friendlyFlagDamage: engine.options.friendlyFlagDamage,
       randomStages: engine.battleMode === 'random' || engine.battleMode === 'roguelike',
+      customSeedText: '',
       inputDelayTicks: 3,
       saveSlotSummary: null,
     });
@@ -2079,6 +2127,19 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  onlineOptSeed.addEventListener('input', () => {
+    if (onlineSession?.role === 'host' && onlineSession.phase === 'lobby') {
+      onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+    }
+  });
+
+  btnOnlineSeedRand.addEventListener('click', () => {
+    if (onlineSession?.role !== 'host' || onlineSession.phase !== 'lobby') return;
+    sound.play('Select');
+    onlineOptSeed.value = String(((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1);
+    onlineSession.sendLobbyConfig(readLobbyConfigFromUI());
+  });
+
   btnOnlineStart.addEventListener('click', () => {
     if (!onlineSession || onlineSession.role !== 'host' || onlineSession.phase !== 'lobby') return;
     sound.play('Select');
@@ -2089,9 +2150,12 @@ async function bootstrap(): Promise<void> {
     if (btnOnlineStart.disabled) return;
     syncRoguelikeModForBattle(chosenBattle);
     engine.setBattle(chosenBattle);
-    const seed = ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1;
+    const usesSeed = !slot && (chosenBattle.mode === 'roguelike' || chosenBattle.mode === 'random');
+    const parsedCustom = usesSeed ? parseNewGameSeed(onlineOptSeed.value) : undefined;
+    const seed = parsedCustom ?? (((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 1);
     const config: OnlineMatchConfig = {
       seed,
+      ...(parsedCustom !== undefined ? { customSeed: true } : {}),
       battleId: chosenBattle.id,
       difficulty: lobby.difficulty,
       credits: lobby.credits,

@@ -127,7 +127,7 @@ export const ironProtocolMod: ModPlugin = {
       ctx.cancelBeginStage = true;
       rearmNet();
       // Online: the host owns the run; the guest waits for the host's first snapshot
-      if (flow.isHost) flow.beginChassisPick(playerCount);
+      if (flow.isHost) flow.beginChassisPick(playerCount, ctx.customSeed);
       else engine.simulationHeld = true;
       ui.sync();
     });
