@@ -196,7 +196,7 @@ describe('Black Market variants', () => {
           expect(relics.filter((r) => r.rarity === 'common' || r.rarity === 'rare').length).toBe(3);
           expect(stock.length).toBe(6);
           for (const s of stock.filter((s) => s.kind === 'relic' && getRelicDef(s.refId)!.rarity === 'cursed')) {
-            expect(s.price).toBe(Math.round((SHOP_PRICES.common * 0.5 * getShopPriceMult(a, build)) / 5) * 5);
+            expect(s.price).toBe(Math.round((SHOP_PRICES.common * 0.75 * getShopPriceMult(a, build)) / 5) * 5);
           }
         } else {
           expect(relics.length).toBe(2);
@@ -305,31 +305,62 @@ describe('Sub-weapon refits', () => {
 });
 
 describe('Sector map node distribution', () => {
-  it('fewer depots, more shops; floor 5 has no depots, floor 10 is all depots, shops get a market variant', () => {
+  it('enforces Slay-the-Spire ratios, no consecutive utility/elite nodes, sibling diversity, and market variants', () => {
     let depots = 0;
     let shops = 0;
-    const N = 100;
+    let combats = 0;
+    let events = 0;
+    let nonBossTotal = 0;
+    const isUtility = (t: string) => t === 'shop' || t === 'depot';
+    const isCombat = (t: string) => t === 'skirmish' || t === 'blitz' || t === 'elite' || t === 'vault';
+    const N = 200;
     for (let i = 0; i < N; i++) {
       const map = generateSectorMap(1 + (i % 3), i % 4, new DelphiRng(500 + i * 31));
       const byId = new Map(map.nodes.map((n) => [n.id, n]));
+      let mapShops = 0;
+      let mapElites = 0;
       for (const n of map.nodes) {
+        if (n.type !== 'boss') nonBossTotal++;
         if (n.type === 'depot') depots++;
         if (n.type === 'shop') {
           shops++;
+          mapShops++;
           expect(MARKET_VARIANTS.map((v) => v.id)).toContain(n.envTag);
         }
-        if (n.floor === 5) expect(['shop', 'vault']).toContain(n.type);
+        if (n.type === 'elite') mapElites++;
+        if (isCombat(n.type)) combats++;
+        if (n.type === 'event') events++;
+        if (n.floor === 5) expect(n.type).toBe('vault');
         if (n.floor === 10) expect(n.type).toBe('depot');
-        if (n.floor === 9) expect(n.type).not.toBe('depot');
+        if (n.floor === 9) {
+          expect(n.type).not.toBe('depot');
+          expect(n.type).not.toBe('shop');
+        }
+        const seenChildSpecial = new Set<string>();
         for (const nid of n.nextIds) {
           const next = byId.get(nid)!;
-          if (n.type === 'shop') expect(next.type).not.toBe('shop');
-          if (n.type === 'depot') expect(next.type).not.toBe('depot');
+          // No consecutive utility nodes (shop/depot -> shop/depot) or consecutive elites
+          if (isUtility(n.type)) expect(isUtility(next.type), `${n.type} -> ${next.type}`).toBe(false);
+          if (n.type === 'elite') expect(next.type).not.toBe('elite');
+          // No two children of the same parent share a special type
+          if (next.type === 'shop' || next.type === 'depot' || next.type === 'elite' || next.type === 'blitz') {
+            if (next.floor !== 10) {
+              expect(seenChildSpecial.has(next.type), `duplicate sibling ${next.type}`).toBe(false);
+              seenChildSpecial.add(next.type);
+            }
+          }
         }
       }
+      expect(mapShops).toBeGreaterThanOrEqual(1);
+      expect(mapElites).toBeGreaterThanOrEqual(1);
     }
-    expect(depots / N).toBeLessThanOrEqual(4.5);
-    expect(shops / N).toBeGreaterThanOrEqual(3.5);
+    // Balanced Slay-the-Spire style distribution: combat ~60%, events ~22%+, shops/depots well-paced
+    expect(combats / nonBossTotal).toBeGreaterThanOrEqual(0.55);
+    expect(combats / nonBossTotal).toBeLessThanOrEqual(0.65);
+    expect(events / nonBossTotal).toBeGreaterThanOrEqual(0.2);
+    expect(shops / N).toBeGreaterThanOrEqual(2.0);
+    expect(shops / N).toBeLessThanOrEqual(3.5);
+    expect(depots / N).toBeLessThanOrEqual(5.5);
   });
 
   it('draws Act Laws when advancing to the next Act', () => {

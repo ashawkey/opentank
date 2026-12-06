@@ -72,7 +72,8 @@ function mirrorSpecial(engine: GameEngine, tank: TankEntity, weapon: WeaponType,
       }
       break;
     case WeaponType.Armor:
-      bossShell(engine, tank, WeaponType.Armor, dir, { life: 6 + level * 2 });
+      // Cap copied AP life below 6 so it never permanently shatters the player's Moon Shield relic
+      bossShell(engine, tank, WeaponType.Armor, dir, { life: Math.min(5, 3 + level) });
       break;
     case WeaponType.Mine: {
       const prev = tank.powerLvl;

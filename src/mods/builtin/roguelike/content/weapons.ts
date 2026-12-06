@@ -100,9 +100,9 @@ export const MAIN_GUNS: readonly MainGunDef[] = [
     id: 'gatling',
     name: { en: 'Gatling Cannon', zh: '转轮机炮' },
     levels: [
-      { en: '20-round belt, very fast fire, long reload, range -30%.', zh: '20 发弹链，极快射速但换弹很慢，射程 -30%。' },
-      { en: '30-round belt, wave-pattern stream.', zh: '30 发弹链，波浪式连射。' },
-      { en: '40-round belt, spraying wave stream, range -25%.', zh: '40 发弹链，波浪扫射（带散布），射程 -25%。' },
+      { en: '16-round belt, fast fire, long reload, range -30%.', zh: '16 发弹链，高射速但换弹较慢，射程 -30%。' },
+      { en: '20-round belt, wave-pattern stream.', zh: '20 发弹链，波浪式连射。' },
+      { en: '26-round belt, tight spraying stream, range -30%.', zh: '26 发弹链，紧凑波浪扫射，射程 -30%。' },
     ],
   },
   {
@@ -175,9 +175,9 @@ const MAIN_PROFILES: Readonly<Record<MainGunId, Levels>> = {
     P({ mag: 6, intervalMs: 460, reloadMs: 2100, rangePct: -45, shells: fan([0, -4, 4, -8, 8]) }),
   ],
   gatling: [
-    P({ mag: 20, intervalMs: 160, reloadMs: 2800, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
-    P({ mag: 30, intervalMs: 130, reloadMs: 2800, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
-    P({ mag: 40, intervalMs: 110, reloadMs: 2800, rangePct: -25, bulletSpeedPct: -15, muzzle: 'spray' }),
+    P({ mag: 16, intervalMs: 185, reloadMs: 2900, rangePct: -30, bulletSpeedPct: -15, muzzle: 'alternate' }),
+    P({ mag: 20, intervalMs: 165, reloadMs: 2900, rangePct: -30, bulletSpeedPct: -15, muzzle: 'wave' }),
+    P({ mag: 26, intervalMs: 150, reloadMs: 3000, rangePct: -30, bulletSpeedPct: -15, muzzle: 'spray' }),
   ],
   ricochet: [
     P({ mag: 6, intervalMs: 370, reloadMs: 1700, bounces: 1 }),
@@ -209,7 +209,7 @@ export function getMuzzleSway(pattern: MuzzlePattern, shotIndex: number): { off:
     case 'wave':
       return { off: WAVE_TABLE[i] * 8, spread: 0 };
     case 'spray':
-      return { off: SPRAY_TABLE[i] * 4, spread: SPRAY_TABLE[i] };
+      return { off: SPRAY_TABLE[i] * 2, spread: Math.trunc(SPRAY_TABLE[i] / 2) };
     default:
       return { off: 0, spread: 0 };
   }

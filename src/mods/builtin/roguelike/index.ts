@@ -50,6 +50,7 @@ import {
   sanitizeRoguelikeCookie,
 } from './systems/lootSystem';
 import {
+  absorbArmoredSoftHit,
   adjustEnemyAi,
   adjustEnemyFire,
   anyEliteWith,
@@ -478,15 +479,8 @@ export const ironProtocolMod: ModPlugin = {
 
         // Prism Striker Refraction: 50% chance for normal enemy shells to deflect for 0 damage
         if (b.chassisId === 'prism' && ctx.attackerTeam === 0) {
-          const shell = engine.bullets.find(
-            (bl) =>
-              !bl.dead &&
-              bl.ownerId === ctx.attackerId &&
-              bl.weapon === WeaponType.Normal &&
-              Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 &&
-              Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24
-          );
-          if (shell && engine.rng.random(100) < PRISM_REFRACT_PCT) {
+          const isNormalShell = ctx.sourceBullet?.weapon === WeaponType.Normal;
+          if (isNormalShell && engine.rng.random(100) < PRISM_REFRACT_PCT) {
             ctx.cancel = true;
             engine.playSfx('HitWall2');
             engine.spawnFloatingText('REFRACT', ctx.tank.x, ctx.tank.y - 10, 'Text2', {
@@ -542,17 +536,14 @@ export const ironProtocolMod: ModPlugin = {
       // Enemy taking damage from a Player
       if (ctx.attackerTeam === 1 || ctx.attackerTeam === 2) {
         const b = getPlayerBuild(run, ctx.attackerTeam);
-        if (!isShockwaveDamageActive && interceptEnemyHit(engine, run, ctx.tank, ctx.damage, ctx.attackerId)) {
+        if (!isShockwaveDamageActive && interceptEnemyHit(engine, run, ctx.tank, ctx.attackerId, ctx.sourceBullet)) {
           ctx.cancel = true;
           return;
         }
-        let hitByFrost = false;
         const bitingCold = hasRelic(b, 'frost_biting_cold');
-        for (const bl of engine.bullets) {
-          if (!bl.dead && bl.ownerId === ctx.attackerId && Math.abs(bl.x + 8 - (ctx.tank.x + 16)) <= 24 && Math.abs(bl.y + 8 - (ctx.tank.y + 16)) <= 24) {
-            if (frostShellLevel(run, bl.id) > 0) hitByFrost = true;
-            onFrostShellHit(run, bl.id, ctx.tank, bitingCold ? 2 : 1);
-          }
+        const hitByFrost = !!(ctx.sourceBullet && frostShellLevel(run, ctx.sourceBullet.id) > 0);
+        if (hitByFrost && ctx.sourceBullet) {
+          onFrostShellHit(run, ctx.sourceBullet.id, ctx.tank, bitingCold ? 2 : 1);
         }
         if (hitByFrost && !bitingCold && !isShockwaveDamageActive && !consumeFrostHitDamage(run, ctx.tank)) {
           ctx.cancel = true;
@@ -567,8 +558,13 @@ export const ironProtocolMod: ModPlugin = {
         const bossMeta = run.bosses.find((bm) => bm.tankId === ctx.tank.id);
         const isBoss = !!bossMeta;
         if (isBoss || run.elites.some((em) => em.tankId === ctx.tank.id)) dmg += getRelicStacks(b, 'hunter_protocol');
-        dmg += getExpansionBonusDamage(engine, b, ctx.tank, ctx.attackerId);
+        dmg += getExpansionBonusDamage(engine, b, ctx.tank, ctx.attackerId, ctx.sourceBullet);
         dmg += handleSignatureHit(engine, run, b, ctx.tank, ctx.attackerId);
+        // Armored elite affix: checked after relic/chassis bonuses so boosted rounds are not swallowed as 1-dmg hits
+        if (!isShockwaveDamageActive && absorbArmoredSoftHit(engine, run, ctx.tank, dmg)) {
+          ctx.cancel = true;
+          return;
+        }
         // Vanguard Link elite affix: -1 damage (min 1) while any ordinary ally is within 5 tiles
         const eliteMeta = run.elites.find((em) => em.tankId === ctx.tank.id);
         if (eliteMeta?.affixes.includes('vanguard_link')) {

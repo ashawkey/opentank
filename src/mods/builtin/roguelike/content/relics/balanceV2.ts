@@ -156,4 +156,12 @@ export const BALANCE_V2_RELICS: readonly RelicDef[] = [
     visualKey: 'relic_laser_prism_split',
     tags: ['damage', 'sub:laser'],
   },
+  {
+    id: 'recon_radar',
+    rarity: 'common',
+    name: { en: 'Recon Radar', zh: '侦察雷达' },
+    description: { en: 'Field Event (?) nodes never trigger Elite Ambushes.', zh: '进入战地奇遇（?）节点时，不会触发精英伏击。' },
+    visualKey: 'relic_recon_radar',
+    tags: ['economy', 'elite'],
+  },
 ];

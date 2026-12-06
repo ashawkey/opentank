@@ -16,9 +16,10 @@ import { hasActLaw } from '../content/actLaws';
 import { actPoolOf, getBossBehavior } from '../content/bosses';
 import { blockAt, blockBehind, canPlaceMineAt, placeMine, spawnFireBlock, spawnFireCross } from '../content/bosses/common';
 import { getActiveVault } from '../content/vaults';
+import { CRATE_COOKIE, pruneVaultCrates, resetVaultState } from '../content/vaultCrates';
 import { BOSS_SUMMON_INTERVAL_MS, getNearestPlayer } from './aiUtil';
 import { resolveLocalizedText } from '../../../modHost';
-import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subCarrierWeapon } from '../content/weapons';
+import { MAIN_GUNS, SUB_WEAPONS, getMainGunDef, getMainGunProfile, getMuzzleSway, ammoPrinterTicks, shellRecyclerShots, subAmmoBase, subCarrierWeapon } from '../content/weapons';
 import { getLocalizedWeaponName } from '../render/visualRegistry';
 import { computeEffectiveBuildStats, isNearFire } from '../core/statPipeline';
 import {
@@ -36,9 +37,9 @@ import {
   switchMainGun,
   syncBuildCapacities,
 } from '../state';
-import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState } from '../types';
+import type { EliteAffixId, EnemyShield, PendingVolley, PlayerBuildState, RunState, VaultCrateKind } from '../types';
 import { spawnScrapCoin, updateScrapCoins } from './lootSystem';
-import { applyBattleStartLaws, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
+import { applyBattleStartLaws, hasLiveNullifyElite, onEnemyKilled, rollEliteAffixes, spawnScout, updateFoes } from './foeSystem';
 import { grantSubAmmoOnKill, refillMagazine, resetBattlePassives, returnOneRound, updatePlayerPassives } from './playerPassives';
 import { chillFoe, frostShellLevel, getFoe, handlePlayerVirtualSub, onFrostShellKill } from './specialWeapons';
 import { isStrike, pushStrike, resolveStrike, trackStrike } from './strikes';
@@ -91,6 +92,8 @@ export function mineBlastDamage(level: number): number {
   return Math.max(1, Math.round(((250 + lvl * 25) * 1000) / 100000 + 0.25));
 }
 
+let frostShatterActive = false;
+
 /** Applies mine blast damage that the engine explosion would skip (boss phase invulnerability / shield layers) */
 export function applyMineBlast(
   engine: GameEngine,
@@ -141,7 +144,11 @@ function updateEnemyShields(engine: GameEngine, run: RunState, dt: number): void
     }
   };
   for (const em of run.elites) regen(em.shield, ENEMY_SHIELD_REGEN_MS.elite, em.tankId);
-  for (const bm of run.bosses) regen(bm.shield, ENEMY_SHIELD_REGEN_MS.boss, bm.tankId);
+  for (const bm of run.bosses) {
+    // Hive Carrier manages its own hatch-driven shield regeneration timer
+    if (bm.bossId === 'hive_carrier') continue;
+    regen(bm.shield, ENEMY_SHIELD_REGEN_MS.boss, bm.tankId);
+  }
 }
 
 function buildForPlayerTank(run: RunState, tank: TankEntity): PlayerBuildState {
@@ -209,6 +216,40 @@ export function handleRoguelikeMineTrigger(engine: GameEngine, run: RunState, mi
   });
 }
 
+/** Dynamic kill target per treasure crate in Timed Annihilation (blitz), scaling by Act, player count, and Protocol */
+export function getBlitzKillStep(act: number, playerCount: 1 | 2, protocol = 0): number {
+  const actClamped = Math.max(1, act);
+  const baseSolo = actClamped <= 3 ? 6 + actClamped * 4 : 18 + (actClamped - 3) * 3;
+  const protoBonus = Math.floor(Math.max(0, protocol) / 3);
+  const solo = baseSolo + protoBonus;
+  return playerCount === 2 ? Math.round(solo * 1.5) : solo;
+}
+
+const BLITZ_CRATE_LIFE_MS = 25000;
+
+function rollBlitzCrateKind(engine: GameEngine): VaultCrateKind {
+  const r = engine.rng.random(100);
+  if (r < 45) return 'gold';
+  if (r < 75) return 'relic';
+  return 'repair';
+}
+
+function spawnBlitzMilestoneCrate(engine: GameEngine, run: RunState, originX: number, originY: number): void {
+  if (!run.vault) resetVaultState(run);
+  const kind = rollBlitzCrateKind(engine);
+  const before = engine.cookies.length;
+  engine.spawnCookieAt(originX, originY, CRATE_COOKIE, BLITZ_CRATE_LIFE_MS);
+  if (engine.cookies.length > before) {
+    const last = engine.cookies[engine.cookies.length - 1];
+    last.hideSprite = true;
+    run.vault!.crates[String(last.id)] = kind;
+    engine.playSfx('GetCookie');
+    const en = kind === 'relic' ? 'RELIC CRATE DROP!' : kind === 'repair' ? 'REPAIR CRATE DROP!' : 'GOLD CRATE DROP!';
+    const zh = kind === 'relic' ? '遗物宝箱空投！' : kind === 'repair' ? '维修宝箱空投！' : '金币宝箱空投！';
+    engine.spawnFloatingText(en, originX - 24, originY - 14, 'Text', { kind: 'localized', en, zh });
+  }
+}
+
 /** Called from afterStageLoad to initialize battle runtime state, Elites, Vault treasures, and Act Bosses */
 export function initRoguelikeBattleField(engine: GameEngine, run: RunState): void {
   run.coins = [];
@@ -233,8 +274,26 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
   const isElite = run.battleNodeType === 'elite';
   const isVault = run.battleNodeType === 'vault';
 
+  if (run.battleWasEventAmbush) {
+    engine.playSfx('SignIn');
+    engine.spawnFloatingText('ELITE AMBUSH!', 260, 180, 'Text', {
+      kind: 'localized',
+      en: 'ELITE AMBUSH!',
+      zh: '遭遇精英伏击！',
+    });
+  }
+
   run.battleNoFlag = isBlitz || isBoss;
   run.battleSurvivalTargetMs = isBlitz ? 45000 : 0;
+  if (isBlitz) {
+    const twoP: 1 | 2 = run.playerCount === 2 || engine.twoPlayerMode || engine.players[1]?.joined ? 2 : 1;
+    run.battleBlitzKills = 0;
+    run.battleBlitzNextMilestone = getBlitzKillStep(run.act, twoP, run.protocol);
+    resetVaultState(run);
+  } else {
+    run.battleBlitzKills = undefined;
+    run.battleBlitzNextMilestone = undefined;
+  }
 
   // Flagless nodes (Blitz / Boss) remove the base entirely; otherwise only a short opening grace period
   if (run.battleNoFlag) engine.removeFlag();
@@ -268,7 +327,7 @@ export function initRoguelikeBattleField(engine: GameEngine, run: RunState): voi
         const subPool = SUB_WEAPONS.filter((w) => w !== b.subWeapon);
         if (subPool.length > 0) b.subWeapon = subPool[engine.rng.random(subPool.length)];
       }
-      b.specialAmmo = maxAmmoFor(b.subWeapon, b);
+      b.specialAmmo = Math.max(b.specialAmmo, subAmmoBase(b.subWeapon));
       shiftedNotice = true;
     }
 
@@ -367,10 +426,14 @@ export function promoteTankToElite(engine: GameEngine, run: RunState, tank: Tank
 /** Boss summons 2 escorts from the top spawn points every 20s (keeps pressure on during long fights) */
 function updateBossSummons(engine: GameEngine, run: RunState, dt: number): void {
   if (engine.state !== 'playing' || engine.holdEnemyMs > 0) return;
+  const bossIds = new Set(run.bosses.map((bm) => bm.tankId));
   for (const bm of run.bosses) {
     bm.summonCdMs -= dt;
     if (bm.summonCdMs > 0) continue;
     bm.summonCdMs = Math.round(BOSS_SUMMON_INTERVAL_MS * (bm.enraged ? 0.75 : 1));
+    // Soft cap on live non-boss escorts so long fights don't flood the arena
+    const liveEscorts = engine.tanks.filter((t) => !t.isPlayer && !t.dead && !bossIds.has(t.id)).length;
+    if (liveEscorts >= 8) continue;
     const pool = run.act === 1 ? [0, 1, 4, 5] : run.act === 2 ? [4, 5, 8, 9] : [8, 9, 20, 21];
     for (const tx of [4, 36]) {
       const escort = createEnemyTank(
@@ -400,15 +463,17 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
   // 1. Scrap Coins magnet & pickup
   updateScrapCoins(engine, run, dt);
 
-  // 2. Survival Blitz timer & endless enemy pool top-up
+  // 2. Timed Annihilation (blitz) timer, endless enemy pool top-up & crate pruning
   if (run.battleNodeType === 'blitz' && engine.state === 'playing') {
     run.battleSurvivalElapsedMs += dt;
-    if (engine.enemyPool.length < 4) {
-      for (let i = 0; i < 6; i++) {
-        engine.enemyPool.push(engine.rng.random(Math.min(24, 8 + run.act * 6)));
+    if (engine.enemyPool.length < 8) {
+      const maxArch = Math.min(24, 8 + run.act * 6);
+      for (let i = 0; i < 10; i++) {
+        engine.enemyPool.push(engine.rng.random(maxArch));
       }
       engine.enemiesRemainingToSpawn = engine.enemyPool.length;
     }
+    if (engine.tickCount % 25 === 0) pruneVaultCrates(engine, run);
   }
 
   // 3. Player passives & timers
@@ -462,14 +527,15 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
     // Paused while enemies are EMP-frozen so EMP Capacitor + Dynamo cannot loop indefinitely.
     const dynamo = getRelicStacks(b, 'shield_regenerator');
     const paperHull = hasRelic(b, 'cursed_paper_hull');
-    if ((dynamo > 0 || paperHull) && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0) {
+    const nullified = hasLiveNullifyElite(engine, run);
+    if ((dynamo > 0 || paperHull) && b.shield < b.maxShield && engine.state === 'playing' && engine.holdEnemyMs <= 0 && !nullified) {
       const moving = pt.speed > 0;
       if (!paperHull && moving) {
         b.shieldRegenTimerMs = 0;
       } else {
         const dynamoDelay =
           dynamo > 0 && !moving ? SHIELD_REGEN_DELAY_MS - (dynamo - 1) * SHIELD_REGEN_STACK_MS : Infinity;
-        const delayMs = Math.min(dynamoDelay, paperHull ? 6000 : Infinity);
+        const delayMs = Math.min(dynamoDelay, paperHull ? 8000 : Infinity);
         b.shieldRegenTimerMs += dt;
         if (b.shieldRegenTimerMs >= delayMs) {
           b.shieldRegenTimerMs = 0;
@@ -542,13 +608,17 @@ export function updateRoguelikeTick(engine: GameEngine, run: RunState, dt: numbe
         em.sapperCdMs = 4600;
         const tx = Math.max(2, Math.min(MAP_COLS - 3, Math.round(tank.x / TILE_SIZE)));
         const ty = Math.max(2, Math.min(MAP_ROWS - 3, Math.round(tank.y / TILE_SIZE)));
-        if (!engine.mines.some((m) => !m.dead && m.tileX === tx && m.tileY === ty)) {
+        const mx = tx * TILE_SIZE + 8;
+        const my = ty * TILE_SIZE + 8;
+        const nearFlag = !run.battleNoFlag && Math.max(Math.abs(mx - (engine.flag.x + 16)), Math.abs(my - (engine.flag.y + 16))) < 80;
+        const ownedMines = engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === tank.id).length;
+        if (!nearFlag && ownedMines < 4 && !engine.mines.some((m) => !m.dead && m.tileX === tx && m.tileY === ty)) {
           engine.mines.push({
             id: run.nextLocalId++ + 700000,
             tileX: tx,
             tileY: ty,
-            x: tx * TILE_SIZE + 8,
-            y: ty * TILE_SIZE + 8,
+            x: mx,
+            y: my,
             team: 0,
             ownerId: tank.id,
             level: Math.min(2, run.act),
@@ -929,9 +999,9 @@ export function handleAfterBulletSpawn(
     return;
   }
 
-  // Black-Market Shells: sub-weapon shots spend 3 Gold instead of ammo when affordable
-  if (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 3) {
-    b.gold -= 3;
+  // Black-Market Shells: sub-weapon shots spend 5 Gold instead of ammo when affordable
+  if (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 5) {
+    b.gold -= 5;
     tank.specialAmmo = Math.min(maxAmmoFor(b.subWeapon, b), tank.specialAmmo + 1);
     b.specialAmmo = tank.specialAmmo;
   }
@@ -1034,7 +1104,7 @@ export function handleBulletHitWall(
   }
   bullet.x += DIR_DX[bullet.dir] * 6;
   bullet.y += DIR_DY[bullet.dir] * 6;
-  if (hasRelic(b, 'rubber_shells')) bullet.life += 1;
+  if (hasRelic(b, 'rubber_shells') && used < 3) bullet.life += 1;
   // Splinter Ricochet: each bounce of an original shell splits one sideways shell (splinters never split again)
   const splitKey = `split:${bullet.id}`;
   if (hasRelic(b, 'splinter_ricochet') && b.mainGun === 'ricochet' && !run.ricochetCounts[splitKey]) {
@@ -1154,7 +1224,8 @@ export function handleRoguelikeTankKilled(
         timerMs: 950,
         maxTimerMs: 950,
         level: 2,
-        team: -1, // Neutral blast hurts everyone!
+        damage: 2,
+        team: -1, // Neutral strike hurts nearby tanks without destroying the base Flag
         ownerId: tank.id,
         kind: 'volatile',
       });
@@ -1180,12 +1251,27 @@ export function handleRoguelikeTankKilled(
       timerMs: 1100,
       maxTimerMs: 1100,
       level: 1,
+      damage: 1,
       team: -1,
       ownerId: tank.id,
       kind: 'volatile',
     });
   }
   onEnemyKilled(engine, run, tank, !!eliteMeta?.affixes.includes('commander'));
+
+  // Timed Annihilation (blitz): every N kills drops a random Vault Treasure Crate as a random field drop
+  if (run.battleNodeType === 'blitz') {
+    const twoP: 1 | 2 = run.playerCount === 2 || engine.twoPlayerMode || engine.players[1]?.joined ? 2 : 1;
+    const step = getBlitzKillStep(run.act, twoP, run.protocol);
+    const kills = (run.battleBlitzKills ?? 0) + 1;
+    run.battleBlitzKills = kills;
+    let next = run.battleBlitzNextMilestone ?? step;
+    while (kills >= next) {
+      spawnBlitzMilestoneCrate(engine, run, tank.x, tank.y);
+      next += step;
+    }
+    run.battleBlitzNextMilestone = next;
+  }
 
   const bossIdx = run.bosses.findIndex((b) => b.tankId === tank.id);
   const bossMeta = bossIdx >= 0 ? run.bosses[bossIdx] : null;
@@ -1320,16 +1406,21 @@ export function handleRoguelikeTankKilled(
     spawnPlayerMine(engine, run, attackerTeam, attackerId, tank.x, tank.y, 2);
   }
 
-  // Cryo Shatter: killing a chilled enemy blasts nearby foes for 2 damage + chill
-  if (wasChilled && hasRelic(b, 'frost_shatter')) {
-    engine.spawnFx('_B_32B', cx, cy);
-    engine.playSfx('ExploseShort1');
-    for (const foe of engine.tanks.slice()) {
-      if (foe.isPlayer || foe.dead || foe.id === tank.id || foe.spawnAnimMs > 0) continue;
-      if (Math.hypot(foe.x + 16 - cx, foe.y + 16 - cy) <= 3 * TILE_SIZE) {
-        chillFoe(run, foe, Math.max(1, b.subLevel));
-        engine.damageTank(foe, 2, attackerTeam, attackerId, true);
+  // Cryo Shatter: killing a chilled enemy blasts nearby foes for 2 damage + chill (guarded against chain recursion)
+  if (wasChilled && !frostShatterActive && hasRelic(b, 'frost_shatter')) {
+    frostShatterActive = true;
+    try {
+      engine.spawnFx('_B_32B', cx, cy);
+      engine.playSfx('ExploseShort1');
+      for (const foe of engine.tanks.slice()) {
+        if (foe.isPlayer || foe.dead || foe.id === tank.id || foe.spawnAnimMs > 0) continue;
+        if (Math.hypot(foe.x + 16 - cx, foe.y + 16 - cy) <= 3 * TILE_SIZE) {
+          chillFoe(run, foe, Math.max(1, b.subLevel));
+          engine.damageTank(foe, 2, attackerTeam, attackerId, true);
+        }
       }
+    } finally {
+      frostShatterActive = false;
     }
   }
 
@@ -1346,7 +1437,7 @@ function applyExpansionKillEffects(engine: GameEngine, run: RunState, b: PlayerB
   if (profile && (hasRelic(b, 'streak_banner') || hasRelic(b, 'boss_berserker_chip'))) profile.comboTimerMs = getComboWindowMs(b);
 
   const pt = engine.tanks.find((t) => t.isPlayer && t.playerNum === attackerTeam && !t.dead);
-  if (hasRelic(b, 'momentum_barrier') && combos > 0 && combos % MOMENTUM_BARRIER_EVERY === 0 && b.shield < b.maxShield) {
+  if (hasRelic(b, 'momentum_barrier') && engine.holdEnemyMs <= 0 && combos > 0 && combos % MOMENTUM_BARRIER_EVERY === 0 && b.shield < b.maxShield) {
     b.shield += 1;
     if (pt) engine.spawnFloatingText('+1 SHIELD', pt.x, pt.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });
   }
@@ -1438,16 +1529,22 @@ export const RECOIL_BARRIER_DAMAGE = 5;
 export const BULWARK_FREEZE_MS = 2000;
 
 /** Extra damage from expansion chassis / relics on a player's hit on an enemy (Long Shot, Spotter Scope, Scorch Marker) */
-export function getExpansionBonusDamage(engine: GameEngine, b: PlayerBuildState, target: TankEntity, attackerId: number): number {
+export function getExpansionBonusDamage(
+  engine: GameEngine,
+  b: PlayerBuildState,
+  target: TankEntity,
+  attackerId: number,
+  sourceBullet?: { ownerId: number }
+): number {
   let bonus = 0;
   const falcon = b.chassisId === 'falcon';
   const scope = hasRelic(b, 'spotter_scope');
   if (falcon || scope) {
     const attacker = engine.tanks.find((t) => t.id === attackerId);
-    // Only shell hits count (mines / fire placed far away don't): the hitting shell is still alive here
-    const shellHit = engine.bullets.some(
-      (bl) => !bl.dead && bl.ownerId === attackerId && Math.abs(bl.x + 8 - (target.x + 16)) <= 24 && Math.abs(bl.y + 8 - (target.y + 16)) <= 24
-    );
+    // Only shell hits count (mines / fire / mortars / arcs don't)
+    const shellHit = sourceBullet
+      ? sourceBullet.ownerId === attackerId
+      : false;
     if (attacker && shellHit) {
       const d = Math.hypot(attacker.x - target.x, attacker.y - target.y);
       if (falcon) bonus += FALCON_LONG_SHOT_STEPS.find(([px]) => d >= px)?.[1] ?? 0;

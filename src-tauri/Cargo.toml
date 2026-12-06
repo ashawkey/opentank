@@ -1,6 +1,6 @@
 [package]
 name = "tank-122-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Battle Tank Web Remake (Desktop Edition)"
 authors = ["you"]
 license = "MIT"

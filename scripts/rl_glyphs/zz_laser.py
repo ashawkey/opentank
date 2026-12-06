@@ -135,4 +135,22 @@ GLYPHS = {k: _pad(v) for k, v in {
         "...CCDDDDDDCC...",
         ".....CCCCCC.....",
     ],
+    # green tactical radar screen with steel bezel, sweep beam, and glowing ping
+    'recon_radar': [
+        "....SSSSSSSS....",
+        "..SSDDDDDDDDSS..",
+        ".SDDggggggggDDS.",
+        ".SDggGGGGGGggDS.",
+        "SDggGGgGggG+ggDS",
+        "SDgGGggGggGGggDS",
+        "SDgGgggGggGgggDS",
+        "SDgGGGGG+GGGGGDS",
+        "SDgGgggGggggggDS",
+        "SDgGGggGggGGggDS",
+        "SDggGGgGggGGggDS",
+        ".SDggGGGGGGggDS.",
+        ".SDDggggggggDDS.",
+        "..SSDDDDDDDDSS..",
+        "....SSSSSSSS....",
+    ],
 }.items()}

@@ -58,13 +58,15 @@ export function firePlayerChargeLaser(
   chargeMs: number
 ): number {
   const level = Math.max(1, Math.min(3, b.subLevel));
-  const chargeBonus = Math.floor(Math.max(0, chargeMs) / LASER_CHARGE_STEP_MS);
-  const revenantBonus = b.chassisId === 'revenant' ? countCursedRelics(b) : 0;
-  const chameleonBonus = b.chassisId === 'chameleon' ? 1 : 0;
-  const relicBonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0) + revenantBonus + chameleonBonus;
+  const chargeBonus = Math.floor(Math.max(0, chargeMs) / LASER_CHARGE_STEP_MS) * 2;
+  const revenantBonus = b.chassisId === 'revenant' ? Math.min(3, countCursedRelics(b)) : 0;
+  const relicBonus = (hasRelic(b, 'hot_loaded_rounds') ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0) + revenantBonus;
   const damage = level + 1 + chargeBonus + relicBonus;
   const halfWidthPx = level >= 3 ? 8 : level >= 2 ? 6 : 4;
-  const extraShieldStrip = (level >= 3 ? 1 : 0) + (hasRelic(b, 'laser_focus_lens') ? 1 : 0);
+  const extraShieldStrip =
+    (level >= 3 ? 1 : 0) +
+    (hasRelic(b, 'laser_focus_lens') ? 1 : 0) +
+    (chargeMs >= LASER_BASE_MAX_CHARGE_MS ? 1 : 0);
   const cx = tank.x + 16;
   const cy = tank.y + 16;
 
@@ -110,8 +112,12 @@ export function firePlayerChargeLaser(
     }
   }
 
-  tank.specialAmmo = Math.max(0, tank.specialAmmo - 1);
-  b.specialAmmo = tank.specialAmmo;
+  if (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 5) {
+    b.gold -= 5;
+  } else {
+    tank.specialAmmo = Math.max(0, tank.specialAmmo - 1);
+    b.specialAmmo = tank.specialAmmo;
+  }
   const stats = computeEffectiveBuildStats(run, b, engine, tank, WeaponType.Explose);
   const cdUnits = VIRTUAL_SUB_SPECS[SUB_LASER].cooldownBase * (6 - tank.speedLvl) * stats.fireCooldownMult;
   b.laserCdMs = Math.max(80, Math.round(cdUnits / 1.5));
@@ -137,18 +143,19 @@ export function updatePlayerChargeLasers(
     }
     if (engine.holdPlayerMs > 0) continue;
     const input = pt.playerNum === 1 ? p1Input : p2Input;
+    const canAffordLaser = pt.specialAmmo > 0 || (hasRelic(b, 'cursed_gold_ammo') && b.gold >= 5);
     if (input.fireSpecial) {
       const maxMs = getLaserMaxChargeMs(b);
       const step = dt * getLaserChargeSpeedMult(b);
       if ((b.laserChargeMs ?? 0) > 0) {
         b.laserChargeMs = Math.min(maxMs, (b.laserChargeMs ?? 0) + step);
-      } else if (pt.specialAmmo > 0 && (b.laserCdMs ?? 0) <= 0) {
+      } else if (canAffordLaser && (b.laserCdMs ?? 0) <= 0) {
         b.laserChargeMs = Math.min(maxMs, step);
       }
     } else if ((b.laserChargeMs ?? 0) > 0) {
       const charged = b.laserChargeMs ?? 0;
       b.laserChargeMs = 0;
-      if (pt.specialAmmo > 0) firePlayerChargeLaser(engine, run, pt, b, charged);
+      if (canAffordLaser) firePlayerChargeLaser(engine, run, pt, b, charged);
     }
   }
 }

@@ -8,6 +8,7 @@ import { RELICS, getRelicDef, getRelicMaxStacks } from '../content/relics';
 import {
   MAIN_GUNS,
   SUB_ARC,
+  SUB_FROST,
   SUB_LASER,
   SUB_MORTAR,
   SUB_WEAPONS,
@@ -15,6 +16,7 @@ import {
   getSubWeaponLevelText,
   subAmmoBase,
 } from '../content/weapons';
+import { hasLiveNullifyElite } from './foeSystem';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
 import {
   addGold,
@@ -79,7 +81,7 @@ export const SHOP_PRICES = {
   /** Intel Post: redraw the newest Act Law */
   rerollLaw: 90,
   /** Smuggler: cursed relics cost this % of the common price */
-  cursedPct: 50,
+  cursedPct: 75,
 } as const;
 export const SHOP_REPAIR_HULL_AMOUNT = 2;
 export const DRAFT_SKIP_GOLD = 15;
@@ -113,7 +115,14 @@ const FIRE_PREREQ_RELICS: ReadonlySet<string> = new Set(['ember_tracks', 'scorch
 /** Relics that only work with one sub-weapon mounted */
 const SUB_PREREQ_RELICS: Readonly<Record<string, number>> = {
   mortar_battery: SUB_MORTAR,
+  mortar_concussion: SUB_MORTAR,
+  mortar_phosphorus: SUB_MORTAR,
   arc_superconductor: SUB_ARC,
+  arc_capacitor: SUB_ARC,
+  arc_static_field: SUB_ARC,
+  frost_biting_cold: SUB_FROST,
+  frost_shatter: SUB_FROST,
+  frost_prism: SUB_FROST,
   laser_overcharge_cap: SUB_LASER,
   laser_quick_charge: SUB_LASER,
   laser_focus_lens: SUB_LASER,
@@ -127,8 +136,7 @@ function hasMineSource(b: PlayerBuildState): boolean {
     b.chassisId === 'sapper' ||
     hasRelic(b, 'trail_dispenser') ||
     hasRelic(b, 'mine_magnetizer') ||
-    hasRelic(b, 'boss_minelord') ||
-    hasRelic(b, 'sig_queen_crown')
+    hasRelic(b, 'boss_minelord')
   );
 }
 
@@ -621,7 +629,7 @@ export function describeRelicAtStack(def: RelicDef, stacks: number, lang: 'en' |
       return zh ? `护盾上限 +${s}（每场战斗开始时充满）。` : `Max Shield +${s}.`;
     case 'shield_regenerator': {
       const sec = Math.max(2, 8 - 2 * (s - 1));
-      return zh ? `连续 ${sec} 秒未受伤时，恢复 1 层护盾。` : `After ${sec}s without damage, recharge 1 Shield.`;
+      return zh ? `静止且连续 ${sec} 秒未受伤时，恢复 1 层护盾。` : `After standing still ${sec}s without damage, recharge 1 Shield.`;
     }
     case 'cryo_capacitor':
       return zh ? `电磁冻结掉率翻倍，且冻结时间延长 ${3 * s} 秒。` : `EMP Freeze drops twice as often and lasts ${3 * s}s longer.`;
@@ -949,8 +957,9 @@ export function handleRoguelikeCookiePickup(
         break;
       }
       case CookieType.ArmorUp: {
-        // Spare Parts Crate: +1 per stack; Rusted Hull (cursed): Hearts never repair
-        const healed = hasRelic(build, 'cursed_rusted_hull') ? 0 : heal(HEART_HEAL + getRelicStacks(build, 'spare_parts'));
+        // Spare Parts Crate: +1 per stack; Rusted Hull (cursed) & live Nullify elites block Heart repairs
+        const blocked = hasRelic(build, 'cursed_rusted_hull') || hasLiveNullifyElite(engine, run);
+        const healed = blocked ? 0 : heal(HEART_HEAL + getRelicStacks(build, 'spare_parts'));
         if (healed > 0) {
           engine.spawnFloatingText(`+${healed} HULL`, tank.x, tank.y - 12, 'Text2', {
             kind: 'localized',

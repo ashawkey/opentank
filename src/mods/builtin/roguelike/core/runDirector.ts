@@ -62,100 +62,119 @@ export function generateSectorMap(act: number, protocol: number, rng: DelphiRng,
   }
   exists[FLOORS_PER_ACT - 1][2] = true;
 
-  // 2. Assign node types with Slay-the-Spire spacing & balance rules
+  // 2. Assign node types using Slay-the-Spire ratio-based room bag & spacing rules
   const typeGrid: (NodeType | null)[][] = Array.from({ length: FLOORS_PER_ACT }, () =>
     new Array<NodeType | null>(COLS).fill(null)
   );
 
-  const hasParentOfType = (f: number, c: number, t: NodeType): boolean => {
+  const isUtility = (t: NodeType | null): boolean => t === 'shop' || t === 'depot';
+
+  const hasParentMatching = (f: number, c: number, pred: (t: NodeType | null) => boolean): boolean => {
     if (f <= 0) return false;
     for (let pc = 0; pc < COLS; pc++) {
-      if (edges[f - 1][pc].has(c) && typeGrid[f - 1][pc] === t) return true;
+      if (edges[f - 1][pc].has(c) && pred(typeGrid[f - 1][pc])) return true;
     }
     return false;
   };
-  const hasChildOfType = (f: number, c: number, t: NodeType): boolean => {
-    for (const nc of edges[f][c]) if (typeGrid[f + 1]?.[nc] === t) return true;
+  const hasChildMatching = (f: number, c: number, pred: (t: NodeType | null) => boolean): boolean => {
+    for (const nc of edges[f][c]) {
+      if (pred(typeGrid[f + 1]?.[nc] ?? null)) return true;
+    }
+    return false;
+  };
+  const hasSiblingOfType = (f: number, c: number, t: NodeType): boolean => {
+    if (f <= 0) return false;
+    for (let pc = 0; pc < COLS; pc++) {
+      if (!edges[f - 1][pc].has(c)) continue;
+      for (const sc of edges[f - 1][pc]) {
+        if (sc !== c && typeGrid[f][sc] === t) return true;
+      }
+    }
     return false;
   };
 
-  const rollMidNodeType = (f: number, c: number): NodeType => {
-    const eliteBonus = protocol >= 1 ? 6 : 0;
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const r = rng.random(100);
-      let candidate: NodeType;
-      if (f >= 3 && r < 18 + eliteBonus) {
-        candidate = 'elite';
-      } else if (r < 36 + eliteBonus) {
-        candidate = 'event';
-      } else if (r < 58 + eliteBonus) {
-        candidate = 'shop';
-      } else if (f >= 4 && r < 63 + eliteBonus) {
-        candidate = 'depot';
-      } else if (r < 75 + eliteBonus) {
-        candidate = rng.random(2) === 0 ? 'blitz' : 'vault';
-      } else {
-        candidate = 'skirmish';
-      }
-
-      // Disallow consecutive elite / shop / depot on the same path (the fixed floors 5 / 10 are
-      // assigned first, so their children are checked too)
-      if (
-        (candidate === 'elite' || candidate === 'shop' || candidate === 'depot') &&
-        (hasParentOfType(f, c, candidate) || hasChildOfType(f, c, candidate))
-      ) {
-        continue;
-      }
-      // Keep Floor 9 free of depots since Floor 10 is guaranteed Depot
-      if (f === 9 && candidate === 'depot') continue;
-      return candidate;
+  const canPlace = (f: number, c: number, t: NodeType): boolean => {
+    // Floor restrictions (StS style: no early elites/depots, no utility right before Floor 10 Depot)
+    if (t === 'elite' && f < 3) return false;
+    if (t === 'depot' && (f < 4 || f === 9)) return false;
+    if (t === 'shop' && (f < 1 || f === 9)) return false;
+    // Never chain utility nodes (shop/depot -> shop/depot) or consecutive elites
+    if (isUtility(t) && (hasParentMatching(f, c, isUtility) || hasChildMatching(f, c, isUtility))) {
+      return false;
     }
-    return 'skirmish';
+    if (
+      t === 'elite' &&
+      (hasParentMatching(f, c, (x) => x === 'elite') || hasChildMatching(f, c, (x) => x === 'elite'))
+    ) {
+      return false;
+    }
+    // Branching choices: two children of the same parent never share a special type
+    if ((t === 'shop' || t === 'depot' || t === 'elite' || t === 'blitz') && hasSiblingOfType(f, c, t)) {
+      return false;
+    }
+    return true;
   };
 
   const MID_FLOOR = 5;
-  const fixedType = (f: number, c: number): NodeType | null => {
+  const fixedType = (f: number): NodeType | null => {
     if (f === 0) return 'skirmish';
-    // Mid-act breather: alternating Black Market & Vault
-    if (f === MID_FLOOR) return (c + act) % 2 === 0 ? 'shop' : 'vault';
+    // Mid-act Treasure Vault (mirrors StS mid-act treasure row; avoids forcing a shop in the middle)
+    if (f === MID_FLOOR) return 'vault';
     // Pre-boss floor (Floor 10): guaranteed Repair Depot
     if (f === FLOORS_PER_ACT - 2) return 'depot';
     if (f === FLOORS_PER_ACT - 1) return 'boss';
     return null;
   };
+
+  const unassigned: [number, number][] = [];
   for (let f = 0; f < FLOORS_PER_ACT; f++) {
     for (let c = 0; c < COLS; c++) {
-      if (exists[f][c]) typeGrid[f][c] = fixedType(f, c);
-    }
-  }
-  for (let f = 0; f < FLOORS_PER_ACT; f++) {
-    for (let c = 0; c < COLS; c++) {
-      if (exists[f][c] && !typeGrid[f][c]) typeGrid[f][c] = rollMidNodeType(f, c);
+      if (!exists[f][c]) continue;
+      const fixed = fixedType(f);
+      if (fixed) typeGrid[f][c] = fixed;
+      else unassigned.push([f, c]);
     }
   }
 
-  // Guarantee at least 1 Shop and 1 Elite exist in the Act
-  const allMidCoords: [number, number][] = [];
-  let hasShop = false;
-  let hasElite = false;
-  for (let f = 2; f <= 8; f++) {
-    for (let c = 0; c < COLS; c++) {
-      if (!exists[f][c]) continue;
-      if (typeGrid[f][c] === 'shop') hasShop = true;
-      if (typeGrid[f][c] === 'elite') hasElite = true;
-      if (f !== 5) allMidCoords.push([f, c]);
+  // Slay-the-Spire room bag: compute balanced counts from total unassigned nodes (typically 24..30)
+  // so combat nodes (skirmish/elite/blitz/vault) sit around ~60%, events ~22%+, and utility nodes stay paced.
+  const totalMid = unassigned.length;
+  const depotTarget = Math.max(1, Math.min(2, Math.round(totalMid * 0.07)));
+  const shopTarget = Math.max(2, Math.min(3, Math.round(totalMid * 0.09)));
+  const eliteTarget = Math.max(2, Math.round(totalMid * (protocol >= 1 ? 0.16 : 0.13)));
+  const blitzTarget = Math.max(1, Math.round(totalMid * 0.08));
+  const eventTarget = Math.max(5, Math.round(totalMid * 0.31));
+
+  const shuffleCoords = (coords: [number, number][]): void => {
+    for (let i = coords.length - 1; i > 0; i--) {
+      const j = rng.random(i + 1);
+      const tmp = coords[i];
+      coords[i] = coords[j];
+      coords[j] = tmp;
     }
-  }
-  if (!hasShop && allMidCoords.length > 0) {
-    const [sf, sc] = allMidCoords[rng.random(allMidCoords.length)];
-    typeGrid[sf][sc] = 'shop';
-  }
-  if (!hasElite && allMidCoords.length > 1) {
-    const highCoords = allMidCoords.filter(([f]) => f >= 3 && typeGrid[f] !== undefined);
-    if (highCoords.length > 0) {
-      const [ef, ec] = highCoords[rng.random(highCoords.length)];
-      if (typeGrid[ef][ec] !== 'shop') typeGrid[ef][ec] = 'elite';
+  };
+
+  const placeFromBag = (t: NodeType, count: number): void => {
+    const candidates = unassigned.filter(([f, c]) => !typeGrid[f][c] && canPlace(f, c, t));
+    shuffleCoords(candidates);
+    let placed = 0;
+    for (const [f, c] of candidates) {
+      if (placed >= count) break;
+      if (!typeGrid[f][c] && canPlace(f, c, t)) {
+        typeGrid[f][c] = t;
+        placed++;
+      }
     }
+  };
+
+  // Place most-constrained room types first, then fill all remaining slots with Skirmish combats
+  placeFromBag('depot', depotTarget);
+  placeFromBag('shop', shopTarget);
+  placeFromBag('elite', eliteTarget);
+  placeFromBag('blitz', blitzTarget);
+  placeFromBag('event', eventTarget);
+  for (const [f, c] of unassigned) {
+    if (!typeGrid[f][c]) typeGrid[f][c] = 'skirmish';
   }
 
   // 3. Serialize flat SectorNode list (the Act Boss is drawn now so the map can show it from the start)

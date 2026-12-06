@@ -270,12 +270,17 @@ describe('Iron Protocol Act Bosses', () => {
       const bm = run.bosses[0];
       const boss = engine.tanks.find((t) => t.id === bm.tankId)!;
       const p = engine.tanks.find((t) => t.isPlayer)!;
-      // Line the player up straight below the ace so it takes its shot
+      // Line the player up straight below the ace in open terrain so none of the 5 fan shells clip a wall
       boss.spawnAnimMs = 0;
       p.spawnAnimMs = 0;
       p.invulnMs = 999999;
       p.x = boss.x;
       p.y = boss.y + 8 * TILE_SIZE;
+      const btx = Math.floor(boss.x / TILE_SIZE);
+      const bty = Math.floor(boss.y / TILE_SIZE);
+      for (let ty = bty - 2; ty <= bty + 10; ty++) {
+        for (let tx = btx - 5; tx <= btx + 6; tx++) engine.map.set1(tx, ty, -1, false);
+      }
       bm.vars!.volleyMs = 0;
       const before = engine.bullets.filter((b) => b.ownerId === boss.id && b.weapon === WeaponType.Normal).length;
       for (let i = 0; i < 4; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());

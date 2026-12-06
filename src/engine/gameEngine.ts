@@ -141,7 +141,7 @@ export const DEFAULT_OPTIONS: GameOptions = {
   p1Name: 'Player 1',
   p2Name: 'Player 2',
   shadowAlpha: 128,
-  volume: 80,
+  volume: 40,
   friendlyFire: false,
   friendlyFlagDamage: false,
   showFps: false,
@@ -2090,7 +2090,7 @@ export class GameEngine {
           // (so Explose LV2/LV3 with life=2 pierces 1-armor tanks, and AP/Explose pierces invulnerable tanks!)
           const dmg = Math.max(1, Math.min(tank.armor, b.life));
           if (tank.invulnMs <= 0) {
-            this.damageTank(tank, dmg, b.team, b.ownerId);
+            this.damageTank(tank, dmg, b.team, b.ownerId, false, b);
           }
 
           // Exact 0x493968..0x4939ea: ANY surviving enemy (including invulnerable) turns toward shooter
@@ -2751,7 +2751,8 @@ export class GameEngine {
     dmg: number,
     attackerTeam: number,
     attackerId: number,
-    skipGroundSideEffects = false
+    skipGroundSideEffects = false,
+    sourceBullet?: BulletEntity
   ): void {
     if (tank.dead) return;
     if (this.hooks.has('beforeTankDamage')) {
@@ -2762,6 +2763,7 @@ export class GameEngine {
         attackerTeam,
         attackerId,
         skipGroundSideEffects,
+        sourceBullet,
         cancel: false,
       });
       if (dmgCtx.cancel) return;

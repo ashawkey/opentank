@@ -119,6 +119,18 @@ export function generateRoguelikeStageForNode(
   run.recentMapTemplates = remember(run.recentMapTemplates, result.meta.template, RECENT_TEMPLATES);
 
   const stage = result.stage;
+  // Guarantee at least a basic brick wall around the Flag in Roguelike (no completely exposed Flag at high difficulty)
+  if (!options.noFlag) {
+    const ring: readonly (readonly [number, number])[] = [
+      [18, 27], [19, 27], [20, 27], [21, 27],
+      [18, 28], [21, 28],
+      [18, 29], [21, 29],
+    ];
+    const hasAnyWall = ring.some(([x, y]) => stage.layer1[y * 40 + x] >= 24);
+    if (!hasAnyWall) {
+      for (const [x, y] of ring) stage.layer1[y * 40 + x] = 24;
+    }
+  }
   const p1 = run.players['1'];
 
   // Tune enemy counts for crisp Roguelike pacing
@@ -139,11 +151,11 @@ export function generateRoguelikeStageForNode(
     }
     stage.enemyAppearMax = Math.min(9, 5 + Math.floor(run.act / 2));
   } else if (isBlitz) {
-    // Hunter waves: the pool is topped up for the whole 45s, so only concurrency matters
+    // Timed Annihilation: dense endless hunter waves with higher concurrency than Skirmish
     for (let i = 0; i < counts.length; i++) {
       counts[i] = Math.ceil(counts[i] * 1.6);
     }
-    stage.enemyAppearMax = Math.min(10, 6 + Math.floor(run.act / 2));
+    stage.enemyAppearMax = Math.min(15, 10 + run.act * 2 + Math.floor(node.floor / 4));
   } else {
     // Act 1 is the tutorial Act: heavy tier-3 hulls only show up from floor 6
     if (run.act === 1 && node.floor < 6) {
@@ -197,7 +209,7 @@ export function generateRoguelikeStageForNode(
       node.type === 'elite'
         ? 'ELITE AMBUSH'
         : node.type === 'blitz'
-          ? 'SURVIVAL BLITZ (45s)'
+          ? 'TIMED ANNIHILATION (45s)'
           : vault
             ? `VAULT - ${typeof vault.name === 'string' ? vault.name : vault.name.en}`.toUpperCase()
             : result.meta.templateName.toUpperCase();

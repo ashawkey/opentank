@@ -1163,7 +1163,7 @@ async function bootstrap(): Promise<void> {
 
   // Export & Import JSON Backup
   document.getElementById('btn-export-saves')!.addEventListener('click', () => {
-    const payload = { version: '0.1.0', autoSave: autoSaveSlot, slots: saveSlots };
+    const payload = { version: '0.1.1', autoSave: autoSaveSlot, slots: saveSlots };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

@@ -486,7 +486,7 @@ export const CLASSIC_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'install_emitter',
         label: { en: 'Install a shield emitter', zh: '加装护盾发生器' },
-        hint: { en: 'Max Hull -2, gain 1 Shield layer (max 4).', zh: '车体上限 -2，换取 1 层护盾（最多 4 层）。' },
+        hint: { en: 'Max Hull -2, gain 1 Shield layer (max 3).', zh: '车体上限 -2，换取 1 层护盾（最多 3 层）。' },
         maxHullCost: 2,
         grantsShield: true,
         resolve: (c) => {

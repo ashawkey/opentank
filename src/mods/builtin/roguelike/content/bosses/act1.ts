@@ -273,7 +273,7 @@ const CRUSH_ALIGN = 1;
 const CRUSH_TELEGRAPH = 2;
 const CRUSH_CHARGE = 3;
 const CRUSH_STUN = 4;
-const CRUSH_TELEGRAPH_MS = 900;
+const CRUSH_TELEGRAPH_MS = 1000;
 const CRUSH_CHARGE_MAX_MS = 2600;
 export const CRUSH_STUN_MS = 2800;
 /** Players hit by the ram take this much (capped by PLAYER_MAX_DAMAGE_PER_HIT anyway) */
@@ -376,7 +376,7 @@ export const SIEGE_CRUSHER: BossBehavior = {
         const off = horiz ? dy : dx;
         if (Math.abs(off) <= 12 || v.modeMs <= 0) {
           v.mode = CRUSH_TELEGRAPH;
-          v.modeMs = Math.round(CRUSH_TELEGRAPH_MS * (bm.enraged ? 0.8 : 1));
+          v.modeMs = CRUSH_TELEGRAPH_MS;
           v.chargeDir = dirToward(tank.x, tank.y, target.x, target.y);
           engine.commandTank(tank, 4);
           return;
@@ -435,7 +435,7 @@ export const SIEGE_CRUSHER: BossBehavior = {
         if (v.chain > 0 && target) {
           v.chain--;
           v.mode = CRUSH_TELEGRAPH;
-          v.modeMs = Math.round(CRUSH_TELEGRAPH_MS * 0.8);
+          v.modeMs = CRUSH_TELEGRAPH_MS;
           v.chargeDir = dirToward(tank.x, tank.y, target.x, target.y);
         } else {
           v.mode = CRUSH_ROAM;
@@ -734,13 +734,13 @@ export const PHANTOM_STALKER: BossBehavior = {
   renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
     const v = bm.vars;
     const tank = engine.tanks.find((t) => t.id === bm.tankId && !t.dead);
-    if (!v || !tank || v.aimMs <= 0) return;
+    if (!v || !tank || (v.aimMs <= 0 && v.burstLeft <= 0)) return;
     const dir = v.aimDir as Direction;
     const sx = tank.x + 16 + ox;
     const sy = tank.y + 16 + oy;
     const ex = sx + DIR_DX[dir] * 640;
     const ey = sy + DIR_DY[dir] * 480;
-    const urgent = v.aimMs < 300;
+    const urgent = v.aimMs < 300 || v.burstLeft > 0;
     const col = urgent && ((tick >> 1) & 1) === 1 ? '#ffffff' : '#4ade80';
     line(ctx, sx + DIR_DX[dir] * 16, sy + DIR_DY[dir] * 16, ex, ey, col, urgent ? {} : { dash: 6, gap: 4, phase: -(tick >> 1) });
     chunkyRing(ctx, sx, sy, 18, col, { segments: 4, duty: 0.5, phase: (tick >> 2) / 4 });

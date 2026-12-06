@@ -82,7 +82,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'link_shield',
         label: { en: 'Link the capacitor to your partner', zh: '把电容连到队友车上' },
-        hint: { en: 'Max Hull -1: your partner gains 1 Shield layer (max 4).', zh: '车体上限 -1：队友获得 1 层护盾（最多 4 层）。' },
+        hint: { en: 'Max Hull -1: your partner gains 1 Shield layer (max 3).', zh: '车体上限 -1：队友获得 1 层护盾（最多 3 层）。' },
         maxHullCost: 1,
         requires: allOf(needPartner, (b, run) => {
           const p = partnerOf(run, b);
@@ -102,7 +102,7 @@ export const COOP_EVENTS: readonly FieldEventDef[] = [
       {
         id: 'self_charge',
         label: { en: 'Charge your own shield', zh: '给自己充能' },
-        hint: { en: 'Max Hull -2, gain 1 Shield layer (max 4).', zh: '车体上限 -2，获得 1 层护盾（最多 4 层）。' },
+        hint: { en: 'Max Hull -2, gain 1 Shield layer (max 3).', zh: '车体上限 -2，获得 1 层护盾（最多 3 层）。' },
         maxHullCost: 2,
         grantsShield: true,
         resolve: (c) => {

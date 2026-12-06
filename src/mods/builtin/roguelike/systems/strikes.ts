@@ -43,7 +43,7 @@ export function trackStrike(engine: GameEngine, bl: PendingBlastZone): void {
 }
 
 export function isStrike(bl: PendingBlastZone): boolean {
-  return bl.kind === 'bombard' || bl.kind === 'mortar';
+  return bl.kind === 'bombard' || bl.kind === 'mortar' || bl.kind === 'volatile';
 }
 
 /** Applies a strike that just landed */

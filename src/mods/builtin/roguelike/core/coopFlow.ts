@@ -19,6 +19,7 @@ import { getLastAct1BossId, rememberAct1BossId } from '../systems/metaProgressio
 import { drawActLaws } from '../content/actLaws';
 import { advanceToNextAct, findSectorNode, generateSectorMap, getSelectableNodeIds, recordActBoss } from './runDirector';
 import {
+  anyPlayerHasRelic,
   createFreshRunState,
   createPlayerBuildFromChassis,
   createPlayerMenuState,
@@ -45,6 +46,10 @@ import type { ChassisId, DepotChoiceId, DraftOption, RunPhase, RunState, SectorN
 import { ROGUELIKE_MOD_ID } from '../types';
 
 export const DRAFT_SKIP_GOLD = 15;
+/** Chance (%) for a Field Event (?) node to turn into a surprise Elite Ambush on entry */
+export const EVENT_AMBUSH_CHANCE_PCT = 10;
+/** Relic that prevents Field Event (?) nodes from triggering Elite Ambushes */
+export const ANTI_AMBUSH_RELIC_ID = 'recon_radar';
 
 export type Action =
   | { t: 'pick_chassis'; chassis: ChassisId }
@@ -299,6 +304,7 @@ export class CoopFlow {
     run.currentNodeId = node.id;
     run.battleNodeType = node.type;
     run.battleBossId = node.bossId ?? null;
+    run.battleWasEventAmbush = false;
 
     if (node.type === 'depot') {
       this.setPhase(run, 'depot');
@@ -314,6 +320,16 @@ export class CoopFlow {
       return;
     }
     if (node.type === 'event') {
+      const protectedFromAmbush = anyPlayerHasRelic(this.engine, run, ANTI_AMBUSH_RELIC_ID);
+      if (!protectedFromAmbush && this.engine.rng.random(100) < EVENT_AMBUSH_CHANCE_PCT) {
+        // Slay-the-Spire style ?-room ambush: reveal node as Elite and launch an Elite Ambush battle
+        node.type = 'elite';
+        run.battleNodeType = 'elite';
+        run.battleWasEventAmbush = true;
+        run.phase = 'in_battle';
+        run.pendingEffect = 'start_battle';
+        return;
+      }
       this.setPhase(run, 'event');
       const order: (1 | 2)[] =
         run.playerCount === 2 && this.engine.rng.random(2) === 1 ? [2, 1] : runPlayerNums(run);

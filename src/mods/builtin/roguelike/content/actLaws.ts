@@ -30,7 +30,7 @@ export const ACT_LAWS: readonly ActLawDef[] = [
   {
     id: 'steel_tide',
     name: { en: 'Steel Tide', zh: '钢铁洪流' },
-    desc: { en: 'Every enemy cannon fires Heavy shells that survive one interception.', zh: '所有敌军主炮都发射重弹，可以扛住一次拦截。' },
+    desc: { en: 'Veteran, Elite and Red enemy cannons fire Heavy shells that survive one interception.', zh: '老兵、精英与红色敌军主炮发射重弹，可扛住一次拦截。' },
     color: '#e2e8f0',
   },
   {

@@ -72,9 +72,10 @@ export const INFERNO_JUGGERNAUT: BossBehavior = {
 
     const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
     steerBoss(engine, bm, tank, target, telegraphing);
-    if (!telegraphing) bossCannon(engine, tank);
-
-    bm.skillCdMs -= 40;
+    if (!telegraphing) {
+      bossCannon(engine, tank);
+      bm.skillCdMs -= 40;
+    }
     if (bm.skillCdMs <= 0 && target && !telegraphing) {
       const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
       if (bm.phase >= 2 && bm.skillIndex % 2 === 1) {
@@ -113,7 +114,7 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
     name: { en: 'TWIN RAIL-STRIDERS', zh: '磁暴双子' },
     subtitle: { en: 'Act II Synchronized Sniper & Aegis', zh: '第二战区 · 磁轨狙击与神盾联队' },
     tip: { en: 'Step out of the sniper laser line; the survivor enrages when one twin falls.', zh: '躲开狙击激光的预警线；击毁一台后另一台会狂暴。' },
-    baseHp: 50, // Each of the two bosses!
+    baseHp: 44, // Each of the two bosses!
     accentColor: '#38bdf8',
   },
   arena: { anchors: [CENTER_ANCHOR, [9, 2], [29, 2], ...ESCORT_ANCHORS] },
@@ -139,9 +140,10 @@ export const TWIN_RAIL_STRIDERS: BossBehavior = {
     const target = getNearestPlayer(engine, tank.x, tank.y);
     const telegraphing = run.lasers.some((l) => l.ownerId === tank.id);
     steerBoss(engine, bm, tank, target, telegraphing);
-    if (!telegraphing) bossCannon(engine, tank);
-
-    bm.skillCdMs -= 40;
+    if (!telegraphing) {
+      bossCannon(engine, tank);
+      bm.skillCdMs -= 40;
+    }
     if (bm.skillCdMs <= 0 && target) {
       const cd = bossCdFactor(run, bm);
       const fireDir = dirToward(tank.x, tank.y, target.x, target.y);
@@ -210,7 +212,7 @@ export const OMEGA_CORE: BossBehavior = {
   },
   control({ engine, run }, bm, tank) {
     const hpRatio = tank.armor / Math.max(1, bm.maxHp);
-    if (hpRatio <= 0.35 && bm.phase < 3) {
+    if (hpRatio <= 0.35 + (run.protocol >= 10 ? 0.1 : 0) && bm.phase < 3) {
       bm.phase = 3;
       bm.enraged = true;
       bossFloat(engine, tank, 'PHASE 3: OVERLOAD!', '三阶段：终极过载!');

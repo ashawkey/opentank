@@ -163,9 +163,9 @@ export function computeEffectiveBuildStats(
     acc.bulletLifeFlat += 1;
   }
   if (build.chassisId === 'revenant' && weaponForFire !== undefined) {
-    acc.bulletLifeFlat += countCursedRelics(build);
+    acc.bulletLifeFlat += Math.min(3, countCursedRelics(build));
   }
-  if (build.chassisId === 'chameleon' && weaponForFire !== undefined) {
+  if (build.chassisId === 'chameleon' && isMain) {
     acc.bulletLifeFlat += 1;
   }
   if (weaponForFire === WeaponType.Armor && build.subWeapon === WeaponType.Armor && build.subLevel >= 2) {
@@ -213,7 +213,8 @@ export function computeEffectiveBuildStats(
     Math.min(Math.floor(p.mag * MAX_MAG_SIZE_MULT), Math.floor(((p.mag + acc.magSizeFlat) * (100 + acc.magSizePct)) / 100))
   );
   const intervalMult = Math.max(MIN_INTERVAL_MULT, Math.max(0.5, 1 + acc.fireCooldownPct / 100) * intervalScale);
-  const fireIntervalMs = Math.max(MIN_FIRE_INTERVAL_MS, Math.round(p.intervalMs * intervalMult));
+  const falconIntervalMult = build.chassisId === 'falcon' ? 1.8 : 1;
+  const fireIntervalMs = Math.max(MIN_FIRE_INTERVAL_MS, Math.round(p.intervalMs * intervalMult * falconIntervalMult));
   const magReloadMs = Math.round((p.reloadMs * Math.max(MIN_MAG_RELOAD_PCT, 100 + acc.magReloadPct)) / 100);
 
   return {

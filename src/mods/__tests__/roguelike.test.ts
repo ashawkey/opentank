@@ -24,7 +24,7 @@ import { bossCdFactor, enrageThreshold } from '../builtin/roguelike/content/boss
 import { CHASSIS_LIST } from '../builtin/roguelike/content/chassis';
 import { variantChance, veteranChances } from '../builtin/roguelike/content/veterans';
 import { getDepotBaseRepairAmount, getDepotRepairAmount } from '../builtin/roguelike/systems/depotSystem';
-import { adjustEnemyFire, eliteAffixCount, onEnemySpawn } from '../builtin/roguelike/systems/foeSystem';
+import { adjustEnemyFire, eliteAffixCount, ENEMY_SPAWN_INVULN_MS, onEnemySpawn } from '../builtin/roguelike/systems/foeSystem';
 import { getShopPriceMult } from '../builtin/roguelike/systems/lootSystem';
 import { FIELD_EVENTS } from '../builtin/roguelike/content/events';
 import { RELICS } from '../builtin/roguelike/content/relics';
@@ -43,9 +43,12 @@ import {
 } from '../builtin/roguelike/systems/lootSystem';
 import {
   applyPostBattleRecovery,
+  getBlitzKillStep,
   GOLD_PER_BATTLE_CLEAR,
   GOLD_PERFECT_BONUS,
 } from '../builtin/roguelike/systems/combatSystem';
+import { CRATE_COOKIE } from '../builtin/roguelike/content/vaultCrates';
+import { generateRoguelikeStageForNode } from '../builtin/roguelike/systems/stageSystem';
 
 function bootRoguelike(seed: number) {
   const engine = new GameEngine([], {}, seed);
@@ -207,13 +210,13 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     expect(chrono.fireIntervalMs).toBe(Math.round(base.fireIntervalMs * 0.7));
     expect(chrono.magSize).toBe(base.magSize + 4);
 
-    // Gatling: long belt, very short interval, long reload
+    // Gatling: long belt, fast interval, long reload
     const gatBuild = createFreshRunState('vanguard', 0).players['1'];
     switchMainGun(gatBuild, 'gatling');
     const gat = computeEffectiveBuildStats(run, gatBuild, undefined, undefined, WeaponType.Normal);
-    expect(gat.magSize).toBe(20);
-    expect(gat.fireIntervalMs).toBeLessThanOrEqual(160);
-    expect(gat.magReloadMs).toBeGreaterThanOrEqual(2800);
+    expect(gat.magSize).toBe(16);
+    expect(gat.fireIntervalMs).toBe(185);
+    expect(gat.magReloadMs).toBeGreaterThanOrEqual(2900);
 
     // Tactical top-off: a partial magazine refills after a pause without firing
     switchMainGun(b, 'standard');
@@ -365,6 +368,9 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     const wallTy = Math.floor(pTank.y / 16) - 3;
     const shootWall = (level: number) => {
       b.mainLevel = level;
+      for (let y = wallTy - 2; y <= wallTy + 2; y++) {
+        for (let x = tx - 2; x <= tx + 1; x++) engine.map.set1(x, y, -1, false);
+      }
       for (let x = tx - 2; x <= tx + 1; x++) engine.map.set1(x, wallTy, 40);
       const shell = fire()[0];
       const life0 = shell.life;
@@ -928,6 +934,103 @@ describe('Iron Protocol (Built-in Roguelike Mod)', () => {
     }
     expect(engine.state).toBe('playing');
     expect(avgDist()).toBeLessThan(before);
+  });
+
+  it('Timed Annihilation scales kill milestones across Acts, 1P/2P, and Protocol, has higher concurrency, and drops collectible vault crates', () => {
+    // 1. Dynamic kill milestone scaling: Act 1 < Act 2 < Act 3 < Act 4, 2P > 1P, Protocol increases target
+    expect(getBlitzKillStep(1, 1, 0)).toBeLessThan(getBlitzKillStep(2, 1, 0));
+    expect(getBlitzKillStep(2, 1, 0)).toBeLessThan(getBlitzKillStep(3, 1, 0));
+    expect(getBlitzKillStep(3, 1, 0)).toBeLessThan(getBlitzKillStep(4, 1, 0));
+    for (const act of [1, 2, 3]) {
+      expect(getBlitzKillStep(act, 2, 0)).toBeGreaterThan(getBlitzKillStep(act, 1, 0));
+      expect(getBlitzKillStep(act, 1, 6)).toBeGreaterThan(getBlitzKillStep(act, 1, 0));
+    }
+
+    // 2. Higher concurrent enemies than Skirmish on the same Act & floor
+    const fresh = createFreshRunState('vanguard', 0);
+    fresh.act = 1;
+    const baseNode = { id: 'a1_f3_c2', act: 1, floor: 3, col: 2, type: 'skirmish' as const, nextIds: [], visited: false };
+    const skirmishStage = generateRoguelikeStageForNode(fresh, baseNode, new DelphiRng(42), 2);
+    const blitzStage = generateRoguelikeStageForNode(fresh, { ...baseNode, type: 'blitz' }, new DelphiRng(42), 2);
+    expect(blitzStage.enemyAppearMax).toBeGreaterThan(skirmishStage.enemyAppearMax);
+
+    // 3. Reaching the kill milestone drops a random Vault Treasure Crate cookie that players can collect
+    const { engine } = bootRoguelike(2727);
+    const run = getRunState(engine);
+    run.act = 1;
+    run.protocol = 0;
+    run.currentNodeId = run.sectorMap!.nodes[0].id;
+    run.sectorMap!.nodes[0].type = 'blitz';
+    engine.beginStage(true);
+    for (let i = 0; i < 140; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    const pTank = engine.tanks.find((t) => t.isPlayer)!;
+    pTank.invulnMs = 999999;
+
+    const step = getBlitzKillStep(1, 1, 0);
+    expect(run.battleBlitzKills).toBe(0);
+    expect(run.battleBlitzNextMilestone).toBe(step);
+    expect(Object.keys(run.vault?.crates ?? {}).length).toBe(0);
+
+    // Kill `step` enemies to trigger the first milestone crate drop
+    for (let k = 0; k < step; k++) {
+      const e = createEnemyTank(0, 200, 120, DIFFICULTIES[2], engine.rng);
+      e.spawnAnimMs = 0;
+      e.invulnMs = 0;
+      e.armor = 1;
+      e.maxArmor = 1;
+      engine.tanks.push(e);
+      engine.damageTank(e, 5, 1, pTank.id);
+    }
+    expect(run.battleBlitzKills).toBe(step);
+    expect(run.battleBlitzNextMilestone).toBe(step * 2);
+    const crateIds = Object.keys(run.vault?.crates ?? {});
+    expect(crateIds.length).toBe(1);
+    const crateId = crateIds[0];
+    const crateCookie = engine.cookies.find((c) => String(c.id) === crateId)!;
+    expect(crateCookie).toBeDefined();
+    expect(crateCookie.cookieType).toBe(CRATE_COOKIE);
+    expect(crateCookie.hideSprite).toBe(true);
+
+    // Collect the dropped crate (wait past flight/grace and place player on it)
+    const goldBefore = run.players['1'].gold;
+    const draftsBefore = run.bonusDrafts ?? 0;
+    run.players['1'].hull = Math.max(1, run.players['1'].maxHull - 2);
+    pTank.armor = run.players['1'].hull;
+    const hullBefore = pTank.armor;
+    for (let i = 0; i < 120 && run.vault?.crates[crateId]; i++) {
+      pTank.x = crateCookie.targetX;
+      pTank.y = crateCookie.targetY;
+      pTank.speed = 0;
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(run.vault?.crates[crateId]).toBeUndefined();
+    const rewarded =
+      run.players['1'].gold > goldBefore ||
+      (run.bonusDrafts ?? 0) > draftsBefore ||
+      pTank.armor > hullBefore;
+    expect(rewarded).toBe(true);
+  });
+
+  it('gives wave-spawned enemies 2.5s of post-spawn invulnerability to prevent top-row spawn camping', () => {
+    const { engine } = bootRoguelike(3131);
+    const run = getRunState(engine);
+    const e = createEnemyTank(0, 160, 16, DIFFICULTIES[2], engine.rng);
+    onEnemySpawn(engine, run, e);
+    expect(e.invulnMs).toBe(ENEMY_SPAWN_INVULN_MS);
+    engine.tanks.push(e);
+
+    // Step until the spawn animation finishes (~1240ms); invulnMs starts ticking down afterward
+    for (let i = 0; i < 80 && e.spawnAnimMs > 0; i++) {
+      engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    }
+    expect(e.spawnAnimMs).toBe(0);
+    expect(e.invulnMs).toBe(ENEMY_SPAWN_INVULN_MS);
+
+    // 1s after materializing, enemy is still invulnerable; after 2.6s it becomes vulnerable
+    for (let i = 0; i < 50; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(e.invulnMs).toBeGreaterThan(1000);
+    for (let i = 0; i < 80; i++) engine.stepFixedTick(FIXED_TICK_MS, emptyInput(), emptyInput());
+    expect(e.invulnMs).toBe(0);
   });
 
   it('Act 1 Inferno Juggernaut: 75 HP, no Moon shield, Phase 2 leaves a fire trail instead of fire crosses', () => {

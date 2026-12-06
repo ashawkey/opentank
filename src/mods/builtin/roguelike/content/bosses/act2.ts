@@ -8,6 +8,7 @@ import { box, chunkyRing, line, ring } from '../../render/pixelDraw';
 import { CENTER_ANCHOR, ESCORT_ANCHORS } from './classic';
 import {
   BOSS_AIRSTRIKE_WARN_MS,
+  BOSS_SHELL_SPEED_SCALE,
   bossCannon,
   bossCdFactor,
   bossFloat,
@@ -93,11 +94,14 @@ export const HIVE_CARRIER: BossBehavior = {
     }
 
     if (alive > 0 && bm.shield && bm.shield.layers < bm.shield.max) {
-      // Sustained fire resets the hive shield regen timer
-      if (bm.shield.regenMs === 0 && (v.lastShield ?? bm.shield.max) > bm.shield.layers) {
+      // Sustained fire (whether hitting shields or the exposed hull) resets the hive shield regen timer
+      const shieldHit = bm.shield.regenMs === 0 && (v.lastShield ?? bm.shield.max) > bm.shield.layers;
+      const hullHit = v.lastArmor !== undefined && tank.armor < v.lastArmor;
+      if (shieldHit || hullHit) {
         v.regenMs = 0;
       }
       v.lastShield = bm.shield.layers;
+      v.lastArmor = tank.armor;
       v.regenMs += dt;
       if (v.regenMs >= HIVE_REGEN_MS / alive) {
         v.regenMs = 0;
@@ -107,6 +111,7 @@ export const HIVE_CARRIER: BossBehavior = {
       }
     } else if (bm.shield) {
       v.lastShield = bm.shield.layers;
+      v.lastArmor = tank.armor;
     }
 
     if (engine.holdEnemyMs > 0) return;
@@ -269,7 +274,7 @@ export const GLACIER_LEVIATHAN: BossBehavior = {
         engine.playSfx('S_Rapid');
       } else {
         // Frost bombs in a line through the target, with extra warning since hulls crawl on ice
-        bossStrikeLine(engine, run, tank, target, bm.phase >= 2 ? 3 : 2, 40, FROST_BOMB_WARN_MS, 1);
+        bossStrikeLine(engine, run, tank, target, bm.phase >= 2 ? 3 : 2, 30, FROST_BOMB_WARN_MS, 1);
       }
       bm.skillIndex++;
       bm.skillCdMs = Math.round(2900 * bossCdFactor(run, bm));
@@ -403,7 +408,9 @@ export const TESLA_WEAVER: BossBehavior = {
       bossFloat(engine, tank, 'PHASE 2: HIGH VOLTAGE!', '二阶段：高压过载!');
     }
     const target = getNearestPlayer(engine, tank.x, tank.y);
-    steerBoss(engine, bm, tank, target, false, 55);
+    const v = bossVars(bm);
+    const gridBusy = (v.gridWarnMs ?? 0) > 0 || (v.gridActiveMs ?? 0) > 0;
+    steerBoss(engine, bm, tank, target, gridBusy, 55);
     bossCannon(engine, tank, 12);
 
     bm.skillCdMs -= 40;
@@ -419,7 +426,16 @@ export const TESLA_WEAVER: BossBehavior = {
           const cx = c.tx * TILE_SIZE + 8;
           const cy = c.ty * TILE_SIZE + 8;
           const rDir = dirToward(cx - 16, cy - 16, target.x, target.y);
-          engine.spawnBullet({ weapon: WeaponType.Armor, dir: rDir, team: 0, ownerId: tank.id, x: cx - 8, y: cy - 8, life: 3, speed: 8500 });
+          engine.spawnBullet({
+            weapon: WeaponType.Armor,
+            dir: rDir,
+            team: 0,
+            ownerId: tank.id,
+            x: cx - 8,
+            y: cy - 8,
+            life: 3,
+            speed: Math.round(8500 * BOSS_SHELL_SPEED_SCALE),
+          });
           (run.arcFx ??= []).push({ pts: [tank.x + 16, tank.y + 16, cx, cy], ttlMs: 260, team: 0 });
         }
         engine.playSfx('S_Rapid');
@@ -519,7 +535,7 @@ export const BASTION_ARCHITECT: BossBehavior = {
     createBossMeta(run, main, this.spec.id, {
       skillCdMs: 2600,
       shield: { layers: 2, max: 2, regenMs: 0 },
-      vars: { buildMs: 0, bx: 0, by: 0, bDir: Direction.Down },
+      vars: { buildMs: 0, shatterMs: 0, shatterCount: 0, bx: 0, by: 0, bDir: Direction.Down },
     });
   },
   tick({ engine }, bm, dt) {
@@ -538,6 +554,43 @@ export const BASTION_ARCHITECT: BossBehavior = {
       if (isBrick(t1) || isIron(t1)) {
         engine.map.set1(tx, ty, -1, false);
         engine.spawnFx('_B_16', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
+      }
+    }
+    // Complete telegraphed wall shatter into 4-way shrapnel
+    if ((v.shatterMs ?? 0) > 0) {
+      v.shatterMs -= dt;
+      if (v.shatterMs <= 0) {
+        v.shatterMs = 0;
+        const count = v.shatterCount ?? 0;
+        v.shatterCount = 0;
+        let shattered = 0;
+        for (let i = 0; i < count; i++) {
+          const idx = v[`s${i}`];
+          delete v[`s${i}`];
+          if (idx === undefined) continue;
+          delete v[`w${idx}`];
+          const tx = idx % MAP_COLS;
+          const ty = (idx - tx) / MAP_COLS;
+          const t1 = engine.map.get1(tx, ty);
+          if (!isBrick(t1) && !isIron(t1)) continue;
+          engine.map.set1(tx, ty, -1, false);
+          engine.spawnFx('_B_32A', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
+          for (let d = 0; d < 4; d++) {
+            engine.spawnBullet({
+              weapon: WeaponType.Rapid,
+              dir: d as Direction,
+              team: 0,
+              ownerId: bm.tankId,
+              x: tx * TILE_SIZE,
+              y: ty * TILE_SIZE,
+              life: 1,
+              speed: Math.round(7500 * BOSS_SHELL_SPEED_SCALE),
+              lifetimeMs: 1100,
+            });
+          }
+          shattered++;
+        }
+        if (shattered > 0) engine.playSfx('ExploseShort1');
       }
     }
     // Complete telegraphed wall construction
@@ -598,35 +651,24 @@ export const BASTION_ARCHITECT: BossBehavior = {
         v.bDir = fireDir;
         v.buildMs = BASTION_BUILD_WARN_MS;
       } else {
-        // Shatter up to 3 of its surviving walls into 4-way shrapnel
-        let shattered = 0;
+        // Telegraph up to 3 surviving constructed walls to shatter into 4-way shrapnel
+        let queued = 0;
         for (const k of wallKeys) {
-          if (shattered >= 3) break;
-          delete v[k];
+          if (queued >= 3) break;
           const idx = Number(k.slice(1));
           const tx = idx % MAP_COLS;
           const ty = (idx - tx) / MAP_COLS;
           const t1 = engine.map.get1(tx, ty);
-          if (!isBrick(t1) && !isIron(t1)) continue;
-          engine.map.set1(tx, ty, -1, false);
-          engine.spawnFx('_B_32A', tx * TILE_SIZE + 8, ty * TILE_SIZE + 8);
-          for (let d = 0; d < 4; d++) {
-            engine.spawnBullet({
-              weapon: WeaponType.Rapid,
-              dir: d as Direction,
-              team: 0,
-              ownerId: tank.id,
-              x: tx * TILE_SIZE,
-              y: ty * TILE_SIZE,
-              life: 1,
-              speed: 7500,
-              lifetimeMs: 1100,
-            });
+          if (!isBrick(t1) && !isIron(t1)) {
+            delete v[k];
+            continue;
           }
-          shattered++;
+          v[`s${queued}`] = idx;
+          queued++;
         }
-        if (shattered > 0) {
-          engine.playSfx('ExploseShort1');
+        if (queued > 0) {
+          v.shatterCount = queued;
+          v.shatterMs = 800;
           bossFloat(engine, tank, 'SHATTER!', '破障震荡!', false);
         } else {
           for (const spread of [-2, 0, 2]) bossShell(engine, tank, WeaponType.Explose, fireDir, { perpSpread: spread, powerLvl: 2 });
@@ -639,11 +681,24 @@ export const BASTION_ARCHITECT: BossBehavior = {
   },
   renderOverlay(ctx, { engine }, bm, ox, oy, tick) {
     const v = bm.vars;
-    if (!v || v.buildMs <= 0) return;
-    const hot = v.buildMs < 350 && ((tick >> 2) & 1) === 1 ? '#ffffff' : '#eab308';
-    for (const [tx, ty] of bastionWallTiles(v.bx, v.by, v.bDir as Direction)) {
-      if (!canBuildWallAt(engine, tx, ty)) continue;
-      box(ctx, tx * TILE_SIZE + ox, ty * TILE_SIZE + oy, TILE_SIZE, TILE_SIZE, hot);
+    if (!v) return;
+    if (v.buildMs > 0) {
+      const hot = v.buildMs < 350 && ((tick >> 2) & 1) === 1 ? '#ffffff' : '#eab308';
+      for (const [tx, ty] of bastionWallTiles(v.bx, v.by, v.bDir as Direction)) {
+        if (!canBuildWallAt(engine, tx, ty)) continue;
+        box(ctx, tx * TILE_SIZE + ox, ty * TILE_SIZE + oy, TILE_SIZE, TILE_SIZE, hot);
+      }
+    }
+    if ((v.shatterMs ?? 0) > 0) {
+      const hot = ((tick >> 1) & 1) === 1 ? '#ffffff' : '#ef4444';
+      const count = v.shatterCount ?? 0;
+      for (let i = 0; i < count; i++) {
+        const idx = v[`s${i}`];
+        if (idx === undefined) continue;
+        const tx = idx % MAP_COLS;
+        const ty = (idx - tx) / MAP_COLS;
+        box(ctx, tx * TILE_SIZE + ox, ty * TILE_SIZE + oy, TILE_SIZE, TILE_SIZE, hot);
+      }
     }
   },
 };

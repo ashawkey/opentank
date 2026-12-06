@@ -48,7 +48,7 @@ export const NODE_VISUALS: Readonly<
 > = {
   skirmish: { tone: 'silver', color: '#e2e8f0', labelEn: 'Skirmish', labelZh: '遭遇战' },
   elite: { tone: 'red', color: '#f87171', labelEn: 'Elite Ambush', labelZh: '精英伏击' },
-  blitz: { tone: 'blue', color: '#7dd3fc', labelEn: 'Survival Blitz', labelZh: '限时突围' },
+  blitz: { tone: 'blue', color: '#7dd3fc', labelEn: 'Timed Annihilation', labelZh: '限时歼灭' },
   vault: { tone: 'gold', color: '#fde047', labelEn: 'Treasure Vault', labelZh: '黄金金库' },
   event: { tone: 'lav', color: '#e7a3fb', labelEn: 'Field Event', labelZh: '战地奇遇' },
   depot: { tone: 'jade', color: '#b7f07c', labelEn: 'Repair Depot', labelZh: '战地修理厂' },

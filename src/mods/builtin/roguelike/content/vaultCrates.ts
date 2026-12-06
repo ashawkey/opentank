@@ -222,7 +222,7 @@ function crateFloat(engine: GameEngine, tank: TankEntity, en: string, zh: string
  * pickup hook). Returns false when the cookie is not a tracked crate (plain vault cache).
  */
 export function openVaultCrate(engine: GameEngine, run: RunState, tank: TankEntity): boolean {
-  if (run.battleNodeType !== 'vault' || !run.vault || !tank.isPlayer) return false;
+  if ((run.battleNodeType !== 'vault' && run.battleNodeType !== 'blitz') || !run.vault || !tank.isPlayer) return false;
   const crates = run.vault.crates;
   const hit = getTankHitbox(tank);
   const cookie = engine.cookies.find(

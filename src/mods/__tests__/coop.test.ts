@@ -502,6 +502,8 @@ describe('Iron Protocol co-op flow', () => {
       const node = run.sectorMap!.nodes.find((n) => n.id === firstId)!;
       node.type = nodeType;
       if (nodeType === 'boss') node.bossId = 'inferno_juggernaut';
+      // Align RNG before entering the node so solo & 2P roll the same elite archetype
+      engine.rng.setSeed(99);
       flow.dispatch({ t: 'vote_node', nodeId: firstId });
       if (twoPlayers) flow.dispatch({ t: 'vote_node', nodeId: firstId });
       return { engine, run: getRunState(engine) };
@@ -725,5 +727,61 @@ describe('Iron Protocol co-op flow', () => {
     expect(engine.state).toBe('title');
     expect(engine.simulationHeld).toBe(false);
     expect(engine.canContinueFromTitle()).toBe(false);
+  });
+
+  it('field event (?) nodes have a 10% chance to turn into an Elite Ambush, prevented by Recon Radar', () => {
+    let ambushes = 0;
+    let normalEvents = 0;
+    const TRIALS = 200;
+
+    for (let i = 0; i < TRIALS; i++) {
+      const engine = setupEngine(1000 + i * 17);
+      engine.startNewGame(false);
+      const flow = flowFor(engine);
+      flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+      flow.dispatch({ t: 'start_run', protocol: 0 });
+      flow.dispatch({ t: 'briefing_skip' });
+      const run = getRunState(engine);
+      const node = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
+      node.type = 'event';
+      flow.dispatch({ t: 'vote_node', nodeId: node.id });
+      const after = getRunState(engine);
+      if (after.phase === 'in_battle') {
+        ambushes++;
+        expect(node.type).toBe('elite');
+        expect(after.battleNodeType).toBe('elite');
+        expect(after.battleWasEventAmbush).toBe(true);
+      } else {
+        normalEvents++;
+        expect(after.phase).toBe('event');
+        expect(after.battleWasEventAmbush).toBe(false);
+      }
+    }
+    expect(ambushes).toBeGreaterThan(5);
+    expect(ambushes).toBeLessThan(40);
+    expect(normalEvents).toBeGreaterThan(150);
+
+    // With Recon Radar on P1 (solo) or P2 (co-op), Field Event (?) nodes NEVER trigger an ambush
+    for (const twoPlayers of [false, true]) {
+      for (let i = 0; i < TRIALS; i++) {
+        const engine = setupEngine(1000 + i * 17);
+        engine.startNewGame(twoPlayers);
+        const flow = flowFor(engine);
+        flow.dispatch({ t: 'pick_chassis', chassis: 'vanguard' });
+        if (twoPlayers) flow.dispatch({ t: 'pick_chassis', chassis: 'bastion' });
+        flow.dispatch({ t: 'start_run', protocol: 0 });
+        flow.dispatch({ t: 'briefing_skip' });
+        if (twoPlayers) flow.dispatch({ t: 'briefing_skip' });
+        const run = getRunState(engine);
+        grantRelicToBuild(run.players[twoPlayers ? '2' : '1'], 'recon_radar', true, run);
+        const node = run.sectorMap!.nodes.find((n) => getSelectableNodeIds(run).includes(n.id))!;
+        node.type = 'event';
+        flow.dispatch({ t: 'vote_node', nodeId: node.id });
+        const after = getRunState(engine);
+        expect(after.phase).toBe('event');
+        expect(node.type).toBe('event');
+        expect(after.battleWasEventAmbush).toBe(false);
+      }
+    }
   });
 });

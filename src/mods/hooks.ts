@@ -205,6 +205,8 @@ export interface BeforeTankDamageContext {
   attackerTeam: number;
   attackerId: number;
   skipGroundSideEffects: boolean;
+  /** The bullet that directly caused this hit, when damage comes from bullet impact */
+  sourceBullet?: BulletEntity;
   /** Set to true to nullify/dodge this damage instance completely */
   cancel: boolean;
 }

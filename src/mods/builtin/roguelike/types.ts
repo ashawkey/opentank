@@ -523,9 +523,14 @@ export interface RunState extends Record<string, unknown> {
   pendingEffect: 'start_battle' | 'return_title' | null;
   /** Per-battle transient state (JSON-serializable for save/sync!) */
   battleNodeType: NodeType;
+  /** True when the current battle was triggered as a surprise Elite Ambush from a Field Event (?) node */
+  battleWasEventAmbush?: boolean;
   battleNoFlag: boolean;
   battleSurvivalTargetMs: number;
   battleSurvivalElapsedMs: number;
+  /** Timed Annihilation (blitz): kills scored this battle & next kill count that drops a treasure crate */
+  battleBlitzKills?: number;
+  battleBlitzNextMilestone?: number;
   battleBossId: BossId | null;
   /** True until the player's hull or the base takes damage this battle */
   battlePerfect: boolean;

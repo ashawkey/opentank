@@ -6,7 +6,7 @@ import { hasActLaw } from '../content/actLaws';
 import { ELITE_AFFIXES } from '../content/affixes';
 import { getBossBehavior } from '../content/bosses';
 import { markBossMines } from '../content/bosses/common';
-import { getActiveVault } from '../content/vaults';
+import { getActiveVault, renderVaultCrates } from '../content/vaults';
 import { VETERAN_TRAITS } from '../content/veterans';
 import { WeaponType } from '../../../../data/constants';
 import { computeEffectiveBuildStats } from '../core/statPipeline';
@@ -483,6 +483,7 @@ export function renderRoguelikePlayfield(
   // 7b. Minefield Protocol law: keep faded pre-laid / elite-dropped mines marked so the field stays readable
   if (hasActLaw(run, 'minefield_protocol')) markBossMines(ctx, engine, 0, OX, OY);
   getActiveVault(run)?.renderOverlay?.(ctx, engine, run, OX, OY, tick);
+  if (run.battleNodeType === 'blitz') renderVaultCrates(ctx, engine, run, OX, OY, tick);
 
   ctx.restore();
 }

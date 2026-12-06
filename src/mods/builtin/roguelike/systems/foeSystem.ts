@@ -86,8 +86,15 @@ export function anyEliteWith(engine: GameEngine, run: RunState, affix: EliteAffi
 
 // ------------------------------------------------------------------ spawning
 
-/** Ordinary enemy spawned by the wave spawner: HP scale, weapon variant and veteran traits */
+/**
+ * Iron Protocol enemy spawn invulnerability: extended from vanilla's 750ms to 2500ms (2.5s after
+ * the spawn animation completes) so players cannot spawn-camp the top row.
+ */
+export const ENEMY_SPAWN_INVULN_MS = 2500;
+
+/** Ordinary enemy spawned by the wave spawner: HP scale, spawn invuln, weapon variant and veteran traits */
 export function onEnemySpawn(engine: GameEngine, run: RunState, tank: TankEntity): void {
+  tank.invulnMs = Math.max(tank.invulnMs, ENEMY_SPAWN_INVULN_MS);
   const hpScale = 1 + (run.act - 1) * 0.2 + (run.protocol >= 3 ? 0.15 : 0) + (run.protocol >= 10 ? 0.15 : 0);
   const scaledHp = Math.max(1, Math.round(tank.maxArmor * hpScale));
   tank.maxArmor = scaledHp;
@@ -146,13 +153,22 @@ export function eliteAffixCount(run: RunState): number {
   return Math.min(4, base + (run.protocol >= 5 ? 1 : 0));
 }
 
-/** Rolls rule-based affixes (respecting minAct) for a new elite */
+const DEFENSIVE_AFFIXES: ReadonlySet<EliteAffixId> = new Set(['aegis', 'reflect', 'armored', 'vanguard_link']);
+
+/** Rolls rule-based affixes (respecting minAct and defensive stacking limits) for a new elite */
 export function rollEliteAffixes(engine: GameEngine, run: RunState): EliteAffixId[] {
   const count = eliteAffixCount(run);
   const pool = ELITE_AFFIX_LIST.filter((a) => (ELITE_AFFIXES[a].minAct ?? 1) <= Math.min(3, run.act));
   const affixes: EliteAffixId[] = [];
   for (let i = 0; i < count; i++) {
-    const avail = pool.filter((a) => !affixes.includes(a));
+    const defCount = affixes.filter((a) => DEFENSIVE_AFFIXES.has(a)).length;
+    const avail = pool.filter((a) => {
+      if (affixes.includes(a)) return false;
+      if (DEFENSIVE_AFFIXES.has(a) && defCount >= 2) return false;
+      // Never stack Reflect + Armored together (reduces 1-dmg cannons to 25% hit rate)
+      if ((a === 'reflect' && affixes.includes('armored')) || (a === 'armored' && affixes.includes('reflect'))) return false;
+      return true;
+    });
     if (avail.length === 0) break;
     affixes.push(avail[engine.rng.random(avail.length)]);
   }
@@ -182,10 +198,12 @@ export function adjustEnemyFire(run: RunState, _tank: TankEntity, ctx: { weapon:
   if (ctx.weapon === WeaponType.Normal) ctx.cooldownDelta = Math.max(40, Math.round(ctx.cooldownDelta * cdMult));
 }
 
-/** afterBulletSpawn for enemies: Heavy shells survive one interception (Steel Tide law: every cannon) */
+/** afterBulletSpawn for enemies: Heavy shells survive one interception (Steel Tide law: veterans, elites & red tanks) */
 export function decorateEnemyShell(run: RunState, tank: TankEntity, bullet: { weapon: WeaponType; guard?: number }): void {
   if (bullet.weapon !== WeaponType.Normal) return;
-  if (foeHasTrait(run, tank.id, 'heavy') || hasActLaw(run, 'steel_tide')) bullet.guard = 1;
+  const f = getFoe(run, tank.id);
+  const steelTideApplies = hasActLaw(run, 'steel_tide') && (tank.isRed || !!eliteOf(run, tank.id) || (f?.traits.length ?? 0) > 0);
+  if (foeHasTrait(run, tank.id, 'heavy') || steelTideApplies) bullet.guard = 1;
 }
 
 /** beforeEnemyAiControl: stun, Phase blink, Flank hunters. Returns 'cancel' | 'hunter' | null */
@@ -202,11 +220,24 @@ export function enemyAiOverride(engine: GameEngine, run: RunState, tank: TankEnt
 
 // ------------------------------------------------------------------ damage hooks
 
+/** True while any live enemy elite carries the Nullify affix (blocks heart heals & player shield regen) */
+export function hasLiveNullifyElite(engine: GameEngine, run: RunState): boolean {
+  return run.elites.some(
+    (em) => em.affixes.includes('nullify') && engine.tanks.some((t) => t.id === em.tankId && !t.dead)
+  );
+}
+
 /**
- * Enemy about to take damage from a player: Reactive Armor, Reflect, Armored rules.
- * Returns true to cancel the hit. `rawDamage` is the hit before relic bonuses.
+ * Called from beforeTankDamage on an enemy hit by a player.
+ * Returns true if ERA or Reflect absorbed/deflected the hit (armored half-damage is checked after damage bonuses).
  */
-export function interceptEnemyHit(engine: GameEngine, run: RunState, tank: TankEntity, rawDamage: number, attackerId: number): boolean {
+export function interceptEnemyHit(
+  engine: GameEngine,
+  run: RunState,
+  tank: TankEntity,
+  attackerId: number,
+  sourceBullet?: { weapon: WeaponType }
+): boolean {
   const f = getFoe(run, tank.id);
   if (f?.reactiveReady) {
     f.reactiveReady = false;
@@ -218,27 +249,35 @@ export function interceptEnemyHit(engine: GameEngine, run: RunState, tank: TankE
   const em = eliteOf(run, tank.id);
   if (!em) return false;
   if (em.affixes.includes('reflect')) {
-    const shell = engine.bullets.find(
-      (bl) =>
-        !bl.dead &&
-        bl.ownerId === attackerId &&
-        bl.weapon === WeaponType.Normal &&
-        Math.abs(bl.x + 8 - (tank.x + 16)) <= 24 &&
-        Math.abs(bl.y + 8 - (tank.y + 16)) <= 24
-    );
-    if (shell && engine.rng.random(100) < REFLECT_DEFLECT_PCT) {
+    const isNormalShell = sourceBullet
+      ? sourceBullet.weapon === WeaponType.Normal
+      : engine.bullets.some(
+          (bl) =>
+            !bl.dead &&
+            bl.ownerId === attackerId &&
+            bl.weapon === WeaponType.Normal &&
+            Math.abs(bl.x + 8 - (tank.x + 16)) <= 24 &&
+            Math.abs(bl.y + 8 - (tank.y + 16)) <= 24
+        );
+    if (isNormalShell && engine.rng.random(100) < REFLECT_DEFLECT_PCT) {
       engine.playSfx('HitWall2');
       engine.spawnFloatingText('DEFLECT', tank.x, tank.y - 10, 'Text2', { kind: 'localized', en: 'DEFLECT', zh: '弹开' });
       return true;
     }
   }
-  if (em.affixes.includes('armored') && rawDamage <= 1) {
-    const meta = ensureFoe(run, tank.id);
-    meta.softHits = (meta.softHits ?? 0) + 1;
-    if (meta.softHits % 2 === 1) {
-      engine.playSfx('HitTank2');
-      return true;
-    }
+  return false;
+}
+
+/** Armored elite affix: final hits of 1 damage only deal damage every 2nd hit (checked after player damage bonuses) */
+export function absorbArmoredSoftHit(engine: GameEngine, run: RunState, tank: TankEntity, finalDamage: number): boolean {
+  if (finalDamage > 1) return false;
+  const em = eliteOf(run, tank.id);
+  if (!em || !em.affixes.includes('armored')) return false;
+  const meta = ensureFoe(run, tank.id);
+  meta.softHits = (meta.softHits ?? 0) + 1;
+  if (meta.softHits % 2 === 1) {
+    engine.playSfx('HitTank2');
+    return true;
   }
   return false;
 }
@@ -275,7 +314,7 @@ export function updateFoes(engine: GameEngine, run: RunState, dt: number): void 
     if (f && !frozen) {
       if (f.variant) updateFoeVariant(engine, run, tank, f, dt);
       if (f.traits.includes('sniper') && (f.stunMs ?? 0) <= 0) updateSniper(engine, run, tank, f, dt);
-      if (f.traits.includes('medic')) updateMedic(engine, tank, f, dt);
+      if (f.traits.includes('medic') && (f.stunMs ?? 0) <= 0) updateMedic(engine, tank, f, dt);
     }
     if (fieldLogistics && !frozen && tank.armor < tank.maxArmor && !run.bosses.some((bm) => bm.tankId === tank.id)) {
       const meta = ensureFoe(run, tank.id);
@@ -290,21 +329,19 @@ export function updateFoes(engine: GameEngine, run: RunState, dt: number): void 
     if (em && !frozen && !isFoeStunned(run, tank.id)) updateEliteAbilities(engine, run, tank, em, dt);
   }
 
-  // Minefield Protocol: player shells can shoot & pop pre-laid / elite-dropped law mines (ownerId === 0)
-  if (hasActLaw(run, 'minefield_protocol')) {
-    const lawMines = engine.mines.filter((m) => !m.dead && m.team === 0 && m.ownerId === 0);
-    if (lawMines.length > 0) {
-      for (const b of engine.bullets) {
-        if (b.dead || b.team <= 0 || b.lifetimeMs <= 0) continue;
-        for (const m of lawMines) {
-          if (m.dead) continue;
-          if (b.x + 15 < m.x + 2 || b.x + 1 > m.x + 14 || b.y + 15 < m.y + 2 || b.y + 1 > m.y + 14) continue;
-          m.dead = true;
-          b.lifetimeMs = 0;
-          engine.spawnExplosion(m.x + 8, m.y + 8, b.team, b.ownerId, m.level);
-          engine.playSfx('ExploseShort1');
-          break;
-        }
+  // Player shells can shoot & pop enemy mines (Minefield Protocol law mines and Sapper elite mines)
+  const enemyMines = engine.mines.filter((m) => !m.dead && m.team === 0);
+  if (enemyMines.length > 0) {
+    for (const b of engine.bullets) {
+      if (b.dead || b.team <= 0 || b.lifetimeMs <= 0) continue;
+      for (const m of enemyMines) {
+        if (m.dead) continue;
+        if (b.x + 15 < m.x + 2 || b.x + 1 > m.x + 14 || b.y + 15 < m.y + 2 || b.y + 1 > m.y + 14) continue;
+        m.dead = true;
+        b.lifetimeMs = 0;
+        engine.spawnExplosion(m.x + 8, m.y + 8, b.team, b.ownerId, m.level);
+        engine.playSfx('ExploseShort1');
+        break;
       }
     }
   }

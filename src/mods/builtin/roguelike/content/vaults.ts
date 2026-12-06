@@ -170,7 +170,7 @@ export const SCATTERED_CACHES: VaultVariantDef = {
     const spots = SCATTER_SPOTS.slice();
     const keep = 6 + engine.rng.random(3);
     while (spots.length > keep) spots.splice(engine.rng.random(spots.length), 1);
-    placeLoot(engine, run, spots, [['gold', 38], ['repair', 34], ['relic', 28]], SCATTER_LIFE_MS);
+    placeLoot(engine, run, spots, [['gold', 25], ['repair', 25], ['relic', 50]], SCATTER_LIFE_MS);
     vaultFloat(engine, 17, 13, 'GRAB THE CACHES - HUNTERS INBOUND!', '快抢补给——敌军正在追猎！');
   },
   tick(engine, run) {
@@ -602,7 +602,7 @@ export const ARTILLERY_VAULT: VaultVariantDef = {
   populate(engine, run) {
     const v = resetVaultState(run);
     v.vars.barrageCdMs = 5000;
-    placeLoot(engine, run, ARTILLERY_VAULT_LOOT, [['relic', 60], ['repair', 20], ['gold', 20]], 60000, 0);
+    placeLoot(engine, run, ARTILLERY_VAULT_LOOT, [['relic', 40], ['repair', 30], ['gold', 30]], 60000, 0);
   },
   tick(engine, run, dt) {
     pruneSometimes(engine, run);
@@ -653,7 +653,7 @@ export const TWIN_GUARD_VAULT: VaultVariantDef = {
   },
   populate(engine, run) {
     resetVaultState(run);
-    placeLoot(engine, run, TWIN_GUARD_LOOT, [['relic', 45], ['repair', 25], ['gold', 30]], 90000);
+    placeLoot(engine, run, TWIN_GUARD_LOOT, [['relic', 65], ['repair', 15], ['gold', 20]], 90000);
     const leftGuard = createEnemyTank(13, 10 * TILE_SIZE, 16 * TILE_SIZE, DIFFICULTIES[engine.difficulty], engine.rng);
     promoteTankToElite(engine, run, leftGuard, ['aegis']);
     engine.tanks.push(leftGuard);

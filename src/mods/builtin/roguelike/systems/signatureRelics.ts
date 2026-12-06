@@ -215,7 +215,7 @@ export function handleSignatureKill(engine: GameEngine, run: RunState, tank: Tan
 
   if (hasRelic(b, 'sig_bastion_kit') && run.stats.kills % BASTION_KIT_EVERY === 0) {
     if (!run.battleNoFlag) engine.guardFlag(true);
-    if (b.shield < b.maxShield) {
+    if (engine.holdEnemyMs <= 0 && b.shield < b.maxShield) {
       b.shield += 1;
       if (attacker) {
         engine.spawnFloatingText('+1 SHIELD', attacker.x, attacker.y - 10, 'Text2', { kind: 'localized', en: '+1 SHIELD', zh: '+1 护盾' });

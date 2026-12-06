@@ -24,8 +24,8 @@ const RELOAD_SHOCK_PX = 2 * TILE_SIZE + 16;
 
 /** Warden Taunt: enemies within this range hunt the Warden instead of the base */
 export const WARDEN_TAUNT_PX = 7 * TILE_SIZE;
-/** Prism Striker passive: chance (%) for normal enemy shells to deflect for 0 damage */
-export const PRISM_REFRACT_PCT = 50;
+/** Prism Striker passive: chance (%) for normal enemy shells to deflect for 0 damage (100% immune) */
+export const PRISM_REFRACT_PCT = 100;
 /** Bombard Beacon (Boss relic, ex Sentry Turret) */
 export const BEACON_MS = 3000;
 const BEACON_RANGE_PX = 12 * TILE_SIZE;
@@ -76,10 +76,11 @@ export function computeMainCannonShot(engine: GameEngine, run: RunState, b: Play
   b.magIdleMs = 0;
   b.magTopOffMs = 0;
 
-  // Hot First Round: the first round of a full magazine
-  if (ammo === size) ctx.bulletLife += getRelicStacks(b, 'first_round');
+  // Hot First Round: the first round of a full multi-round magazine (avoids double-dipping with Last-Round on mag===1)
+  if (size >= 2 && ammo === size) ctx.bulletLife += getRelicStacks(b, 'first_round');
 
-  ammo -= hasRelic(b, 'salvo_core') ? 2 : 1;
+  const salvo = hasRelic(b, 'salvo_core');
+  ammo -= salvo ? 2 : 1;
   if (ammo <= 0) {
     // Last-Round Slug: the magazine's final round hits harder and cannot be intercepted
     if (hasRelic(b, 'last_round')) {
@@ -88,7 +89,9 @@ export function computeMainCannonShot(engine: GameEngine, run: RunState, b: Play
     }
     b.magAmmo = 0;
     pendingShotFlags.set(tank.id, { noIntercept, guard: 0 });
-    return startMagReload(engine, run, b, tank, stats.magReloadMs);
+    // Salvo Core on a 1-round mag pays a reload overhead instead of firing 2 heavy shells for free
+    const reloadMs = salvo && size === 1 ? Math.round(stats.magReloadMs * 1.4) : stats.magReloadMs;
+    return startMagReload(engine, run, b, tank, reloadMs);
   }
   b.magAmmo = ammo;
   pendingShotFlags.set(tank.id, { noIntercept, guard: 0 });

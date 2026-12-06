@@ -264,8 +264,8 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
     const hitAt = (tiles: number) => {
       const e = spawnEnemy(pTank.x, pTank.y - tiles * 16, 20);
       engine.bullets = [];
-      engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Up, team: 1, ownerId: pTank.id, x: e.x + 8, y: e.y + 8, speed: 1 });
-      engine.damageTank(e, 1, 1, pTank.id);
+      const bl = engine.spawnBullet({ weapon: WeaponType.Normal, dir: Direction.Up, team: 1, ownerId: pTank.id, x: e.x + 8, y: e.y + 8, speed: 1 });
+      engine.damageTank(e, 1, 1, pTank.id, false, bl);
       const dealt = 20 - e.armor;
       e.dead = true;
       engine.tanks = engine.tanks.filter((t) => !t.dead);
@@ -1055,7 +1055,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       expect(mBadge.chassisBestProtocol?.falcon).toBe(5);
     });
 
-    it('Chameleon-X passive: +1 damage on main & sub weapons and shifts armament on battle start', () => {
+    it('Chameleon-X passive: +1 damage on main cannon and shifts armament on battle start', () => {
       const run = createFreshRunState('chameleon', 0);
       const b = run.players['1'];
       const vanRun = createFreshRunState('vanguard', 0);
@@ -1063,7 +1063,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       const chamMain = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Normal).bulletLifeBonus;
       const chamSub = computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Rapid).bulletLifeBonus;
       expect(chamMain).toBe(vanMain + 1);
-      expect(chamSub).toBe(1);
+      expect(chamSub).toBe(0);
     });
 
     it('unlockAllMetaForDebug unlocks every chassis, relic, boss codex entry, P10 and 9999 pts', () => {
@@ -1091,12 +1091,12 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       expect(computeEffectiveBuildStats(run, b, undefined, undefined, WeaponType.Fire).bulletLifeBonus).toBe(baseSub + 2);
     });
 
-    it('Prism Striker: starts with 4 Hull and refracts ~50% of enemy normal shells while special hits still land', () => {
+    it('Prism Striker: starts with 1 Hull and is 100% immune to enemy normal shells while special hits still land', () => {
       const { engine, b, pTank, spawnEnemy } = bootRoguelike(777);
       const shooter = spawnEnemy(pTank.x, pTank.y - 4 * 16, 99);
       engine.holdEnemyMs = 1e9;
       const freshPrism = createFreshRunState('prism', 0);
-      expect(freshPrism.players['1'].maxHull).toBe(4);
+      expect(freshPrism.players['1'].maxHull).toBe(1);
       expect(freshPrism.players['1'].maxShield).toBe(0);
 
       b.chassisId = 'prism';
@@ -1105,7 +1105,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
       pTank.armor = 4;
 
       let deflected = 0;
-      const trials = 40;
+      const trials = 20;
       for (let i = 0; i < trials; i++) {
         b.hull = 4;
         pTank.armor = 4;
@@ -1121,12 +1121,11 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
           speed: 0,
           lifetimeMs: 500,
         });
-        engine.damageTank(pTank, 1, 0, shooter.id);
+        engine.damageTank(pTank, 1, 0, shooter.id, false, bullet);
         if (pTank.armor === 4) deflected++;
         bullet.dead = true;
       }
-      expect(deflected).toBeGreaterThan(8);
-      expect(deflected).toBeLessThan(trials - 8);
+      expect(deflected).toBe(trials);
 
       // Special weapons (e.g. Armor) are never refracted
       b.hull = 4;
@@ -1143,7 +1142,7 @@ describe('Iron Protocol: expansion relics, chassis & meta unlocks', () => {
         speed: 0,
         lifetimeMs: 500,
       });
-      engine.damageTank(pTank, 2, 0, shooter.id);
+      engine.damageTank(pTank, 2, 0, shooter.id, false, ap);
       expect(pTank.armor).toBe(2);
       ap.dead = true;
     });

@@ -318,6 +318,7 @@ describe('Iron Protocol treasure vault variants', () => {
     expect(eliteMeta).toBeDefined();
     const eliteTank = engine.tanks.find((t) => t.id === eliteMeta.tankId)!;
     const player = engine.tanks.find((t) => t.isPlayer && !t.dead)!;
+    eliteMeta.shield = undefined;
     eliteTank.invulnMs = 0;
     engine.damageTank(eliteTank, eliteTank.armor + 10, 1, player.id, true);
     expect(engine.cookies.length).toBeGreaterThanOrEqual(1);

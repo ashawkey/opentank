@@ -825,7 +825,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
 
       grantRelicToBuild(b, 'cursed_paper_hull', false, run);
       expect(b.maxHull).toBe(1);
-      expect(b.maxShield).toBeGreaterThanOrEqual(3);
+      expect(b.maxShield).toBeGreaterThanOrEqual(2);
 
       grantRelicToBuild(b, 'cursed_fragile_base', false, run);
       expect(run.flagMaxHp).toBe(1);
@@ -864,6 +864,8 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
       linked.dead = true;
 
       const ov = spawnEnemy(200, 120, 10);
+      // Keep a clear firing lane around the overclock elite so its 3-shot AP fan isn't clipped by map walls
+      for (let ty = 4; ty <= 14; ty++) for (let tx = 8; tx <= 18; tx++) engine.map.set1(tx, ty, -1, false);
       promoteTankToElite(engine, run, ov, ['overclock']);
       const em = run.elites.find((e) => e.tankId === ov.id)!;
       em.auraCdMs = 0;
@@ -1031,14 +1033,14 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     expect(pTank.specialAmmo).toBe(10);
     expect(foe.armor).toBe(30);
 
-    // Release: fires Lv1 (2 base) + 2s charge (+2) = 4 damage through the iron wall, spends 1 ammo
+    // Release: fires Lv1 (2 base) + 2s charge (+4) = 6 damage through the iron wall, spends 1 ammo
     engine.stepFixedTick(FIXED_TICK_MS, release, emptyInput());
     expect(b.laserChargeMs).toBe(0);
     expect(pTank.specialAmmo).toBe(9);
-    expect(foe.armor).toBe(26);
+    expect(foe.armor).toBe(24);
 
     // Overcharge Capacitor (+2s max -> 4s) + Rapid Condenser (2 stacks = 2x charge speed):
-    // 2.0s real hold (100 ticks) reaches full 4000ms charge (+4 damage)
+    // 2.0s real hold (100 ticks) reaches full 4000ms charge (+8 damage)
     grantRelicToBuild(b, 'laser_overcharge_cap');
     grantRelicToBuild(b, 'laser_quick_charge');
     grantRelicToBuild(b, 'laser_quick_charge');
@@ -1046,7 +1048,7 @@ describe('Iron Protocol balance v2: Act ladder, enemy escalation, telegraphs, ne
     for (let i = 0; i < 100; i++) engine.stepFixedTick(FIXED_TICK_MS, holdSpecial, emptyInput());
     expect(b.laserChargeMs).toBe(4000);
     engine.stepFixedTick(FIXED_TICK_MS, release, emptyInput());
-    expect(foe.armor).toBe(20); // 2 base + 4 charge = 6 damage
+    expect(foe.armor).toBe(14); // 2 base + 8 charge = 10 damage
 
     // Focusing Lens (+1 dmg & strips 1 extra shield) + Prism Splitter (2 side beams, 1 dmg each)
     grantRelicToBuild(b, 'laser_focus_lens');

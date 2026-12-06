@@ -177,6 +177,9 @@ export function renderRoguelikeHud(
   const nodeVis = node ? NODE_VISUALS[node.type] : NODE_VISUALS.skirmish;
   const floorNum = (node?.floor ?? 0) + 1;
   const zh = lang === 'zh';
+  const nodeLabel = run.battleWasEventAmbush
+    ? zh ? '奇遇伏击' : 'EVENT AMBUSH'
+    : zh ? nodeVis.labelZh : nodeVis.labelEn.toUpperCase();
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
@@ -184,7 +187,7 @@ export function renderRoguelikeHud(
   // ---------- TOP-LEFT: P1 gold & sector caption (+ shared perfect-battle star) ----------
   pattern(ctx, COIN_ROWS, COIN_PALETTE, 12, 18, 1);
   renderer.drawBitmapText(String(p1.gold), 24, 10, 'Text', 1);
-  const caption = zh ? `第${run.act}战区 · ${floorNum}层 · ${nodeVis.labelZh}` : `ACT ${run.act}-${floorNum} ${nodeVis.labelEn.toUpperCase()}`;
+  const caption = zh ? `第${run.act}战区 · ${floorNum}层 · ${nodeLabel}` : `ACT ${run.act}-${floorNum} ${nodeLabel}`;
   label(ctx, caption, 12, 36, nodeVis.color, { size: 10 });
   if (run.battlePerfect) {
     ctx.save();
@@ -204,6 +207,10 @@ export function renderRoguelikeHud(
     const txt = String(rem).padStart(2, '0');
     renderer.drawBitmapText(txt, SCREEN_WIDTH / 2 - txt.length * 6, 6, 'Text', 1);
     gauge(ctx, SCREEN_WIDTH / 2 - 60, 34, 120, 3, 1 - pct, '#38bdf8', { highlight: '#e0f7ff' });
+    const kills = run.battleBlitzKills ?? 0;
+    const next = run.battleBlitzNextMilestone ?? 10;
+    const killTxt = zh ? `歼敌 ${kills}/${next} · 宝箱` : `KILLS ${kills}/${next} · CRATE`;
+    label(ctx, killTxt, SCREEN_WIDTH / 2, 40, '#fde047', { size: 9, align: 'center', weight: 900 });
   } else {
     const aliveEnemies = engine.tanks.filter((t) => !t.isPlayer && !t.dead).length;
     const totalLeft = engine.enemiesRemainingToSpawn + aliveEnemies;
@@ -227,7 +234,7 @@ export function renderRoguelikeHud(
     const widths = names.map((n) => Math.ceil(ctx.measureText(n).width) + 8);
     ctx.restore();
     let lx = Math.round(SCREEN_WIDTH / 2 - (widths.reduce((a, w) => a + w + 4, 0) - 4) / 2);
-    const ly = run.bosses.length > 0 ? 60 : 30;
+    const ly = run.bosses.length > 0 ? 60 : run.battleNodeType === 'blitz' ? 54 : 30;
     laws.forEach((id, i) => {
       const law = ACT_LAW_MAP[id];
       dither(ctx, lx, ly, widths[i], 12, 'rgba(0,0,0,0.85)');

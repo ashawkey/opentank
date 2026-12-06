@@ -6,6 +6,9 @@ export interface AudioManifestEntry {
   file: string;
 }
 
+/** Master headroom scalar so peak-normalized retro WAVs sit at a comfortable listening level */
+const MASTER_GAIN_SCALE = 0.55;
+
 export class SoundManager {
   private ctx: AudioContext | null = null;
   private gainNode: GainNode | null = null;
@@ -14,7 +17,7 @@ export class SoundManager {
   private lastPlayed = new Map<string, number>();
 
   muted = false;
-  volume = 0.8;
+  volume = 0.4;
 
   async preload(entries: AudioManifestEntry[], basePath = './assets/audio/'): Promise<void> {
     await Promise.all(
@@ -38,7 +41,7 @@ export class SoundManager {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.gainNode = this.ctx.createGain();
-      this.gainNode.gain.value = this.muted ? 0 : this.volume;
+      this.gainNode.gain.value = this.muted ? 0 : this.volume * MASTER_GAIN_SCALE;
       this.gainNode.connect(this.ctx.destination);
 
       // Decode all preloaded WAVs in parallel
@@ -64,14 +67,14 @@ export class SoundManager {
   setVolume(vol01: number): void {
     this.volume = Math.max(0, Math.min(1, vol01));
     if (this.gainNode) {
-      this.gainNode.gain.value = this.muted ? 0 : this.volume;
+      this.gainNode.gain.value = this.muted ? 0 : this.volume * MASTER_GAIN_SCALE;
     }
   }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.gainNode) {
-      this.gainNode.gain.value = this.muted ? 0 : this.volume;
+      this.gainNode.gain.value = this.muted ? 0 : this.volume * MASTER_GAIN_SCALE;
     }
   }
 
