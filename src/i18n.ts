@@ -258,7 +258,7 @@ export interface Translations {
 
 export const I18N: Record<Lang, Translations> = {
   en: {
-    pageTitle: 'Battle Tank v1.2.2',
+    pageTitle: 'Battle Tank · Web Remake',
     loadingText: 'Loading...',
 
     menuContinue: 'Continue',
@@ -527,7 +527,7 @@ export const I18N: Record<Lang, Translations> = {
   },
 
   zh: {
-    pageTitle: '决战坦克 v1.2.2',
+    pageTitle: '决战坦克 · Web Remake',
     loadingText: '正在加载...',
 
     menuContinue: '继续游戏',

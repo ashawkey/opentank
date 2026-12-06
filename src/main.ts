@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core';
 import {
   BattleDefinition,
   BattleManager,
@@ -63,7 +64,16 @@ function detectDefaultLang(): Lang {
   return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }
 
+function registerAssetServiceWorker(): void {
+  const isProd = Boolean((import.meta as ImportMeta & { env?: { PROD?: boolean } }).env?.PROD);
+  if (!isProd || isTauri() || !('serviceWorker' in navigator)) return;
+  void navigator.serviceWorker.register('./sw.js').catch(() => {
+    // Ignore registration errors (e.g. non-HTTPS origin or private browsing)
+  });
+}
+
 async function bootstrap(): Promise<void> {
+  registerAssetServiceWorker();
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
   const canvasFrame = document.getElementById('canvas-frame') as HTMLElement;
   const loadingOverlay = document.getElementById('loading-overlay') as HTMLElement;
@@ -88,8 +98,6 @@ async function bootstrap(): Promise<void> {
 
   const assets = new AssetLoader();
   const manifest = await assets.loadAll(setProgress);
-  void assets.ensureMapImage('stagewin.bmp');
-  void assets.ensureMapImage('stagelose.bmp');
 
   setProgress(82, tr().loadingText);
   const sound = new SoundManager();
