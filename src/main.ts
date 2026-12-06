@@ -61,7 +61,7 @@ function saveJson(key: string, val: unknown): void {
 function detectDefaultLang(): Lang {
   const saved = loadJson<string | null>(STORAGE_LANG, null);
   if (saved === 'en' || saved === 'zh') return saved;
-  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  return 'zh';
 }
 
 function registerAssetServiceWorker(): void {

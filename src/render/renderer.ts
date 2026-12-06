@@ -131,7 +131,7 @@ export class Renderer {
   private ctx: CanvasRenderingContext2D;
   private assets: AssetLoader;
   /** Active UI language synchronized from Settings (applies to HUD, floating text, menus & settlement). */
-  public lang: Lang = 'en';
+  public lang: Lang = 'zh';
   /** When true, omits hardcoded F-key prompts on Title.jpg so the modern Start Menu overlay renders cleanly. */
   public hideLegacyTitleText = false;
   /** When true, omits the canvas PAUSED bitmap text while the modern Pause Menu overlay is open. */

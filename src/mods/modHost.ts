@@ -139,7 +139,7 @@ export class ModHost {
     this.engine = engine;
     this.overlayContainer = options.overlayContainer ?? null;
     this.battles = options.battles ?? null;
-    this.getLangFn = options.getLang ?? (() => 'en');
+    this.getLangFn = options.getLang ?? (() => 'zh');
     this.onOverlayChange = options.onOverlayChange ?? null;
   }
 
